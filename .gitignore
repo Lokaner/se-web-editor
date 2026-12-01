@@ -1,0 +1,25 @@
+# ---- 本仓库不跟踪的内容 ----
+
+# 反编译得到的第三方引擎源码：仅本地参考，不上传
+_se_src/
+
+# 独立的测试仓库（内含自己的 .git）
+gh-test/
+
+# 日志与临时产物
+*.log
+android/logs/
+*.tmp
+*.bak
+
+# 依赖与构建产物（一旦引入即可忽略）
+node_modules/
+dist/
+build/
+
+# 系统与编辑器杂项
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

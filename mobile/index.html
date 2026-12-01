@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#fffdf2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>SE 手机编辑器</title>
+<link rel="stylesheet" href="css/mobile.css">
+</head>
+<body>
+
+<header class="topbar">
+    <button id="btnOpen" class="btn primary">打开工程</button>
+    <select id="mapSelect" class="select map-select" disabled></select>
+    <span id="dirtyDot" class="dirty-dot hidden" title="有未保存的修改"></span>
+    <button id="btnSave" class="btn ghost" disabled>保存</button>
+</header>
+
+<main id="screenMap" class="screen map-screen active">
+    <div class="canvas-wrap">
+        <canvas id="mapCanvas"></canvas>
+        <div class="map-tools">
+            <button id="btnZoomIn" class="tool" aria-label="放大">+</button>
+            <button id="btnZoomOut" class="tool" aria-label="缩小">−</button>
+            <button id="btnFit" class="tool" aria-label="适应屏幕">⤢</button>
+        </div>
+        <div id="mapHint" class="map-hint">打开工程后，点一个事件方块查看</div>
+    </div>
+</main>
+
+<section id="screenEvents" class="screen">
+    <div class="page-head">
+        <button class="btn back" data-back>‹ 返回</button>
+        <h2>事件</h2>
+        <button id="btnEventAdd" class="btn primary small">新建</button>
+    </div>
+    <div id="eventList" class="page-scroll"></div>
+</section>
+
+<section id="screenEvent" class="screen">
+    <div class="page-head">
+        <button class="btn back" data-back>‹ 返回</button>
+        <h2 id="eventTitle">事件</h2>
+        <button id="btnEventDel" class="btn danger small">删除</button>
+    </div>
+    <div id="eventForm" class="page-scroll"></div>
+</section>
+
+<section id="screenCmds" class="screen">
+    <div class="page-head">
+        <button class="btn back" data-back>‹ 返回</button>
+        <h2>指令</h2>
+        <button id="btnCmdAddToggle" class="btn primary small">插入</button>
+    </div>
+    <div id="cmdAddBox" class="inline-add hidden">
+        <select id="cmdAddType" class="select"></select>
+        <input id="cmdAddLayer" class="input" type="number" min="0" max="9" value="0" inputmode="numeric">
+        <button id="btnCmdInsert" class="btn primary">插到末尾</button>
+    </div>
+    <div id="cmdIntro" class="page-note hidden"></div>
+    <div id="cmdList" class="page-scroll"></div>
+</section>
+
+<section id="screenCmd" class="screen">
+    <div class="page-head">
+        <button class="btn back" data-back>‹ 返回</button>
+        <h2 id="cmdTitle">指令</h2>
+        <button id="btnCmdDel" class="btn danger small">删除</button>
+    </div>
+    <div id="cmdForm" class="page-scroll"></div>
+    <div class="cmd-move-bar">
+        <button id="btnCmdUp" class="btn">↑ 上移</button>
+        <button id="btnCmdDown" class="btn">↓ 下移</button>
+    </div>
+</section>
+
+<section id="screenDb" class="screen">
+    <div class="page-head">
+        <button class="btn back" data-back>‹ 返回</button>
+        <h2>数据库</h2>
+        <span class="page-head-pad"></span>
+    </div>
+    <div id="dbTypes" class="page-scroll card-list"></div>
+</section>
+
+<section id="screenDbList" class="screen">
+    <div class="page-head">
+        <button class="btn back" data-back>‹ 返回</button>
+        <h2 id="dbListTitle">数据库</h2>
+        <button id="btnDbAdd" class="btn primary small">新建</button>
+    </div>
+    <div id="dbList" class="page-scroll"></div>
+</section>
+
+<section id="screenDbItem" class="screen">
+    <div class="page-head">
+        <button class="btn back" data-back>‹ 返回</button>
+        <h2 id="dbItemTitle">条目</h2>
+        <button id="btnDbDel" class="btn danger small">删除</button>
+    </div>
+    <div id="dbForm" class="page-scroll"></div>
+</section>
+
+<nav class="tabbar">
+    <button class="tab active" data-tab="map"><span class="tab-ico">▦</span>地图</button>
+    <button class="tab" data-tab="events"><span class="tab-ico">☰</span>事件</button>
+    <button class="tab" data-tab="cmds"><span class="tab-ico">⌘</span>指令</button>
+    <button class="tab" data-tab="db"><span class="tab-ico">▤</span>数据</button>
+</nav>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="../js/SeConfig.js"></script>
+<script src="../js/SeLoader.js"></script>
+<script src="../editor/js/tileset.js"></script>
+<script src="../editor/js/serialize.js"></script>
+<script src="../editor/js/dbmodel.js"></script>
+<script src="../editor/js/cmdschema.js"></script>
+<script src="../editor/js/save.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/map.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

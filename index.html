@@ -1,0 +1,222 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Canvas 游戏基础框架</title>
+    <style>
+        /* 基础重置，让画布撑满窗口且没有滚动条 */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html,
+        body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            /* 防止出现滚动条 */
+            background-color: #1a1a1a;
+            /* 深色背景，让画布更明显 */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: system-ui, sans-serif;
+        }
+
+        /* 画布容器：用于居中或以后包裹UI，也可以直接使用 canvas */
+        .game-container {
+            position: relative;
+            /* 为将来绝对定位的UI元素做准备 */
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 基础 canvas 样式，保持像素清晰 */
+        #uiCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+        }
+
+        #touchCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            /* SeTouch 里也会设，双保险 */
+        }
+
+        /* ==================== 启动界面 ==================== */
+        #startOverlay {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 18px;
+            padding: 24px;
+            background: radial-gradient(circle at 50% 40%, #23262e 0%, #131417 75%);
+            color: #e8e8e8;
+            text-align: center;
+            /* 触控端允许点击 */
+            touch-action: manipulation;
+        }
+
+        #startOverlay h1 {
+            font-size: 20px;
+            font-weight: 600;
+            letter-spacing: 1px;
+        }
+
+        #startOverlay .sub {
+            font-size: 13px;
+            line-height: 1.7;
+            color: #9aa0a6;
+            max-width: 480px;
+        }
+
+        #pickBtn {
+            margin-top: 6px;
+            padding: 12px 34px;
+            font-size: 15px;
+            font-family: inherit;
+            color: #fff;
+            background: linear-gradient(180deg, #3d6fff, #2b52d6);
+            border: none;
+            border-radius: 999px;
+            cursor: pointer;
+            box-shadow: 0 6px 18px rgba(61, 111, 255, .35);
+            transition: transform .08s ease, opacity .2s ease;
+        }
+
+        #pickBtn:active {
+            transform: scale(.96);
+        }
+
+        #pickBtn:disabled {
+            opacity: .55;
+            cursor: default;
+            box-shadow: none;
+        }
+
+        #startStatus {
+            min-height: 20px;
+            max-width: 560px;
+            font-size: 13px;
+            line-height: 1.7;
+            white-space: pre-line;
+            color: #9aa0a6;
+        }
+
+        #startStatus.error {
+            color: #ff8a80;
+        }
+    </style>
+</head>
+
+<body>
+    <div style="position: relative;">
+        <canvas id="mapCanvas" style="width:512px; height:320px;"></canvas>
+        <canvas id="uiCanvas" style="width:512px; height:320px;"></canvas>
+        <canvas id="touchCanvas" style="width:512px; height:320px;"></canvas>
+    </div>
+
+    <!-- 启动界面：选择游戏根文件夹 -->
+    <div id="startOverlay">
+        <h1>Se 引擎 · 网页播放器</h1>
+        <div class="sub">
+            请选择游戏根目录（该目录下应有 <b>data/</b> 和 <b>image/</b>）<br>
+            所有文件只在本机读取，不会上传。
+        </div>
+        <button id="pickBtn" type="button">选择游戏文件夹</button>
+        <div id="startStatus"></div>
+    </div>
+
+    <script src="js/SeConfig.js"></script>
+<script src="js/SeTint.js"></script>
+    <script src="js/SeLoader.js"></script>
+    <script src="js/SeTileset.js"></script>
+    <script src="js/SeMap.js"></script>
+    <script src="js/SeCamera.js"></script>
+    <script src="js/SeEvent.js"></script>
+    <script src="js/SeRenderer.js"></script>
+    <script src="js/SeInput.js"></script>
+    <script src="js/SePlayer.js"></script>
+    <script src="js/SeRunner.js"></script>
+    <script src="js/SeMain.js"></script>
+    <script src="js/SeUI.js"></script>
+    <script src="js/SeTouch.js"></script>
+
+    <script src="js/command/PhotoModel.js"></script>
+<script src="js/command/PictureModel.js"></script>
+<script src="js/command/AudioModel.js"></script>
+    <script src="js/command/DialogModel.js"></script>
+
+    <!-- 主调度器 -->
+    <script src="js/SeCommand.js"></script>
+    <script src="js/SeInterpreter.js"></script>
+
+    <!-- 启动流程 -->
+    <script>
+        (function() {
+            'use strict';
+
+            const overlay = document.getElementById('startOverlay');
+            const btn = document.getElementById('pickBtn');
+            const status = document.getElementById('startStatus');
+
+            let busy = false;
+
+            function setStatus(text, isError) {
+                status.textContent = text || '';
+                status.className = isError ? 'error' : '';
+            }
+
+            async function startGame() {
+                if (busy) return;
+                busy = true;
+                btn.disabled = true;
+
+                try {
+                    setStatus('正在等待你选择文件夹…', false);
+                    await SeLoader.pickFolder();
+
+                    setStatus(`已载入 ${SeLoader.fileCount} 个文件，正在初始化…`, false);
+                    await SeMain.start(); // 不传参 = 用 system.json 的 StartMapID
+
+                    overlay.style.display = 'none';
+                    console.log('[启动] 游戏已开始');
+                } catch (err) {
+                    const msg = String((err && err.message) || err);
+
+                    if (/取消/.test(msg)) {
+                        // 用户主动取消，不算错误
+                        setStatus('已取消。请重新选择游戏根目录。', false);
+                    } else if (/找不到文件/.test(msg)) {
+                        setStatus(`缺少文件：${msg}\n\n请确认选中的是「游戏根目录」——\n里面应直接包含 data/ 和 image/ 文件夹。`, true);
+                    } else {
+                        setStatus(`启动失败：${msg}\n\n详细报错见控制台（F12）。`, true);
+                    }
+                    console.error('[启动] 失败:', err);
+                } finally {
+                    busy = false;
+                    btn.disabled = false;
+                }
+            }
+
+            btn.addEventListener('click', startGame);
+        })();
+    </script>
+</body>
+
+</html>

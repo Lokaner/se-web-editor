@@ -1,0 +1,575 @@
+/**
+ * SeInterpreter.js
+ * 事件指令解释器：把 PageList[x].CommandList 的扁平指令跑成流程
+ *
+ * 已实现（语义来自真实数据 + wiki 指令 JSON 一览）：
+ *   VariableModel  变量 赋值/加/减（常量或另一个变量）、开关、独立开关
+ *   DecideModel    条件成立才执行块内指令（块以同层 JudgeEndModel 结束），支持同层 ElseModel「否则」
+ *   OptionModel    选项菜单：ElseModel.content 是选项文字，选中后只跑对应分支
+ *   LoopModel      循环执行块内指令；用「更多 → 跳出循环」退出（另有安全上限防死循环）
+ *   DialogModel / PhotoModel / PictureModel / AudioModel  交给 window.SeCommandHandlers
+ *   AddModel       空行（无操作）
+ *   MoreModel      0 等待 / 1 公共事件 / 3 事件中断 / 4 输入数值 / 6 输入点击 / 7 跳出循环
+ *   JumpModel      跳转位置（主角）：Pos = y*宽+x，可跨图；克隆模板未做
+ *
+ * 未实现（语义不明，遇到只记一次日志并跳过）：
+ *   JumpItemModel / MoveModel / MoveItemModel / SysEveModel / AttrModel
+ *   MoreModel 模式 2（动画）/ 5（暂态代理）；PictureModel 的特写/闪烁/震动/天气
+ *
+ * 暴露：window.SeInterpreter = { init, run, reset, bindCanvas, getVars, getSwitches, getVar, setVar }
+ */
+(function() {
+    'use strict';
+
+    const MAX_LOOP_ITERS = 50;   // 单个循环最多重复次数（防止死循环卡死试玩）
+    const MAX_STEPS = 5000;      // 一次事件最多执行多少条指令
+
+    let vars = [];               // 变量表（system.Variables）
+    let switches = [];           // 开关表（system.Switches）
+    let steps = 0;
+    const warned = new Set();
+
+    let token = 0;               // 每次 reset 递增，用来取消「等待中」的等待/点击
+    let pendingClick = null;     // 等待地图点击时挂起的 resolve
+    let clickCanvas = null;      // 已绑定的画布（播放器 / 试玩浮层）
+
+    let commonEvents = [];       // 公共事件表（commonevent.json 的 CommonevList）
+    let commonDepth = 0;         // 公共事件嵌套层数（防互相调用）
+    let jumpBusy = false;        // 跳转换图中
+
+    // 特殊控制流（用异常做栈展开）
+    const ABORT = { __se: 'abort' };   // 事件中断（MoreModel 模式 3）
+    const BREAK = { __se: 'break' };   // 跳出循环（MoreModel 模式 7）
+
+    function setCommonEvents(list) {
+        commonEvents = Array.isArray(list) ? list : [];
+    }
+
+    function init(system) {
+        vars = (system && system.Variables ? system.Variables : []).map((v) => Number(v) || 0);
+        switches = (system && system.Switches ? system.Switches : []).map((v) => (v ? 1 : 0));
+        steps = 0;
+    }
+
+    function reset() {
+        steps = 0;
+        commonDepth = 0;
+        jumpBusy = false;
+        token++;
+        if (pendingClick) {
+            const p = pendingClick;
+            pendingClick = null;
+            p(null);              // 让「等待点击」的指令直接放弃
+        }
+    }
+
+    function getVars() { return vars; }
+    function getSwitches() { return switches; }
+
+    function getVar(i) { return vars[i] || 0; }
+    function setVar(i, v) {
+        if (i < 0) return;
+        if (i >= vars.length) vars.length = i + 1;
+        vars[i] = Math.trunc(Number(v) || 0);
+        notifyEventFlags();
+    }
+
+    function getSwitch(i) { return switches[i] || 0; }
+    function setSwitch(i, v) {
+        if (i < 0) return;
+        if (i >= switches.length) switches.length = i + 1;
+        switches[i] = v ? 1 : 0;
+        notifyEventFlags();
+    }
+
+    /** 变量/开关改动后立即让事件重判当前页（切页会重置动画） */
+    function notifyEventFlags() {
+        if (window.SeEvent && typeof SeEvent.onFlagsChanged === 'function') {
+            try { SeEvent.onFlagsChanged(); } catch (e) { /* 事件未加载时忽略 */ }
+        }
+    }
+
+    function warnOnce(type) {
+        if (warned.has(type)) return;
+        warned.add(type);
+        console.warn(`[SeInterpreter] 暂不支持 ${type}，已跳过`);
+    }
+
+    /* ---------------- 变量指令 ---------------- */
+
+    // parm = [种类, 运算符(0赋值/1加/2减), 目标id, 值类型(0常量/1变量), 值, 保留]
+    // 种类 2 = 独立开关：[2, 开关编号 0..3, 状态 0|1, 0, 0, 0]，只作用于当前事件
+    function runVariable(parm, ctx) {
+        if (!parm) return;
+        const kind = parm[0];
+        const op = parm[1];
+        const id = parm[2];
+
+        if (kind === 2) {
+            const ev = ctx && ctx.event;
+            if (window.SeEvent && ev) {
+                SeEvent.setISwitch(ev, id | 0, (op | 0) ? 1 : 0);
+            } else {
+                warnOnce('VariableModel(独立开关，缺少事件上下文)');
+            }
+            return;
+        }
+
+        if (kind === 1) {
+            setSwitch(id | 0, (op | 0) ? 1 : 0);
+            return;
+        }
+
+        if (kind !== 0) { warnOnce('VariableModel(kind=' + kind + ')'); return; }
+
+        const valType = parm[3];
+        const raw = parm[4];
+        const value = valType === 1 ? getVar(raw) : (Number(raw) || 0);
+        const old = getVar(id);
+        let next;
+        if (op === 1) next = old + value;
+        else if (op === 2) next = old - value;
+        else next = value;
+        setVar(id, next);
+    }
+
+    /* ---------------- 条件指令 ---------------- */
+
+    // parm = [种类, 变量id, 比较符, 值, ?, ?]
+    const CMP = [
+        (a, b) => a === b,
+        (a, b) => a !== b,
+        (a, b) => a > b,
+        (a, b) => a < b,
+        (a, b) => a >= b,
+        (a, b) => a <= b
+    ];
+
+    function testDecide(parm) {
+        if (!parm) return false;
+        const kind = parm[0];
+        if (kind !== 0) { warnOnce('DecideModel(kind=' + kind + ')'); return false; }
+        const id = parm[1];
+        const cmp = CMP[parm[2]] || CMP[0];
+        const value = Number(parm[3]) || 0;
+        return cmp(getVar(id), value);
+    }
+
+    /* ---------------- 结构查找 ---------------- */
+
+    /** 从 i 开始的块，找到同层（layer === 块的 layer）的 JudgeEndModel 下标 */
+    function findBlockEnd(list, i, layer) {
+        for (let j = i + 1; j < list.length; j++) {
+            const c = list[j];
+            if (c.type === 'JudgeEndModel' && (c.layer || 0) === layer) return j;
+        }
+        return list.length;
+    }
+
+    /* ---------------- 选项菜单 ---------------- */
+
+    function choose(labels) {
+        return new Promise((resolve) => {
+            let index = 0;
+            let cooldown = 2; // 跳过「刚关掉对话框的那一次 A」
+            let settled = false;
+
+            const el = {
+                layer: 200,
+                update() {
+                    if (settled) return;
+                    if (cooldown > 0) { cooldown--; return; }
+                    if (SeInput.isPressed('UP')) {
+                        SeInput.consume('UP');
+                        index = (index + labels.length - 1) % labels.length;
+                    } else if (SeInput.isPressed('DOWN')) {
+                        SeInput.consume('DOWN');
+                        index = (index + 1) % labels.length;
+                    } else if (SeInput.isPressed('A')) {
+                        SeInput.consume('A');
+                        settled = true;
+                        SeUI.removeElement(el);
+                        resolve(index);
+                    }
+                },
+                draw(ctx) {
+                    const W = SeUI.LOGICAL_WIDTH;
+                    const H = SeUI.LOGICAL_HEIGHT;
+                    const padX = 16;
+                    const lineH = 28;
+                    const boxW = 200;
+                    const boxH = labels.length * lineH + 16;
+                    const x = W - boxW - 24;
+                    const y = H - boxH - 24;
+
+                    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+                    ctx.fillRect(x, y, boxW, boxH);
+                    ctx.strokeStyle = '#fff';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(x + 1, y + 1, boxW - 2, boxH - 2);
+
+                    for (let i = 0; i < labels.length; i++) {
+                        const ty = y + 8 + i * lineH;
+                        if (i === index) {
+                            ctx.fillStyle = 'rgba(255,210,63,0.9)';
+                            ctx.fillRect(x + 4, ty + 2, boxW - 8, lineH - 4);
+                            ctx.fillStyle = '#2e2a17';
+                        } else {
+                            ctx.fillStyle = '#fff';
+                        }
+                        ctx.font = '16px sans-serif';
+                        ctx.textAlign = 'left';
+                        ctx.textBaseline = 'top';
+                        ctx.fillText(labels[i], x + padX, ty + 4);
+                    }
+                }
+            };
+
+            SeUI.addElement(el);
+        });
+    }
+
+    /* ---------------- 等待帧 / 地图点击 ---------------- */
+
+    const raf = (typeof window !== 'undefined' && window.requestAnimationFrame)
+        ? (fn) => window.requestAnimationFrame(fn)
+        : (fn) => setTimeout(fn, 16);
+
+    function nextFrame() {
+        return new Promise((r) => raf(r));
+    }
+
+    /** 等待 n 帧；reset 后立即返回 false */
+    async function waitFrames(n) {
+        const my = token;
+        for (let i = 0; i < n; i++) {
+            if (my !== token) return false;
+            await nextFrame();
+        }
+        return my === token;
+    }
+
+    /** 等待玩家点地图；返回绝对坐标，reset 后返回 null */
+    function waitClick() {
+        const my = token;
+        return new Promise((resolve) => {
+            pendingClick = (abs) => resolve(my === token ? abs : null);
+        });
+    }
+
+    /** 屏幕逻辑坐标 → 地图格子绝对坐标 width*y + x（点在地图外返回 null） */
+    function tileAt(lx, ly) {
+        if (!window.SeMap || !window.SeCamera) return null;
+        const cam = SeCamera.getPosition();
+        const TS = (window.SeConfig && SeConfig.TILE_SIZE) || 32;
+        const w = SeMap.getWidth();
+        const h = SeMap.getHeight();
+        const x = Math.floor((cam.x + lx) / TS);
+        const y = Math.floor((cam.y + ly) / TS);
+        if (x < 0 || y < 0 || x >= w || y >= h) return null;
+        return { x, y, abs: y * w + x };
+    }
+
+    function handleClick(lx, ly) {
+        if (!pendingClick) return;
+        const t = tileAt(lx, ly);
+        if (!t) return;                      // 点在地图外：继续等
+        const p = pendingClick;
+        pendingClick = null;
+        p(t.abs);
+    }
+
+    /** 绑定点击来源（播放器 / 试玩浮层的 canvas 可能被 CSS 缩放，要换算回逻辑坐标） */
+    function bindCanvas(canvas) {
+        if (!canvas || clickCanvas === canvas) return;
+        clickCanvas = canvas;
+        const W = (window.SeUI && SeUI.LOGICAL_WIDTH) || 512;
+        const H = (window.SeUI && SeUI.LOGICAL_HEIGHT) || 320;
+        const handler = (e) => {
+            if (!pendingClick) return;
+            const r = canvas.getBoundingClientRect();
+            if (!r || !r.width || !r.height) return;
+            const lx = (e.clientX - r.left) * (W / r.width);
+            const ly = (e.clientY - r.top) * (H / r.height);
+            if (lx < 0 || ly < 0 || lx >= W || ly >= H) return;   // 点在画面外
+            handleClick(lx, ly);
+        };
+        // 监听 window：UI / 触控画布盖在上面时，点击仍能收到
+        if (window.addEventListener) window.addEventListener('pointerdown', handler, true);
+        else canvas.addEventListener('pointerdown', handler);
+    }
+
+    /* ---------------- 输入数值 / 公共事件 / 跳转 ---------------- */
+
+    /** 让玩家输入一个整数（最多 9 位）。无 UI 环境返回 0 */
+    function readNumber() {
+        return new Promise((resolve) => {
+            if (typeof window !== 'undefined' && typeof window.SePromptNumber === 'function') {
+                Promise.resolve(window.SePromptNumber()).then((v) => resolve(clampInt(v)), () => resolve(0));
+                return;
+            }
+            if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+                const s = window.prompt('请输入数值（最多 9 位，可为负数）', '');
+                resolve(clampInt(s));
+                return;
+            }
+            resolve(0);
+        });
+    }
+
+    function clampInt(v) {
+        let n = Math.trunc(Number(v) || 0);
+        if (n > 999999999) n = 999999999;
+        if (n < -999999999) n = -999999999;
+        return n;
+    }
+
+    async function runCommon(id, ctx) {
+        const ce = commonEvents.find((c) => (c.id | 0) === (id | 0));
+        if (!ce) {
+            warnOnce('MoreModel(公共事件 ' + id + ' 不存在)');
+            return;
+        }
+        if (commonDepth >= 8) {
+            warnOnce('MoreModel(公共事件嵌套过深)');
+            return;
+        }
+        const list = ce.commandList || [];
+        commonDepth++;
+        try {
+            await runRange(list, 0, list.length, 0, ctx || {});
+        } finally {
+            commonDepth--;
+        }
+    }
+
+    /** 换图并移动主角（跳转用）。调用方保证 Map/Event/Renderer 已加载 */
+    async function loadMapForJump(mapId) {
+        if (!window.SeMap || !window.SeTileset) return false;
+        await SeTileset.load('data/tilesets.json');
+        await SeMap.load(mapId);
+        if (window.SeEvent) await SeEvent.load(SeMap.getEvents());
+        if (window.SeRenderer) await SeRenderer.loadAssets();
+        return true;
+    }
+
+    /**
+     * JumpModel：跳转位置
+     * parm[0] 0 跳转位置 / 1 克隆模板（未实现）
+     * parm[1] 地图 ID（0 表示当前地图）
+     * parm[2] 目标格 Pos = y × 宽度 + x
+     */
+    async function doJump(parm, ctx) {
+        const p = parm || [];
+        const mode = p[0] | 0;
+        if (mode === 1) {
+            warnOnce('JumpModel(克隆模板)');
+            return;
+        }
+        if (!window.SeMap || !window.SePlayer) return;
+
+        const curMap = SeMap.getMapId();
+        const mapId = (p[1] | 0) || curMap;
+        const pos = p[2] | 0;
+
+        let width = SeMap.getWidth();
+        if (mapId !== curMap) {
+            // 目标地图宽度要先读一次，才能把 Pos 拆成 x / y
+            try {
+                const raw = await SeLoader.loadJSON('data/map' + mapId + '.json');
+                width = raw.Width || width;
+            } catch (e) {
+                console.warn('[SeInterpreter] 跳转：读不到地图 ' + mapId, e && e.message);
+                return;
+            }
+        }
+
+        if (jumpBusy) return;
+        jumpBusy = true;
+        try {
+            if (mapId !== curMap) {
+                if (!(await loadMapForJump(mapId))) return;
+            }
+            const w = SeMap.getWidth() || width;
+            const x = pos % w;
+            const y = Math.floor(pos / w);
+            SePlayer.setPosition(x, y, 'down');
+            if (window.SeCamera) {
+                SeCamera.setTarget(SePlayer);
+                SeCamera.setSmoothness(0);
+                SeCamera.reset();
+            }
+        } finally {
+            jumpBusy = false;
+        }
+    }
+
+
+
+    async function callHandler(cmd, ctx) {
+        const h = window.SeCommandHandlers && window.SeCommandHandlers[cmd.type];
+        if (!h || typeof h.execute !== 'function') {
+            warnOnce(cmd.type);
+            return;
+        }
+        await h.execute(cmd, ctx);
+    }
+
+    async function runRange(list, from, to, layer, ctx) {
+        for (let i = from; i < to; i++) {
+            if (steps++ > MAX_STEPS) {
+                console.warn('[SeInterpreter] 指令数超过上限，中止本次事件');
+                return;
+            }
+
+            const cmd = list[i];
+            const cLayer = cmd.layer || 0;
+            if (cLayer !== layer) continue; // 更深层的指令属于块内部，由块自己递归
+
+            switch (cmd.type) {
+                case 'VariableModel':
+                    runVariable(cmd.parm, ctx);
+                    break;
+
+                case 'AddModel':
+                    break;
+
+                case 'DecideModel': {
+                    const end = findBlockEnd(list, i, layer);
+                    // 同层的 ElseModel 是这条条件的「否则」分支标记
+                    let elseIdx = -1;
+                    for (let j = i + 1; j < end; j++) {
+                        if (list[j].type === 'ElseModel' && (list[j].layer || 0) === layer) {
+                            elseIdx = j;
+                            break;
+                        }
+                    }
+                    if (testDecide(cmd.parm)) {
+                        await runRange(list, i + 1, elseIdx >= 0 ? elseIdx : end, layer + 1, ctx);
+                    } else if (elseIdx >= 0) {
+                        await runRange(list, elseIdx + 1, end, layer + 1, ctx);
+                    }
+                    i = end;
+                    break;
+                }
+
+                case 'OptionModel': {
+                    const end = findBlockEnd(list, i, layer);
+                    const labels = (cmd.optionlist || []).slice();
+                    const starts = [];
+                    for (let j = i + 1; j < end; j++) {
+                        const c = list[j];
+                        if (c.type === 'ElseModel' && (c.layer || 0) === layer) starts.push(j);
+                    }
+                    if (starts.length === 0) {
+                        await runRange(list, i + 1, end, layer + 1, ctx);
+                    } else {
+                        const texts = labels.length === starts.length
+                            ? labels
+                            : starts.map((s) => (list[s].content || '选项' + (starts.indexOf(s) + 1)));
+                        const pick = await choose(texts);
+                        const branchStart = starts[pick] + 1;
+                        const branchEnd = pick + 1 < starts.length ? starts[pick + 1] : end;
+                        await runRange(list, branchStart, branchEnd, layer + 1, ctx);
+                    }
+                    i = end;
+                    break;
+                }
+
+                case 'LoopModel': {
+                    const end = findBlockEnd(list, i, layer);
+                    let iters = 0;
+                    while (iters < MAX_LOOP_ITERS && steps <= MAX_STEPS) {
+                        try {
+                            await runRange(list, i + 1, end, layer + 1, ctx);
+                        } catch (e) {
+                            if (e === BREAK) break;   // 更多 → 跳出循环
+                            throw e;
+                        }
+                        iters++;
+                    }
+                    if (iters >= MAX_LOOP_ITERS) {
+                        console.warn(`[SeInterpreter] 循环达到上限 ${MAX_LOOP_ITERS} 次，已中止`);
+                    }
+                    i = end;
+                    break;
+                }
+
+                case 'MoreModel': {
+                    const p = cmd.parm || [];
+                    const mode = p[0] ?? 0;
+                    if (mode === 0) {
+                        // 等待帧数
+                        const done = await waitFrames(Math.max(0, Math.min(600, p[1] | 0)));
+                        if (!done) return;                 // 已被停止/重置
+                    } else if (mode === 1) {
+                        // 公共事件
+                        await runCommon(p[1] | 0, ctx);
+                    } else if (mode === 3) {
+                        // 事件中断：立刻结束本次事件
+                        throw ABORT;
+                    } else if (mode === 4) {
+                        // 输入数值
+                        const v = await readNumber();
+                        setVar(p[1] | 0, v);
+                    } else if (mode === 6) {
+                        // 触控输入：卡住直到点地图，把格子绝对坐标写进变量 p[1]
+                        const idx = p[1] | 0;
+                        const abs = await waitClick();
+                        if (abs == null) return;           // 已被停止/重置
+                        setVar(idx, abs);
+                    } else if (mode === 7) {
+                        // 跳出循环
+                        throw BREAK;
+                    } else {
+                        warnOnce('MoreModel(mode=' + mode + ')');
+                    }
+                    break;
+                }
+
+                case 'JumpModel':
+                    await doJump(cmd.parm, ctx);
+                    break;
+
+                case 'DialogModel':
+                case 'PhotoModel':
+                case 'PictureModel':
+                case 'AudioModel':
+                    await callHandler(cmd, ctx);
+                    break;
+
+                case 'ElseModel':
+                case 'JudgeEndModel':
+                    return; // 由外层处理
+
+                default:
+                    warnOnce(cmd.type);
+                    break;
+            }
+        }
+    }
+
+    async function run(list, ctx) {
+        // 不调用 reset()：并行事件可能同时执行，reset 会取消彼此的等待
+        steps = 0;
+        try {
+            await runRange(list || [], 0, (list || []).length, 0, ctx || {});
+        } catch (e) {
+            if (e !== ABORT) throw e;   // 事件中断：安静结束
+        }
+    }
+
+    window.SeInterpreter = {
+        init,
+        reset,
+        run,
+        bindCanvas,
+        setCommonEvents,
+        getVars,
+        getSwitches,
+        getVar,
+        setVar,
+        getSwitch,
+        setSwitch
+    };
+})();

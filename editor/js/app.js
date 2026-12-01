@@ -1,0 +1,1606 @@
+/**
+ * app.js — 编辑器主逻辑：打开工程 / 地图列表 / 加载地图 / 侧栏信息
+ * 依赖：SeLoader、Tileset、MapView
+ */
+(function() {
+    'use strict';
+
+    const $ = (id) => document.getElementById(id);
+
+    const state = {
+        system: null,
+        mapinfos: [],
+        tilesets: [],
+        current: null, // 当前地图对象
+        selectedEventId: null,
+        selectedTile: 0, // 当前选中的图块 id
+        layer: 0, // 当前编辑层
+        dirty: false,
+        selCmd: null, // 当前选中的指令 { eventId, pageIndex, index, cmd }
+        previewImage: null,
+        previewPath: '',
+        projectKey: '', // 草稿命名空间：游戏名 + 地图数
+        writeHandle: null, // 保存目录句柄（只在本次会话有效）
+        dbs: {}, // 数据库：key → {def, path, raw, rawText, style}
+        dbDirty: {}, // 数据库改动标记：key → true
+        selectedCell: null, // 选中的空地图格 {x, y}
+        clipboardEvent: null, // 复制的事件（深拷贝）
+        pendingMove: null, // 正在移动的事件 id：下一次点格子落点
+        newFiles: new Map() // 新建地图等还不存在的文件：path → text
+    };
+
+    // 撤销/重做：一次笔画 = 一个 stroke
+    const undoStack = [];
+    const redoStack = [];
+    let stroke = null;
+
+    const tilesetCache = new Map(); // tilesetId → 解码后的图块组
+    let loadToken = 0; // 防止快速切换地图时旧请求后到、覆盖新结果
+
+    /* ---------------- 启动 ---------------- */
+
+    MapView.init('mapCanvas', 'stage');
+    if (window.Windows) {
+        Windows.init({
+            onShow: (key) => {
+                if (key === 'db' && window.DBPanel) DBPanel.render();
+                if (key === 'info' && state.current) renderMapInfo(state.current);
+            },
+            onHide: (key) => {
+                // 关掉「指令」窗口 → 图片/色调预览也要退出
+                if (key === 'cmd' && state.selCmd) clearCommandPreview();
+            }
+        });
+    }
+    MapView.setHandlers({
+        onHover: onHoverCell,
+        onSelectEvent: (ev) => focusEvent(ev, false),
+        onMapClick: onMapClick,
+        onPaint: onPaintCell,
+        onStrokeStart: onStrokeStart,
+        onStrokeEnd: onStrokeEnd,
+        onPhotoMove: onPhotoMove
+    });
+
+    $('btnOpen').addEventListener('click', openProject);
+    $('btnSave').addEventListener('click', saveCurrent);
+    $('btnExport').addEventListener('click', exportCurrent);
+    $('mapSelect').addEventListener('change', (e) => {
+        const id = Number(e.target.value);
+        if (Number.isNaN(id) || e.target.value === '') return;
+        if (state.dirty && !window.confirm('当前地图有未保存的修改，切走会丢失，确定继续？')) {
+            e.target.value = String(state.current ? state.current.id : '');
+            return;
+        }
+        loadMap(id);
+    });
+    $('btnZoomIn').addEventListener('click', () => MapView.setZoom(MapView.getZoom() * 1.25));
+    $('btnZoomOut').addEventListener('click', () => MapView.setZoom(MapView.getZoom() / 1.25));
+    $('btnFit').addEventListener('click', () => MapView.fit());
+
+    // ---- 地图列表 / 新建地图 / 快捷按钮 ----
+    $('btnMapNew').addEventListener('click', () => {
+        const box = $('newMapBox');
+        box.classList.toggle('hidden');
+        if (!box.classList.contains('hidden')) {
+            fillNewMapTilesets();
+            $('newMapName').focus();
+        }
+    });
+    $('btnMapCancel').addEventListener('click', () => $('newMapBox').classList.add('hidden'));
+    $('btnMapCreate').addEventListener('click', createMap);
+    $('btnDrawMap').addEventListener('click', () => {
+        if (!state.current) return setStatus('先选一张地图', true);
+        switchTab('tile');
+    });
+    $('btnViewEvents').addEventListener('click', () => {
+        if (!state.current) return setStatus('先选一张地图', true);
+        switchTab('event');
+    });
+
+    // ---- 地图设置：图块组 / BGM / 环境音 / 远景 ----
+    $('infoTilesetSelect').addEventListener('change', (e) => {
+        applyMapSetting({ tilesetId: Number(e.target.value) });
+    });
+    $('infoMusic').addEventListener('change', (e) => applyMapSetting({ music: e.target.value.trim() }));
+    $('infoEnv').addEventListener('change', (e) => applyMapSetting({ env: e.target.value.trim() }));
+    $('infoFar').addEventListener('change', (e) => applyMapSetting({ far: e.target.value.trim() }));
+
+    function bindPickerButton(id, conf) {
+        const btn = $(id);
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+            if (!state.current) return setStatus('先选一张地图', true);
+            if (!window.FilePicker) return setStatus('文件选择器不可用', true);
+            FilePicker.open({
+                kind: conf.kind,
+                roots: conf.roots,
+                title: conf.title,
+                value: conf.get(),
+                onPick: (v) => applyMapSetting(conf.set(v || ''))
+            });
+        });
+    }
+    bindPickerButton('btnPickMusic', {
+        kind: 'audio', roots: ['audio/BGM'], title: '选择背景音乐',
+        get: () => $('infoMusic').value, set: (v) => ({ music: v })
+    });
+    bindPickerButton('btnPickEnv', {
+        kind: 'audio', roots: ['audio/ENV'], title: '选择环境音',
+        get: () => $('infoEnv').value, set: (v) => ({ env: v })
+    });
+    bindPickerButton('btnPickFar', {
+        kind: 'image', roots: ['image/parallax'], title: '选择远景图片',
+        get: () => $('infoFar').value, set: (v) => ({ far: v })
+    });
+
+    // ---- 工具 / 图层 ----
+    $('layerSelect').addEventListener('change', (e) => {
+        state.layer = Number(e.target.value) || 0;
+        setStatus(`当前编辑层：${state.layer}`);
+    });
+
+    const toolButtons = {
+        brush: $('toolBrush'),
+        erase: $('toolEraser'),
+        pan: $('toolPan')
+    };
+
+    function setTool(name) {
+        MapView.setPaintMode(name);
+        for (const [k, btn] of Object.entries(toolButtons)) {
+            btn.classList.toggle('active', k === name);
+        }
+        setStatus(name === 'pan' ? '平移模式' : (name === 'brush' ? '画笔：左键绘制' : '橡皮：左键擦除'));
+    }
+
+    toolButtons.brush.addEventListener('click', () => setTool('brush'));
+    toolButtons.erase.addEventListener('click', () => setTool('erase'));
+    toolButtons.pan.addEventListener('click', () => setTool('pan'));
+
+    // ---- 撤销 / 重做 ----
+    $('btnUndo').addEventListener('click', undo);
+    $('btnRedo').addEventListener('click', redo);
+
+    $('palette').addEventListener('click', (e) => {
+        const m = state.current;
+        if (!m || !m.tileset) return;
+        const cv = $('palette');
+        const rect = cv.getBoundingClientRect();
+        const x = (e.clientX - rect.left) * (cv.width / rect.width);
+        const y = (e.clientY - rect.top) * (cv.height / rect.height);
+        const col = Math.floor(x / 32);
+        const row = Math.floor(y / 32);
+        if (col < 0 || row < 0 || col >= m.tileset.cols || row >= m.tileset.rows) return;
+        state.selectedTile = row * m.tileset.cols + col;
+        $('selTile').textContent = '#' + state.selectedTile;
+        drawPalette(m);
+        setStatus(`已选中图块 #${state.selectedTile}`);
+    });
+
+    // ---- 快捷键 ----
+    window.addEventListener('keydown', (e) => {
+        if (document.body.classList.contains('playing')) return; // 试玩中，编辑器快捷键让位
+        if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+            e.preventDefault();
+            if (e.shiftKey) redo(); else undo();
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+            e.preventDefault();
+            redo();
+            return;
+        }
+        if (e.ctrlKey || e.metaKey) return;
+
+        if (e.key === 'Escape') {
+            if (state.pendingMove) {
+                state.pendingMove = null;
+                setStatus('已取消移动');
+                return;
+            }
+            if (state.selCmd) {
+                clearCommandPreview();
+                switchTab('event');
+                return;
+            }
+        }
+
+        if (e.key === '1' || e.key === '2' || e.key === '3') {
+            state.layer = Number(e.key) - 1;
+            $('layerSelect').value = String(state.layer);
+            setStatus(`当前编辑层：${state.layer}`);
+        } else if (e.key === 'b' || e.key === 'B') setTool('brush');
+        else if (e.key === 'e' || e.key === 'E') setTool('erase');
+        else if (e.key === 'p' || e.key === 'P') setTool('pan');
+    });
+
+    // 同步缩放百分比显示
+    let lastZoom = -1;
+    (function tick() {
+        const z = MapView.getZoom();
+        if (z !== lastZoom) {
+            lastZoom = z;
+            $('zoomLabel').textContent = Math.round(z * 100) + '%';
+        }
+        requestAnimationFrame(tick);
+    })();
+
+    /* ---------------- 工程 ---------------- */
+
+    async function openProject() {
+        const btn = $('btnOpen');
+        if (btn.disabled) return;
+        const label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '选择中…';
+
+        try {
+            try {
+                setStatus('请选择游戏工程文件夹…');
+                await SeLoader.pickFolder();
+            } catch (e) {
+                setStatus('已取消选择', false);
+                return;
+            }
+
+            console.log(`[editor] 已载入 ${SeLoader.fileCount} 个文件`);
+            setStatus(`已载入 ${SeLoader.fileCount} 个文件，正在读取工程…`);
+
+            if (!SeLoader.exists('data/system.json')) {
+                const all = SeLoader.listFiles('');
+                const sample = all.slice(0, 5).join('、') || '（空）';
+                const deeper = all.find((p) => p.endsWith('data/system.json'));
+                let msg = `找不到 data/system.json\n` +
+                    `已载入 ${SeLoader.fileCount} 个文件，例如：${sample}\n` +
+                    `请选择包含 data/ 与 image/ 的「游戏根目录」。`;
+                if (deeper) {
+                    msg += `\n\n检测到更深一层的路径：${deeper}\n→ 请选择往里再进一层的文件夹。`;
+                }
+                throw new Error(msg);
+            }
+
+            state.system = await SeLoader.loadJSON('data/system.json');
+            const infoText = await SeLoader.loadText('data/mapinfos.json');
+            const info = JSON.parse(infoText);
+            state.mapinfos = (info.MapList || []).slice().sort((a, b) => a.Order - b.Order);
+
+            await loadDatabases();
+            // 图块组只在 tilesets.json 里存一份：让地图/调色板与数据库共用同一个数组，
+            // 这样通行/覆盖编辑改的就是待保存的那份数据。
+            state.tilesets = (state.dbs.tileset && state.dbs.tileset.raw.tilesetList) || [];
+            // 地图顺序/名称也在这里编辑，把它当成一份可保存的「数据库」文档
+            state.dbs.mapinfos = {
+                def: { key: 'mapinfos', path: 'data/mapinfos.json' },
+                path: 'data/mapinfos.json',
+                raw: info,
+                rawText: infoText,
+                style: SeSerialize.detect(infoText)
+            };
+            fillNewMapTilesets();
+            renderMapList();
+
+            tilesetCache.clear();
+            state.projectKey = `${state.system.GameName || 'project'}#${state.mapinfos.length}`;
+            state.writeHandle = null; // 换工程必须重新选保存位置
+            updateSaveUi();
+            restoreDbDrafts();
+
+            const sel = $('mapSelect');
+            sel.innerHTML = '';
+            for (const m of state.mapinfos) {
+                const opt = document.createElement('option');
+                opt.value = String(m.MapID);
+                opt.textContent = `${m.Order}. ${m.MapName}（id ${m.MapID}）`;
+                sel.appendChild(opt);
+            }
+            sel.disabled = state.mapinfos.length === 0;
+
+            $('projectName').textContent = `${state.system.GameName || '未命名游戏'} · ${state.mapinfos.length} 张地图`;
+            $('emptyHint').classList.add('hidden');
+
+            // 默认打开起始地图
+            const startId = state.system.StartMapID;
+            const target = state.mapinfos.find((m) => m.MapID === startId) || state.mapinfos[0];
+            if (target) {
+                sel.value = String(target.MapID);
+                await loadMap(target.MapID);
+            }
+            if (target) setStatus('工程已打开');
+        } catch (e) {
+            console.error(e);
+            setStatus('读取失败：' + e.message, true);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = label;
+        }
+    }
+
+    /* ---------------- 地图列表 / 新建地图 ---------------- */
+
+    function renderMapList() {
+        const ul = $('mapList');
+        if (!ul) return;
+        ul.innerHTML = '';
+        for (const m of state.mapinfos) {
+            const li = document.createElement('li');
+            li.dataset.id = String(m.MapID);
+            li.classList.toggle('active', !!state.current && state.current.id === m.MapID);
+
+            const id = document.createElement('span');
+            id.className = 'li-id';
+            id.textContent = String(m.MapID);
+            const nm = document.createElement('span');
+            nm.className = 'li-name';
+            nm.textContent = m.MapName || `地图 ${m.MapID}`;
+            const meta = document.createElement('span');
+            meta.className = 'li-pos';
+            meta.textContent = m.MapPath || '';
+            li.append(id, nm, meta);
+            li.addEventListener('click', () => {
+                // 点已选中的地图：唤出地图信息（不再重复加载）
+                if (state.current && state.current.id === m.MapID) {
+                    if (window.Windows) Windows.open('info');
+                    return;
+                }
+                chooseMap(m.MapID);
+            });
+            ul.appendChild(li);
+        }
+        $('mapCount').textContent = `${state.mapinfos.length} 张`;
+    }
+
+    async function chooseMap(id) {
+        if (state.current && state.current.id === id) return;
+        if (state.dirty && !window.confirm('当前地图有未保存的修改，切走会丢失，确定继续？')) return;
+        const sel = $('mapSelect');
+        if (sel) sel.value = String(id);
+        await loadMap(id);
+    }
+
+    function fillNewMapTilesets() {
+        const sel = $('newMapTileset');
+        if (!sel) return;
+        sel.innerHTML = '';
+        for (const t of state.tilesets || []) {
+            const opt = document.createElement('option');
+            opt.value = String(t.id);
+            opt.textContent = `${t.id}. ${t.name}`;
+            sel.appendChild(opt);
+        }
+        if (state.current) sel.value = String(state.current.tilesetId);
+    }
+
+    /** 新建地图：写入内存地图 + mapinfos 条目，真正落盘交给保存 */
+    function createMap() {
+        const name = ($('newMapName').value || '').trim();
+        const w = Math.max(1, Math.min(128, Number($('newMapW').value) || 0));
+        const h = Math.max(1, Math.min(128, Number($('newMapH').value) || 0));
+        const tilesetId = Number($('newMapTileset').value);
+
+        if (!name) return setStatus('给新地图起个名字', true);
+        if (!w || !h) return setStatus('长宽要大于 0', true);
+        if (!Number.isFinite(tilesetId)) return setStatus('图块组没选', true);
+        if (!window.SeSerialize) return setStatus('缺少 serialize.js，无法新建', true);
+
+        const id = state.mapinfos.reduce((mx, m) => Math.max(mx, m.MapID), -1) + 1;
+        const total = w * h;
+        const raw = {
+            MapID: id,
+            Width: w,
+            Height: h,
+            TileID: tilesetId,
+            FarImg: ($('newMapFar').value || '').trim(),
+            music: ($('newMapMusic').value || '').trim(),
+            env: ($('newMapEnv').value || '').trim(),
+            MapEventList: [],
+            md: [[[-1, total]], [[-1, total]], [[-1, total]]]
+        };
+        const style = state.dbs.mapinfos ? state.dbs.mapinfos.style : { pretty: true, crlf: true };
+        const text = SeSerialize.dump(raw, style);
+        const path = `data/map${id}.json`;
+        state.newFiles.set(path, text);
+
+        const order = state.mapinfos.reduce((mx, m) => Math.max(mx, m.Order), -1) + 1;
+        const entry = { Order: order, MapID: id, MapName: name, MapPath: `map${id}.json` };
+        state.dbs.mapinfos.raw.MapList.push(entry);
+        state.dbDirty.mapinfos = true;
+        state.mapinfos.push(entry);
+        state.mapinfos.sort((a, b) => a.Order - b.Order);
+
+        $('newMapBox').classList.add('hidden');
+        $('newMapName').value = '';
+
+        loadMap(id);
+        renderMapList();
+        updateSaveUi();
+        setStatus(`已新建地图「${name}」${w}×${h}，保存时会写入 ${path} 与 mapinfos.json`);
+    }
+
+    /* ---------------- 右键菜单 / 格子操作 ---------------- */
+
+    function closeMenu() {
+        const old = document.querySelector('.ctx-menu');
+        if (old && old.remove) old.remove();
+        document.removeEventListener('mousedown', menuOutside, true);
+        document.removeEventListener('keydown', menuEsc, true);
+    }
+
+    function menuOutside(e) {
+        const m = document.querySelector('.ctx-menu');
+        if (m && m.contains && !m.contains(e.target)) closeMenu();
+    }
+
+    function menuEsc(e) {
+        if (e.key === 'Escape') closeMenu();
+    }
+
+    function showMenu(x, y, items) {
+        closeMenu();
+        if (!items || !items.length) return;
+        const menu = document.createElement('div');
+        menu.className = 'ctx-menu';
+        for (const it of items) {
+            const b = document.createElement('button');
+            b.className = 'ctx-item' + (it.danger ? ' danger' : '');
+            b.textContent = it.label;
+            b.addEventListener('click', () => {
+                closeMenu();
+                if (it.onClick) it.onClick();
+            });
+            menu.appendChild(b);
+        }
+        menu.style.left = Math.min(x, window.innerWidth - 190) + 'px';
+        menu.style.top = Math.min(y, window.innerHeight - 220) + 'px';
+        document.body.appendChild(menu);
+        setTimeout(() => {
+            document.addEventListener('mousedown', menuOutside, true);
+            document.addEventListener('keydown', menuEsc, true);
+        }, 0);
+    }
+
+    /** 画布点击：第一次选中/切换，重复点击已选中的目标才弹菜单 */
+    function onMapClick(p) {
+        const cell = p.cell;
+        const ev = p.event;
+
+        if (state.pendingMove) {
+            const id = state.pendingMove;
+            state.pendingMove = null;
+            moveEventTo(id, cell);
+            return;
+        }
+
+        if (ev) {
+            state.selectedCell = null;
+            MapView.setSelectedCell(null);
+            if (state.selectedEventId === ev.id) {
+                showMenu(p.clientX, p.clientY, [
+                    { label: '移动事件', onClick: () => beginMove(ev.id) },
+                    { label: '复制事件', onClick: () => copyEvent(ev.id) },
+                    { label: '删除事件', danger: true, onClick: () => deleteEvent(ev.id) }
+                ]);
+            } else {
+                focusEvent(ev, false);
+            }
+            return;
+        }
+
+        const same = state.selectedCell &&
+            state.selectedCell.x === cell.x && state.selectedCell.y === cell.y;
+        state.selectedCell = { x: cell.x, y: cell.y };
+        MapView.setSelectedCell(state.selectedCell);
+        if (!same) {
+            setStatus(`已选中格子 (${cell.x}, ${cell.y})，再点一次可新建事件 / 设为起点 / 粘贴`);
+            return;
+        }
+        showCellMenu(cell, p.clientX, p.clientY);
+    }
+
+    function showCellMenu(cell, x, y) {
+        const items = [
+            { label: '新建事件', onClick: () => newEventAt(cell) },
+            { label: '设为起点', onClick: () => setStartPoint(cell) }
+        ];
+        if (state.clipboardEvent) {
+            items.push({ label: '粘贴事件', onClick: () => pasteEventAt(cell) });
+        }
+        showMenu(x, y, items);
+    }
+
+    function newEventAt(cell) {
+        const ev = EventPanel.addEventAt(cell.x, cell.y);
+        if (ev) {
+            switchTab('event');
+            setStatus(`已在 (${cell.x}, ${cell.y}) 新建事件 ${ev.id}`);
+        }
+    }
+
+    function copyEvent(id) {
+        const ev = EventPanel.getEvent(id);
+        if (!ev) return;
+        state.clipboardEvent = {
+            name: `${ev.name} 副本`,
+            pages: JSON.parse(JSON.stringify(ev.pages))
+        };
+        setStatus(`已复制事件 ${ev.id}「${ev.name}」；到目标格子再点一次 → 粘贴事件`);
+    }
+
+    function pasteEventAt(cell) {
+        if (!state.clipboardEvent) return;
+        const ev = EventPanel.addEventAt(cell.x, cell.y, {
+            name: state.clipboardEvent.name,
+            pages: JSON.parse(JSON.stringify(state.clipboardEvent.pages))
+        });
+        if (ev) {
+            switchTab('event');
+            setStatus(`已粘贴事件 ${ev.id} 到 (${cell.x}, ${cell.y})`);
+        }
+    }
+
+    function deleteEvent(id) {
+        if (EventPanel.deleteEventById(id)) setStatus(`已删除事件 ${id}`);
+    }
+
+    function beginMove(id) {
+        state.pendingMove = id;
+        setStatus(`移动事件 ${id}：点击目标格子（Esc 取消）`);
+    }
+
+    function moveEventTo(id, cell) {
+        const m = state.current;
+        const ev = m && m.events.find((e) => e.id === id);
+        if (!ev) return;
+        ev.x = cell.x;
+        ev.y = cell.y;
+        markDirty();
+        MapView.selectEvent(id);
+        MapView.redraw();
+        EventPanel.render(m);
+        setStatus(`事件 ${id} 已移动到 (${cell.x}, ${cell.y})`);
+    }
+
+    function setStartPoint(cell) {
+        const m = state.current;
+        if (!m) return;
+        const entry = state.dbs.system;
+        if (!entry || !entry.raw) return setStatus('system.json 没载入，无法改起点', true);
+        entry.raw.StartMapID = m.id;
+        entry.raw.StartPos = cell.y * m.width + cell.x;
+        state.dbDirty.system = true;
+        markDirty();
+        updateSaveUi();
+        setStatus(`起点已设为地图 ${m.id} 的 (${cell.x}, ${cell.y})，StartPos=${entry.raw.StartPos}（保存时写入 system.json）`);
+    }
+
+    /* ---------------- 数据库 ---------------- */
+
+    /** 载入 7 个数据库 + 只读的引用库（公共事件） */
+    async function loadDatabases() {
+        state.dbs = {};
+        state.dbDirty = {};
+        for (const def of DBModel.LIST.concat(DBModel.REFS)) {
+            if (!SeLoader.exists(def.path)) continue;
+            try {
+                const rawText = await SeLoader.loadText(def.path);
+                state.dbs[def.key] = {
+                    def,
+                    path: def.path,
+                    raw: JSON.parse(rawText),
+                    rawText,
+                    style: SeSerialize.detect(rawText)
+                };
+            } catch (e) {
+                console.warn('[editor] 数据库载入失败', def.path, e.message);
+            }
+        }
+        DBPanel.setDocs(state.dbs);
+    }
+
+    /** 打开工程后提示恢复数据库草稿（地图草稿在 maybeRestoreDraft 里处理） */
+    function restoreDbDrafts() {
+        if (!state.projectKey) return 0;
+        let n = 0;
+        for (const key of Object.keys(state.dbs)) {
+            const e = state.dbs[key];
+            const d = Save.readDraft(state.projectKey, e.path);
+            if (!d || !d.text) continue;
+            try {
+                if (JSON.stringify(JSON.parse(d.text)) === JSON.stringify(e.raw)) {
+                    Save.clearDraft(state.projectKey, e.path);
+                    continue;
+                }
+            } catch (err) {
+                continue;
+            }
+            const when = new Date(d.at || Date.now()).toLocaleString();
+            if (!window.confirm(`${e.path} 有未保存的草稿（${when}），要恢复吗？`)) continue;
+            try {
+                e.raw = JSON.parse(d.text);
+                state.dbDirty[key] = true;
+                n++;
+            } catch (err) {
+                console.warn('[editor] 草稿恢复失败', e.path, err.message);
+            }
+        }
+        if (n) {
+            state.dirty = true;
+            $('dirtyFlag').classList.remove('hidden');
+            DBPanel.setDocs(state.dbs);
+            updateSaveUi();
+        }
+        return n;
+    }
+
+    /* ---------------- 地图 ---------------- */
+
+    async function loadMap(mapId) {
+        const token = ++loadToken;
+        try {
+            setStatus(`正在加载地图 ${mapId}…`);
+            const info = state.mapinfos.find((m) => m.MapID === mapId);
+            const path = 'data/' + (info && info.MapPath ? info.MapPath : `map${mapId}.json`);
+
+            let rawText;
+            if (state.newFiles.has(path)) {
+                rawText = state.newFiles.get(path); // 刚新建、还没落盘的地图
+            } else {
+                if (!SeLoader.exists(path)) throw new Error(`找不到 ${path}`);
+                rawText = await SeLoader.loadText(path);
+            }
+            const raw = JSON.parse(rawText);
+            const width = raw.Width;
+            const height = raw.Height;
+            const total = width * height;
+
+            const layers = (raw.md || []).map((rle) => decodeRLE(rle, total));
+            while (layers.length < 3) layers.push(new Int32Array(total).fill(-1));
+
+            const events = (raw.MapEventList || []).map((ev) => ({
+                id: ev.Id,
+                name: ev.Name || `Ev${ev.Id}`,
+                x: ev.Pos % width,
+                y: Math.floor(ev.Pos / width),
+                pages: ev.PageList || []
+            }));
+
+            const tileset = await getTileset(raw.TileID);
+
+            if (token !== loadToken) return; // 已被更新的请求取代
+
+            state.current = {
+                id: raw.MapID,
+                name: info ? info.MapName : '',
+                width,
+                height,
+                layers,
+                events,
+                tileset,
+                tilesetId: raw.TileID,
+                path,
+                raw,
+                rawText
+            };
+            state.selectedEventId = null;
+            state.selectedCell = null;
+            state.pendingMove = null;
+
+            MapView.setMap(state.current, tileset);
+            loadFarImage(state.current);
+            renderMapInfo(state.current);
+            renderMapList();
+            EventPanel.render(state.current);
+            refreshTileEdit();
+            clearHoverInfo();
+
+            // 切图后重置编辑状态
+            undoStack.length = 0;
+            redoStack.length = 0;
+            stroke = null;
+            clearDirty();
+
+            state.selCmd = null;
+            state.previewPath = '';
+            state.previewImage = null;
+            MapView.setPreview(null);
+            CmdPanel.clear();
+            updateUndoButtons();
+            if (tileset) {
+                state.selectedTile = Math.min(state.selectedTile, tileset.cols * tileset.rows - 1);
+                $('selTile').textContent = '#' + state.selectedTile;
+            }
+            drawPalette(state.current);
+
+            const playBtn = $('btnPlay');
+            if (playBtn) playBtn.disabled = false;
+
+            updateSaveUi();
+            maybeRestoreDraft();
+
+            if (!tileset || !tileset.img) {
+                setStatus(`地图已加载，但图块组 ${raw.TileID} 的图片加载失败（仅显示网格）`, true);
+            } else {
+                setStatus(`地图「${state.current.name}」已加载：${width}×${height}，${events.length} 个事件`);
+            }
+        } catch (e) {
+            console.error(e);
+            setStatus('加载地图失败：' + e.message, true);
+        }
+    }
+
+    /**
+     * 加载当前地图的远景图（image/parallax/<FarImg>），失败则清空
+     */
+    async function loadFarImage(m) {
+        const name = m && m.raw ? String(m.raw.FarImg || '').trim() : '';
+        if (!name) {
+            if (typeof MapView.setFarImage === 'function') MapView.setFarImage(null);
+            return;
+        }
+        try {
+            const img = await SeLoader.loadImage(SeConfig.PATH.parallax + name);
+            if (typeof MapView.setFarImage === 'function') MapView.setFarImage(img);
+        } catch (e) {
+            if (typeof MapView.setFarImage === 'function') MapView.setFarImage(null);
+            console.warn('[app] 远景加载失败:', name, e && e.message);
+        }
+    }
+
+    async function getTileset(id) {
+        if (tilesetCache.has(id)) return tilesetCache.get(id);
+        const raw = state.tilesets.find((t) => t.id === id);
+        if (!raw) {
+            console.warn('[app] 找不到图块组', id);
+            return null;
+        }
+        const ts = await Tileset.load(raw);
+        tilesetCache.set(id, ts);
+        return ts;
+    }
+
+    function decodeRLE(rle, total) {
+        const out = new Int32Array(total);
+        let i = 0;
+        for (let k = 0; k + 1 < rle.length; k += 2) {
+            const val = rle[k];
+            const cnt = rle[k + 1];
+            for (let j = 0; j < cnt && i < total; j++) out[i++] = val;
+        }
+        while (i < total) out[i++] = -1;
+        return out;
+    }
+
+    /* ---------------- 绘制 / 撤销 ---------------- */
+
+    function onStrokeStart() {
+        stroke = { changes: [] };
+    }
+
+    function onPaintCell(cell, mode) {
+        const m = state.current;
+        if (!m) return;
+
+        const layer = state.layer;
+        const idx = cell.y * m.width + cell.x;
+        const arr = m.layers[layer];
+        const nv = mode === 'erase' ? -1 : state.selectedTile;
+        const old = arr[idx];
+        if (old === nv) return;
+
+        arr[idx] = nv;
+        if (stroke) stroke.changes.push({ layer, idx, old, nv });
+        markDirty();
+        MapView.redraw();
+        onHoverCell(cell);
+    }
+
+    function onStrokeEnd() {
+        if (stroke && stroke.changes.length) {
+            undoStack.push(stroke);
+            redoStack.length = 0;
+            if (undoStack.length > 200) undoStack.shift();
+        }
+        stroke = null;
+        updateUndoButtons();
+    }
+
+    function undo() {
+        const s = undoStack.pop();
+        if (!s || !state.current) return;
+        for (const c of s.changes) state.current.layers[c.layer][c.idx] = c.old;
+        redoStack.push(s);
+        markDirty();
+        MapView.redraw();
+        updateUndoButtons();
+        setStatus('已撤销');
+    }
+
+    function redo() {
+        const s = redoStack.pop();
+        if (!s || !state.current) return;
+        for (const c of s.changes) state.current.layers[c.layer][c.idx] = c.nv;
+        undoStack.push(s);
+        markDirty();
+        MapView.redraw();
+        updateUndoButtons();
+        setStatus('已重做');
+    }
+
+    function updateUndoButtons() {
+        $('btnUndo').disabled = undoStack.length === 0;
+        $('btnRedo').disabled = redoStack.length === 0;
+    }
+
+    function markDirty() {
+        state.dirty = true;
+        $('dirtyFlag').classList.remove('hidden');
+        scheduleDraft();
+    }
+
+    function clearDirty() {
+        state.dirty = false;
+        $('dirtyFlag').classList.add('hidden');
+    }
+
+    /* ---------------- 调色板 ---------------- */
+
+    function drawPalette(m) {
+        const cv = $('palette');
+        const ctx = cv.getContext('2d');
+        const ts = m && m.tileset;
+
+        if (!ts || !ts.img) {
+            cv.width = 256;
+            cv.height = 96;
+            ctx.clearRect(0, 0, cv.width, cv.height);
+            ctx.fillStyle = '#6b7280';
+            ctx.font = '12px system-ui, sans-serif';
+            ctx.fillText('无图集可显示', 12, 28);
+            return;
+        }
+
+        const w = ts.cols * 32;
+        const h = ts.rows * 32;
+        cv.width = w;
+        cv.height = h;
+
+        ctx.imageSmoothingEnabled = false;
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(ts.img, 0, 0, w, h, 0, 0, w, h);
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0; x <= ts.cols; x++) {
+            ctx.moveTo(x * 32 + 0.5, 0);
+            ctx.lineTo(x * 32 + 0.5, h);
+        }
+        for (let y = 0; y <= ts.rows; y++) {
+            ctx.moveTo(0, y * 32 + 0.5);
+            ctx.lineTo(w, y * 32 + 0.5);
+        }
+        ctx.stroke();
+
+        const c = state.selectedTile % ts.cols;
+        const r = Math.floor(state.selectedTile / ts.cols);
+        ctx.strokeStyle = '#4d8dff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(c * 32 + 1, r * 32 + 1, 30, 30);
+    }
+
+    /* ---------------- 面板切换 ---------------- */
+
+    function switchTab(name) {
+        if (window.Windows) {
+            Windows.open(name);
+        } else {
+            for (const btn of document.querySelectorAll('#tabs .tab')) {
+                btn.classList.toggle('active', btn.dataset.tab === name);
+            }
+            for (const pane of document.querySelectorAll('.pane')) {
+                pane.classList.toggle('active', pane.dataset.pane === name);
+            }
+        }
+        if (name === 'db' && window.DBPanel) DBPanel.render();
+    }
+
+    /* ---------------- 事件面板 ---------------- */
+
+    EventPanel.init({
+        getSwitches: () => (state.system && state.system.Switches) || [],
+        getVariables: () => (state.system && state.system.Variables) || [],
+        onChange: () => {
+            markDirty();
+            MapView.redraw();
+        },
+        onEventAdded: () => {
+            MapView.redraw();
+            renderMapInfo(state.current);
+        },
+        onEventRemoved: () => {
+            MapView.redraw();
+            renderMapInfo(state.current);
+        },
+        onCommandSelect: (sel) => selectCommand(sel),
+        onSelectEvent: (id) => {
+            // 列表里选事件 → 地图同步高亮（不反过来弹窗）
+            if (!id) return;
+            state.selectedEventId = id;
+            state.selectedCell = null;
+            MapView.selectEvent(id);
+            MapView.setSelectedCell(null);
+            MapView.redraw();
+        },
+        onStructureChange: () => {
+            markDirty();
+            MapView.redraw();
+        }
+    });
+
+    /* ---------------- 指令面板 ---------------- */
+
+    const photoCache = new Map();
+
+    CmdPanel.init({
+        getEvents: () => (state.current ? state.current.events : []),
+        getSwitches: () => (state.system && state.system.Switches) || [],
+        getVariables: () => (state.system && state.system.Variables) || [],
+        onChange: () => markDirty(),
+        refreshPreview: () => refreshPreview(),
+        onDeleteCommand: () => EventPanel.deleteCommand(),
+        onToggleElse: (cmd) => EventPanel.toggleElse(cmd),
+        onMoveUp: () => EventPanel.moveCommand(-1),
+        onMoveDown: () => EventPanel.moveCommand(1)
+    });
+
+    /* ---------------- 数据库面板 ---------------- */
+
+    DBPanel.init({
+        getMaps: () => state.mapinfos,
+        onChange: (key) => {
+            state.dbDirty[key] = true;
+            markDirty();
+            updateSaveUi();
+        },
+        getDirty: (key) => !!state.dbDirty[key],
+        getTilesetImage: async (id) => {
+            const ts = await getTileset(id);
+            return ts && ts.img;
+        },
+        onTilesetChange: (raw) => applyTilesetEdit(raw),
+        setStatus
+    });
+
+    /* ---------------- 图块组：通行 / 四向 / 覆盖 ---------------- */
+
+    let tileEdit = null;
+    let tileMode = 'paint';
+
+    function decodeBytes(b64) {
+        if (!b64) return new Uint8Array(0);
+        try {
+            const bin = atob(b64);
+            const out = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+            return out;
+        } catch (e) {
+            return new Uint8Array(0);
+        }
+    }
+
+    function findTilesetRaw(id) {
+        return (state.tilesets || []).find((t) => t.id === id) || null;
+    }
+
+    /** 通行/覆盖改动后：让地图、悬停、试玩已经在用的解码对象立刻用上新值 */
+    function applyTilesetEdit(raw) {
+        const ts = tilesetCache.get(raw.id);
+        if (ts) {
+            ts.c1 = decodeBytes(raw.c1);
+            ts.c2 = decodeBytes(raw.c2);
+        }
+        state.dbDirty.tileset = true;
+        markDirty();
+        updateSaveUi();
+        MapView.redraw();
+    }
+
+    function tileEditTarget() {
+        return state.current ? findTilesetRaw(state.current.tilesetId) : null;
+    }
+
+    function refreshTileEdit() {
+        if (!tileEdit || tileMode === 'paint') return;
+        const raw = tileEditTarget();
+        if (raw) tileEdit.setSource(raw);
+    }
+
+    function setTileMode(mode) {
+        // mode: 'paint' 绘制 | 'edit' 编辑（通行 / 四向 / 覆盖 在编辑框自己的工具条里切）
+        tileMode = mode;
+        const modes = $('tileModes');
+        if (modes && modes.querySelectorAll) {
+            for (const b of modes.querySelectorAll('.btn')) b.classList.toggle('active', b.dataset.tilemode === mode);
+        }
+        const paintBox = $('tilePaintBox');
+        const editBox = $('tileEditBox');
+        if (paintBox) paintBox.classList.toggle('hidden', mode !== 'paint');
+        if (editBox) editBox.classList.toggle('hidden', mode !== 'edit');
+
+        if (mode === 'paint') {
+            // 进入绘制模式时退出图片/色调预览（预览模式下画布不接受绘制）
+            if (state.selCmd) {
+                state.selCmd = null;
+                MapView.setPreview(null);
+                CmdPanel.clear();
+            }
+            return;
+        }
+
+        if (!tileEdit && window.TileEdit && editBox) {
+            tileEdit = TileEdit.create(editBox, {
+                getImage: async (id) => {
+                    const ts = await getTileset(id);
+                    return ts && ts.img;
+                },
+                onChange: applyTilesetEdit,
+                onStatus: (s) => setStatus(s)
+            });
+        }
+        refreshTileEdit();
+        const raw = tileEditTarget();
+        if (raw && window.TileEdit) setStatus(`正在编辑图块组「${raw.name}」：上方切通行 / 四向 / 覆盖，改完记得保存`);
+    }
+
+    const tileModesBox = $('tileModes');
+    if (tileModesBox && tileModesBox.querySelectorAll) {
+        for (const b of tileModesBox.querySelectorAll('.btn')) {
+            b.addEventListener('click', () => setTileMode(b.dataset.tilemode));
+        }
+    }
+
+    /** 退出图片/色调预览并清空指令面板选中 */
+    function clearCommandPreview() {
+        state.selCmd = null;
+        state.previewPath = '';
+        state.previewImage = null;
+        MapView.setPreview(null);
+        if (window.CmdPanel) CmdPanel.clear();
+    }
+
+    async function selectCommand(sel) {
+        state.selCmd = sel;
+        CmdPanel.render(sel);
+
+        if (!sel || !sel.cmd) {
+            MapView.setPreview(null);
+            return;
+        }
+
+        switchTab('cmd');
+
+        const previewable = sel.cmd.type === 'PhotoModel' || sel.cmd.type === 'PictureModel';
+        if (previewable) {
+            const ev = state.current && state.current.events.find((e) => e.id === sel.eventId);
+            if (ev) MapView.centerScreenOn(ev.x, ev.y);
+            state.previewPath = '__none__';
+            await refreshPreview();
+        } else {
+            MapView.setPreview(null);
+        }
+    }
+
+    async function loadPhotoImage(path) {
+        if (!path) return null;
+        const full = 'image/picture/' + path;
+        if (photoCache.has(full)) return photoCache.get(full);
+        try {
+            const img = await SeLoader.loadImage(full);
+            photoCache.set(full, img);
+            return img;
+        } catch (e) {
+            console.warn('[editor] 图片加载失败:', full, e.message);
+            photoCache.set(full, null);
+            return null;
+        }
+    }
+
+    async function refreshPreview() {
+        const sel = state.selCmd;
+        if (!sel || !sel.cmd) return;
+        const cmd = sel.cmd;
+
+        // 画面色调
+        if (cmd.type === 'PictureModel') {
+            const p = cmd.parm || [];
+            MapView.setPreview({
+                kind: 'tint',
+                r: p[1] ?? 0,
+                g: p[2] ?? 0,
+                b: p[3] ?? 0,
+                gray: p[4] ?? 0,
+                duration: p[5] ?? 0
+            });
+            return;
+        }
+
+        if (cmd.type !== 'PhotoModel') return;
+
+        const p = cmd.parm || [];
+        if (cmd.path !== state.previewPath) {
+            state.previewPath = cmd.path;
+            state.previewImage = await loadPhotoImage(cmd.path);
+        }
+        if (!state.selCmd || state.selCmd.cmd !== cmd) return; // 加载期间切走了
+
+        MapView.setPreview({
+            kind: 'photo',
+            image: state.previewImage,
+            x: p[2] ?? 0,
+            y: p[3] ?? 0,
+            scaleX: p[4] ?? 100,
+            scaleY: p[5] ?? 100,
+            anchor: p[6] ?? 0,
+            rotation: p[8] ?? 0,
+            posFromVar: p[9] === 1
+        });
+    }
+
+    function onPhotoMove(x, y) {
+        const sel = state.selCmd;
+        if (!sel || !sel.cmd || sel.cmd.type !== 'PhotoModel') return;
+        const p = sel.cmd.parm;
+        if (!p) return;
+        if (p[9] === 1) return; // 位置来自变量：禁止拖动（否则会改写变量编号）
+        p[2] = Math.round(x);
+        p[3] = Math.round(y);
+        CmdPanel.syncPos(x, y);
+        refreshPreview();
+        markDirty();
+    }
+
+    /* ---------------- 侧栏 ---------------- */
+
+    function renderMapInfo(m) {
+        $('infoName').textContent = m.name || `地图 ${m.id}`;
+        $('infoSize').textContent = `${m.width} × ${m.height}`;
+        $('infoEvents').textContent = String(m.events.length);
+
+        fillInfoTilesets();
+        const sel = $('infoTilesetSelect');
+        if (sel) sel.value = String(m.tilesetId);
+        $('infoMusic').value = (m.raw && m.raw.music) || '';
+        $('infoEnv').value = (m.raw && m.raw.env) || '';
+        $('infoFar').value = (m.raw && m.raw.FarImg) || '';
+    }
+
+    /** 地图设置下拉：图块组 */
+    function fillInfoTilesets() {
+        const sel = $('infoTilesetSelect');
+        if (!sel) return;
+        const list = state.tilesets || [];
+        if (sel.options && sel.options.length === list.length) return;
+        sel.innerHTML = '';
+        for (const raw of list) {
+            const opt = document.createElement('option');
+            opt.value = String(raw.id);
+            opt.textContent = `${raw.id}. ${raw.name || ''}`;
+            sel.appendChild(opt);
+        }
+    }
+
+    /**
+     * 改地图设置：图块组 / BGM / 环境音 / 远景，直接落到 raw 上，保存时由 buildMapJson 带走。
+     */
+    async function applyMapSetting(patch) {
+        const m = state.current;
+        if (!m || !m.raw) return;
+        let bad = false;
+
+        if (patch.tilesetId !== undefined && patch.tilesetId !== m.tilesetId) {
+            m.tilesetId = patch.tilesetId;
+            m.raw.TileID = patch.tilesetId;
+            let ts = null;
+            try { ts = await getTileset(patch.tilesetId); } catch (e) { ts = null; }
+            m.tileset = ts;
+            if (typeof MapView.setTileset === 'function') MapView.setTileset(ts);
+            else MapView.redraw();
+            bad = !ts;
+            setStatus(`图块组改为 ${patch.tilesetId}${ts ? '：' + ts.name : '（图片加载失败，仅显示网格）'}`, bad);
+        }
+        if (patch.music !== undefined) m.raw.music = patch.music;
+        if (patch.env !== undefined) m.raw.env = patch.env;
+        if (patch.far !== undefined) {
+            m.raw.FarImg = patch.far;
+            loadFarImage(m);
+        }
+
+        renderMapInfo(m);
+        markDirty();
+        updateSaveUi();
+        if (patch.far !== undefined) {
+            setStatus(patch.far ? `远景设为 ${patch.far}（试玩里会作为背景）` : '已清除远景');
+        } else if (patch.music !== undefined || patch.env !== undefined) {
+            setStatus('地图音频设置已更新，保存地图后生效');
+        }
+    }
+
+    function focusEvent(ev, center) {
+        state.selectedEventId = ev.id;
+        MapView.selectEvent(ev.id);
+        if (center) MapView.centerOn(ev.x, ev.y);
+        switchTab('event');
+        EventPanel.selectById(ev.id);
+        setStatus(`事件 ${ev.id}「${ev.name}」 @ (${ev.x}, ${ev.y})，${ev.pages.length} 个事件页`);
+    }
+
+    function clearHoverInfo() {
+        $('curPos').textContent = '—';
+        $('curTiles').textContent = '—';
+        $('curPass').textContent = '—';
+        $('curCover').textContent = '—';
+        $('curPass').className = '';
+    }
+
+    function onHoverCell(cell) {
+        const m = state.current;
+        if (!cell || !m) {
+            clearHoverInfo();
+            return;
+        }
+
+        const idx = cell.y * m.width + cell.x;
+        const ids = m.layers.map((l) => l[idx]);
+
+        $('curPos').textContent = `${cell.x}, ${cell.y}`;
+        $('curTiles').textContent = ids.map((v, i) => (v < 0 ? '·' : v)).join(' / ');
+
+        // 四向通行：任一层被挡即视为不可通行
+        const arrows = ['↑', '→', '↓', '←'];
+        const ts = m.tileset;
+        let passText = '—';
+        if (ts) {
+            passText = arrows.map((a, dir) => {
+                const ok = ids.every((id) => Tileset.passable(ts, id, dir));
+                return `${a}${ok ? '✓' : '✗'}`;
+            }).join(' ');
+        }
+        const passEl = $('curPass');
+        passEl.textContent = passText;
+        passEl.className = passText.includes('✗') ? 'pass-no' : 'pass-ok';
+
+        // 覆盖性：逐层
+        const covers = ts ? ids.map((id) => Tileset.cover(ts, id)) : [];
+        $('curCover').textContent = covers.length ? covers.join(' / ') : '—';
+    }
+
+    function setStatus(text, isError) {
+        const el = $('status');
+        el.textContent = text;
+        el.parentElement.classList.toggle('error', !!isError);
+        if (isError) showToast(text);
+        else hideToast();
+    }
+
+    function showToast(text) {
+        const t = $('toast');
+        t.textContent = text;
+        t.classList.remove('hidden');
+    }
+
+    function hideToast() {
+        $('toast').classList.add('hidden');
+    }
+
+    $('toast').addEventListener('click', hideToast);
+
+    /* ---------------- 保存 / 导出 / 草稿 ---------------- */
+
+    function updateSaveUi() {
+        const has = !!state.current || Object.keys(state.dbs).length > 0 || state.newFiles.size > 0;
+        const s = $('btnSave');
+        const x = $('btnExport');
+        if (s) s.disabled = !has;
+        if (x) x.disabled = !has;
+        const mode = $('saveMode');
+        if (mode) mode.textContent = Save.canWriteFolder() ? '可写入磁盘' : '导出 ZIP';
+    }
+
+    /** 保存/导出共用的文件清单：地图 + 数据库 + 新建文件 */
+    function collectSaveFiles() {
+        const files = Save.planSaveAll({ map: state.current, dbs: state.dbs });
+        for (const [path, text] of state.newFiles) {
+            files.push({ path, text, backupText: null });
+        }
+        return files;
+    }
+
+    /** 保存：优先直接写回工程，不支持就退回下载 */
+    async function saveCurrent() {
+        let files;
+        try {
+            files = collectSaveFiles();
+        } catch (e) {
+            setStatus('导出失败：' + e.message, true);
+            return;
+        }
+        if (!files.length) {
+            setStatus('没有需要保存的修改');
+            return;
+        }
+
+        if (Save.canWriteFolder()) {
+            if (!state.writeHandle) {
+                try {
+                    state.writeHandle = await Save.pickWriteFolder();
+                } catch (e) {
+                    setStatus('已取消选择保存位置', false);
+                    return;
+                }
+                if (!(await Save.isValidProjectRoot(state.writeHandle))) {
+                    state.writeHandle = null;
+                    setStatus('这个文件夹里没有 data/system.json，请选择游戏根目录', true);
+                    return;
+                }
+            }
+            setStatus('正在写入工程…');
+            try {
+                const r = await Save.writeToFolder(state.writeHandle, files);
+                finishSave(`已保存 ${r.written} 个文件${r.backups ? `，备份 ${r.backups} 个 .bak` : ''}`);
+            } catch (e) {
+                console.error(e);
+                setStatus('保存失败：' + e.message + '（原文件未改动）', true);
+            }
+            return;
+        }
+
+        try {
+            Save.downloadFiles(files, 'seweb-save');
+            finishSave('浏览器不支持直接写盘，已下载；请覆盖到工程 data/ 目录', true);
+        } catch (e) {
+            setStatus('下载失败：' + e.message, true);
+        }
+    }
+
+    /** 导出：不动原工程，始终走下载（当前地图 + 改动过的数据库 + 新建文件） */
+    function exportCurrent() {
+        try {
+            const files = collectSaveFiles();
+            if (!files.length) {
+                setStatus('没有需要导出的修改');
+                return;
+            }
+            Save.downloadFiles(files, 'seweb-export');
+            setStatus(`已导出 ${files.length} 个文件（含 .bak）`);
+        } catch (e) {
+            setStatus('导出失败：' + e.message, true);
+        }
+    }
+
+    /** 保存成功后把内存里的「磁盘基线」换成本次写出的内容 */
+    function finishSave(msg, keepDraft) {
+        const m = state.current;
+        if (m) {
+            try {
+                const r = Save.buildMapJson(m);
+                m.raw = r.obj;
+                m.rawText = r.text;
+            } catch (e) {
+                console.warn('[app] 更新保存基线失败', e);
+            }
+            // 下载模式下文件还没真正覆盖到工程，草稿留着，刷新时还能救回来
+            if (state.projectKey && !keepDraft) Save.clearDraft(state.projectKey, m.path);
+        }
+        for (const key of Object.keys(state.dbs)) {
+            if (!state.dbDirty[key]) continue;
+            const e = state.dbs[key];
+            try {
+                const r = Save.buildDbJson(e);
+                e.raw = r.obj;
+                e.rawText = r.text;
+            } catch (err) {
+                console.warn('[app] 数据库基线更新失败', e.path, err.message);
+            }
+            if (state.projectKey && !keepDraft) Save.clearDraft(state.projectKey, e.path);
+        }
+        state.dbDirty = {};
+        // 下载模式下新文件还没真正落到工程里，保留着，刷新后还能从内存重新加载
+        if (!keepDraft) state.newFiles.clear();
+        DBPanel.render();
+        clearDirty();
+        setStatus(msg);
+    }
+
+    let draftTimer = 0;
+
+    function scheduleDraft() {
+        if (!state.current || !state.projectKey) return;
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(flushDraft, 800);
+    }
+
+    function flushDraft() {
+        clearTimeout(draftTimer);
+        draftTimer = 0;
+        if (!state.projectKey) return;
+        const m = state.current;
+        const anyDbDirty = Object.keys(state.dbDirty || {}).some((k) => state.dbDirty[k]);
+        if (!state.dirty && !anyDbDirty) {
+            if (m && m.raw) Save.clearDraft(state.projectKey, m.path);
+            for (const key of Object.keys(state.dbs)) Save.clearDraft(state.projectKey, state.dbs[key].path);
+            return;
+        }
+        if (m && m.raw) {
+            try {
+                const r = Save.buildMapJson(m);
+                Save.saveDraft(state.projectKey, m.path, r.text);
+            } catch (e) {
+                console.warn('[app] 草稿保存失败', e);
+            }
+        }
+        for (const key of Object.keys(state.dbs)) {
+            if (!state.dbDirty[key]) continue;
+            const e = state.dbs[key];
+            try {
+                const r = Save.buildDbJson(e);
+                Save.saveDraft(state.projectKey, e.path, r.text);
+            } catch (err) {
+                console.warn('[app] 数据库草稿保存失败', e.path, err.message);
+            }
+        }
+    }
+
+    /** 加载后：若该地图有比磁盘新的草稿，问一句是否恢复 */
+    function maybeRestoreDraft() {
+        const m = state.current;
+        if (!m || !state.projectKey) return;
+        const d = Save.readDraft(state.projectKey, m.path);
+        if (!d) return;
+        // 语义比较：草稿是规范化文本，磁盘原文可能是紧凑/带空白的写法
+        let sameAsDisk = false;
+        try {
+            sameAsDisk = JSON.stringify(JSON.parse(d.text)) === JSON.stringify(JSON.parse(m.rawText));
+        } catch (e) {
+            sameAsDisk = false;
+        }
+        if (sameAsDisk) {
+            Save.clearDraft(state.projectKey, m.path);
+            return;
+        }
+        const when = new Date(d.at).toLocaleString();
+        if (!window.confirm(`发现 ${when} 的未保存草稿，要恢复吗？\n（选「取消」会丢弃这份草稿）`)) {
+            Save.clearDraft(state.projectKey, m.path);
+            return;
+        }
+        try {
+            applyDraftText(m, d.text);
+            markDirty();
+            setStatus(`已恢复 ${when} 的草稿，记得保存`);
+        } catch (e) {
+            console.warn('[app] 草稿恢复失败', e);
+            setStatus('草稿恢复失败：' + e.message, true);
+        }
+    }
+
+    /** 把草稿文本套回当前地图（磁盘基线保持不动，这样保存时才知道哪里改过） */
+    function applyDraftText(m, text) {
+        const raw = JSON.parse(text);
+        const total = m.width * m.height;
+
+        const layers = (raw.md || []).map((rle) => decodeRLE(rle, total));
+        while (layers.length < 3) layers.push(new Int32Array(total).fill(-1));
+
+        const events = (raw.MapEventList || []).map((ev) => ({
+            id: ev.Id,
+            name: ev.Name || `Ev${ev.Id}`,
+            x: ev.Pos % m.width,
+            y: Math.floor(ev.Pos / m.width),
+            pages: ev.PageList || []
+        }));
+
+        m.layers = layers;
+        m.events = events;
+        MapView.setMap(m, m.tileset);
+        renderMapInfo(m);
+        EventPanel.render(m);
+    }
+
+    window.addEventListener('beforeunload', (e) => {
+        const anyDbDirty = Object.keys(state.dbDirty || {}).some((k) => state.dbDirty[k]);
+        if (!state.dirty && !anyDbDirty) return;
+        flushDraft();
+        e.preventDefault();
+        e.returnValue = '有未保存的修改';
+        return e.returnValue;
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            saveCurrent();
+        }
+    });
+
+    /* ---------------- 试玩桥（给 play.js 用） ---------------- */
+
+    /** 该格能不能站人：任一方向可通行的顶层图块视为可站，空地视为可站 */
+    function walkable(m, x, y) {
+        if (!m || x < 0 || y < 0 || x >= m.width || y >= m.height) return false;
+        const idx = y * m.width + x;
+        let tile = -1;
+        for (let l = m.layers.length - 1; l >= 0; l--) {
+            const v = m.layers[l][idx];
+            if (v >= 0) { tile = v; break; }
+        }
+        if (tile < 0) return true;
+        const ts = m.tileset;
+        if (!ts) return true;
+        for (let d = 0; d < 4; d++) {
+            if (Tileset.passable(ts, tile, d)) return true;
+        }
+        return false;
+    }
+
+    /** 起点：选中事件 → 起始地图 StartPos → 地图中心向外找可通行格 */
+    function pickStartCell(m) {
+        if (state.selectedEventId != null) {
+            const ev = m.events.find((e) => e.id === state.selectedEventId);
+            if (ev) return { x: ev.x, y: ev.y };
+        }
+
+        if (state.system && state.system.StartMapID === m.id) {
+            const pos = Number(state.system.StartPos);
+            if (Number.isFinite(pos) && pos >= 0) {
+                const x = pos % m.width;
+                const y = Math.floor(pos / m.width);
+                if (walkable(m, x, y)) return { x, y };
+            }
+        }
+
+        const cx = Math.floor(m.width / 2);
+        const cy = Math.floor(m.height / 2);
+        const maxR = Math.max(m.width, m.height);
+        for (let r = 0; r <= maxR; r++) {
+            for (let dy = -r; dy <= r; dy++) {
+                for (let dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+                    const x = cx + dx;
+                    const y = cy + dy;
+                    if (walkable(m, x, y)) return { x, y };
+                }
+            }
+        }
+        return { x: cx, y: cy };
+    }
+
+    window.EditorBridge = {
+        /** 交给 play.js 的上下文：地图对象 + 起点的格子坐标 */
+        getPlayContext() {
+            const m = state.current;
+            if (!m) return null;
+            const cell = pickStartCell(m);
+            return { map: m, x: cell.x, y: cell.y, mapName: m.name };
+        },
+        /** 给测试/调试用的只读快照 */
+        getState() {
+            return {
+                mapId: state.current ? state.current.id : null,
+                mapCount: state.mapinfos.length,
+                eventCount: state.current ? state.current.events.length : 0,
+                newFiles: Array.from(state.newFiles.keys()),
+                dbDirty: Object.keys(state.dbDirty),
+                selectedCell: state.selectedCell,
+                selectedEventId: state.selectedEventId,
+                startMapId: state.dbs.system && state.dbs.system.raw ? state.dbs.system.raw.StartMapID : null,
+                startPos: state.dbs.system && state.dbs.system.raw ? state.dbs.system.raw.StartPos : null,
+                clipboard: !!state.clipboardEvent,
+                tilesetId: state.current ? state.current.tilesetId : null,
+                music: state.current && state.current.raw ? state.current.raw.music : null,
+                env: state.current && state.current.raw ? state.current.raw.env : null,
+                far: state.current && state.current.raw ? state.current.raw.FarImg : null
+            };
+        }
+    };
+})();

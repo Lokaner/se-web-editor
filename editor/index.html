@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>SeWeb 编辑器</title>
+    <link rel="stylesheet" href="css/editor.css">
+</head>
+
+<body>
+    <header class="topbar">
+        <span class="brand">SeWeb</span>
+        <button id="btnOpen" class="btn primary">打开工程</button>
+        <button id="btnPlay" class="btn" disabled title="从当前地图开始试玩">▶ 试玩</button>
+        <button id="btnSave" class="btn primary" disabled title="写回工程（优先直接写入，否则下载）">保存</button>
+        <button id="btnExport" class="btn" disabled title="导出为文件/ZIP，不动原工程">导出</button>
+        <select id="mapSelect" class="select" disabled><option value="">地图</option></select>
+        <span class="spacer"></span>
+        <span id="projectName" class="muted small"></span>
+    </header>
+
+    <main class="workspace">
+        <div id="stage" class="stage">
+            <canvas id="mapCanvas"></canvas>
+            <div id="emptyHint" class="empty-hint">
+                <div class="empty-title">打开一个 Se 游戏工程文件夹</div>
+                <div class="muted small">该文件夹下应有 <b>data/</b> 与 <b>image/</b></div>
+            </div>
+
+            <div class="zoomctl">
+                <button id="btnZoomOut" class="btn tiny" title="缩小">−</button>
+                <span id="zoomLabel" class="zoom">100%</span>
+                <button id="btnZoomIn" class="btn tiny" title="放大">+</button>
+                <button id="btnFit" class="btn tiny" title="适应窗口">适应</button>
+            </div>
+        </div>
+
+        <div id="floatLayer" class="float-layer">
+            <!-- 地图列表面板 -->
+            <section class="pane" data-pane="map">
+                <div class="pane-scroll">
+                    <div class="row">
+                        <span id="mapCount" class="muted small">0 张</span>
+                        <span class="spacer"></span>
+                        <button id="btnMapNew" class="btn tiny primary">+ 新建地图</button>
+                    </div>
+                    <ul id="mapList" class="list"></ul>
+                    <div id="newMapBox" class="group hidden">
+                        <div class="group-title">新建地图</div>
+                        <div class="field">
+                            <label>名称</label>
+                            <div class="control"><input id="newMapName" class="input" type="text" placeholder="新地图"></div>
+                        </div>
+                        <div class="field">
+                            <label>宽 × 高</label>
+                            <div class="control slot">
+                                <input id="newMapW" class="num" type="number" min="1" max="128" value="20">
+                                <span class="muted">×</span>
+                                <input id="newMapH" class="num" type="number" min="1" max="128" value="15">
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label>图块组</label>
+                            <div class="control"><select id="newMapTileset" class="select"></select></div>
+                        </div>
+                        <div class="field">
+                            <label>背景音</label>
+                            <div class="control"><input id="newMapMusic" class="input" type="text" placeholder="可空"></div>
+                        </div>
+                        <div class="field">
+                            <label>环境音</label>
+                            <div class="control"><input id="newMapEnv" class="input" type="text" placeholder="可空"></div>
+                        </div>
+                        <div class="field">
+                            <label>远景</label>
+                            <div class="control"><input id="newMapFar" class="input" type="text" placeholder="可空"></div>
+                        </div>
+                        <div class="row">
+                            <button id="btnMapCreate" class="btn small primary">创建</button>
+                            <button id="btnMapCancel" class="btn small">取消</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 地图信息面板 -->
+            <section class="pane" data-pane="info">
+                <div class="pane-scroll">
+                    <div class="group">
+                        <div class="group-title">地图</div>
+                        <dl class="kv">
+                            <dt>名称</dt><dd id="infoName">—</dd>
+                            <dt>尺寸</dt><dd id="infoSize">—</dd>
+                            <dt>事件</dt><dd id="infoEvents">—</dd>
+                        </dl>
+                        <div class="row mt8">
+                            <button id="btnDrawMap" class="btn tiny">绘制地图</button>
+                            <button id="btnViewEvents" class="btn tiny">查看事件</button>
+                        </div>
+                    </div>
+                    <div class="group">
+                        <div class="group-title">地图设置</div>
+                        <div class="field">
+                            <label for="infoTilesetSelect">图块组</label>
+                            <div class="control"><select id="infoTilesetSelect" class="select"></select></div>
+                        </div>
+                        <div class="field">
+                            <label for="infoMusic">背景音乐</label>
+                            <div class="control inline-input">
+                                <input id="infoMusic" type="text" class="input" placeholder="audio/BGM 里的文件名">
+                                <button id="btnPickMusic" class="btn tiny" type="button">选择…</button>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="infoEnv">环境音</label>
+                            <div class="control inline-input">
+                                <input id="infoEnv" type="text" class="input" placeholder="audio/ENV 里的文件名">
+                                <button id="btnPickEnv" class="btn tiny" type="button">选择…</button>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="infoFar">远景</label>
+                            <div class="control inline-input">
+                                <input id="infoFar" type="text" class="input" placeholder="image/parallax 里的图片">
+                                <button id="btnPickFar" class="btn tiny" type="button">选择…</button>
+                            </div>
+                        </div>
+                        <p class="hint">只写文件名。远景来自 <code>image/parallax</code>，音乐/环境音分别来自 <code>audio/BGM</code>、<code>audio/ENV</code>。</p>
+                    </div>
+                    <div class="group">
+                        <div class="group-title">光标</div>
+                        <dl class="kv">
+                            <dt>坐标</dt><dd id="curPos">—</dd>
+                            <dt>图块</dt><dd id="curTiles">—</dd>
+                            <dt>通行</dt><dd id="curPass">—</dd>
+                            <dt>覆盖</dt><dd id="curCover">—</dd>
+                        </dl>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 事件面板 -->
+            <section class="pane" data-pane="event">
+                <div class="pane-scroll">
+                    <div class="row">
+                        <button id="btnAddEvent" class="btn small">+ 事件</button>
+                        <span id="eventCount" class="muted small">0 个</span>
+                    </div>
+                    <ul id="eventList" class="list"></ul>
+
+                    <div id="eventEditor" class="hidden">
+                        <div class="group">
+                            <div class="group-title">事件</div>
+                            <div class="row">
+                                <input id="evName" class="input" placeholder="事件名">
+                                <button id="btnDelEvent" class="btn small danger">删除</button>
+                            </div>
+                            <div class="row">
+                                <label class="lbl">X</label>
+                                <input id="evX" type="number" class="num">
+                                <label class="lbl">Y</label>
+                                <input id="evY" type="number" class="num">
+                            </div>
+                        </div>
+
+                        <div class="group">
+                            <div class="group-title">
+                                事件页
+                                <span class="inline-actions">
+                                    <button id="btnAddPage" class="btn tiny">+</button>
+                                    <button id="btnDelPage" class="btn tiny">−</button>
+                                </span>
+                            </div>
+                            <div id="pageTabs" class="chips"></div>
+                            <div id="pageForm" class="form"></div>
+                        </div>
+
+                        <div class="group">
+                            <div class="group-title">指令 <span id="cmdCount" class="muted"></span></div>
+                            <ul id="cmdList" class="cmd-list"></ul>
+                            <div class="row mt6">
+                                <select id="cmdAddType" class="select"></select>
+                                <button id="btnAddCmd" class="btn small">插入</button>
+                            </div>
+                            <div class="row">
+                                <button id="btnUpCmd" class="btn small" title="上移">↑</button>
+                                <button id="btnDownCmd" class="btn small" title="下移">↓</button>
+                                <button id="btnDelCmd" class="btn small danger">删除</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 指令面板 -->
+            <section class="pane" data-pane="cmd">
+                <div class="pane-scroll">
+                    <div id="cmdEmpty" class="muted small">在「事件」面板的指令列表里点一条指令<br>图片指令会在地图区进入实时预览</div>
+                    <div id="cmdForm" class="form hidden"></div>
+                </div>
+            </section>
+
+            <!-- 图块面板 -->
+            <section class="pane" data-pane="tile">
+                <div class="pane-scroll">
+                    <div class="group">
+                        <div class="group-title">工具</div>
+                        <div class="row">
+                            <select id="layerSelect" class="select">
+                                <option value="0">层 0</option>
+                                <option value="1">层 1</option>
+                                <option value="2">层 2</option>
+                            </select>
+                            <button id="toolBrush" class="btn small">画笔</button>
+                            <button id="toolEraser" class="btn small">橡皮</button>
+                            <button id="toolPan" class="btn small active">平移</button>
+                        </div>
+                        <div class="row">
+                            <button id="btnUndo" class="btn small">撤销</button>
+                            <button id="btnRedo" class="btn small">重做</button>
+                            <span id="dirtyFlag" class="dirty hidden">● 未保存</span>
+                        </div>
+                    </div>
+
+                    <div class="group grow">
+                        <div class="group-title">
+                            图块 <span id="selTile" class="accent">#0</span>
+                            <span class="inline-actions" id="tileModes">
+                                <button class="btn tiny active" data-tilemode="paint">绘制</button>
+                                <button class="btn tiny" data-tilemode="edit">编辑</button>
+                            </span>
+                        </div>
+                        <div id="tilePaintBox">
+                            <div class="palette-wrap">
+                                <canvas id="palette" width="256" height="320"></canvas>
+                            </div>
+                            <div class="muted tiny mt6">左键绘制 · 右键擦除 · 空格拖拽平移</div>
+                        </div>
+                        <div id="tileEditBox" class="hidden">
+                            <div class="muted tiny mt6">通行：圈 = 四向全通，叉 = 全挡 · 四向：点方向 · 覆盖：点数字</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 数据库面板 -->
+            <section class="pane" data-pane="db">
+                <div class="db-wrap">
+                    <aside class="db-side">
+                        <div id="dbTabs" class="db-tabs"></div>
+                        <div class="db-list-head">
+                            <span id="dbListTitle" class="muted small">条目</span>
+                            <button id="dbAdd" class="btn tiny">+ 新建</button>
+                        </div>
+                        <ul id="dbList" class="list db-list"></ul>
+                    </aside>
+                    <div class="db-main">
+                        <div id="dbForm" class="form db-form"></div>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <nav class="dock" id="tabs">
+        <button class="tab active" data-tab="map">地图</button>
+        <button class="tab" data-tab="info">地图信息</button>
+        <button class="tab" data-tab="event">事件</button>
+        <button class="tab" data-tab="cmd">指令</button>
+        <button class="tab" data-tab="tile">图块</button>
+        <button class="tab" data-tab="db">数据库</button>
+    </nav>
+
+    <footer class="statusbar">
+        <span id="status">就绪</span>
+        <span class="spacer"></span>
+        <span id="saveMode" class="muted tiny hide-sm"></span>
+        <span class="muted tiny hide-sm">滚轮缩放 · 拖拽平移</span>
+    </footer>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- 试玩浮层：把 index.html 的播放器整套搬进来 -->
+    <div id="playOverlay" class="play-overlay hidden">
+        <div class="play-frame">
+            <div class="play-bar">
+                <span id="playTitle" class="play-title">试玩</span>
+                <span class="muted tiny hide-sm">方向键移动 · Enter/空格 确认 · Esc 退出</span>
+                <span class="spacer"></span>
+                <button id="btnPlayRestart" class="btn tiny" title="从起点重新开始">重开</button>
+                <button id="btnPlayClose" class="btn tiny">退出</button>
+            </div>
+
+            <div id="playScreen" class="play-screen">
+                <canvas id="playCanvas"></canvas>
+                <canvas id="playUiCanvas"></canvas>
+                <canvas id="playTouchCanvas"></canvas>
+            </div>
+
+            <div id="playStatus" class="play-status muted tiny"></div>
+        </div>
+    </div>
+
+    <!-- 播放器（不含 SeMain，循环交给 SeRunner，由 play.js 控制启停） -->
+    <script src="../js/SeConfig.js"></script>
+<script src="../js/SeTint.js"></script>
+    <script src="../js/SeLoader.js"></script>
+    <script src="../js/SeTileset.js"></script>
+    <script src="../js/SeMap.js"></script>
+    <script src="../js/SeCamera.js"></script>
+    <script src="../js/SeEvent.js"></script>
+    <script src="../js/SeRenderer.js"></script>
+    <script src="../js/SeInput.js"></script>
+    <script src="../js/SePlayer.js"></script>
+    <script src="../js/SeUI.js"></script>
+    <script src="../js/SeTouch.js"></script>
+    <script src="../js/command/PhotoModel.js"></script>
+<script src="../js/command/PictureModel.js"></script>
+<script src="../js/command/AudioModel.js"></script>
+    <script src="../js/command/DialogModel.js"></script>
+    <script src="../js/SeCommand.js"></script>
+    <script src="../js/SeInterpreter.js"></script>
+
+    <!-- 编辑器 -->
+    <script src="js/ui.js"></script>
+    <script src="js/picker.js"></script>`n    <script src="js/filepicker.js"></script>
+    <script src="js/tileset.js"></script>
+    <script src="js/mapview.js"></script>
+    <script src="js/eventpanel.js"></script>
+    <script src="js/cmdschema.js"></script>
+    <script src="js/cmdpanel.js"></script>
+    <script src="js/serialize.js"></script>
+    <script src="js/dbmodel.js"></script>
+    <script src="js/dbpanel.js"></script>
+    <script src="js/save.js"></script>
+    <script src="js/windows.js"></script>
+    <script src="js/tiledit.js"></script>
+    <script src="js/app.js"></script>
+    <script src="../js/SeRunner.js"></script>
+    <script src="js/play.js"></script>
+</body>
+
+</html>

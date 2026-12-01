@@ -1,0 +1,347 @@
+﻿/**
+ * smoke.mjs —— 手机端编辑器的无头冒烟测试
+ * 用极简 DOM 桩加载 mobile/js 下的三个脚本 + 桌面端复用的模块，
+ * 用真实工程数据跑一遍：打开工程 → 选事件 → 插指令 → 移动指令 → 数据库。
+ *
+ * 运行：node mobile/test/smoke.mjs "C:\...\theFlowor\data"
+ */
+'use strict';
+
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const DATA = process.argv[2] || 'C:\\Users\\😊😊😊\\Desktop\\html1\\SE\\theFlowor\\data';
+
+let pass = 0;
+let fail = 0;
+function ok(name, cond, extra) {
+    if (cond) { pass++; console.log('  ✅ ' + name); }
+    else { fail++; console.log('  ❌ ' + name + (extra ? '  → ' + extra : '')); }
+}
+
+/* ---------------- DOM 桩 ---------------- */
+
+function makeCtx() {
+    const calls = { drawImage: 0, fillRect: 0, fillText: 0, strokeRect: 0, stroke: 0 };
+    const ctx = {
+        canvas: null,
+        setTransform() {}, clearRect() {}, save() {}, restore() {},
+        translate() {}, scale() {}, beginPath() {}, moveTo() {}, lineTo() {},
+        drawImage() { calls.drawImage++; },
+        fillRect() { calls.fillRect++; },
+        fillText() { calls.fillText++; },
+        strokeRect() { calls.strokeRect++; },
+        stroke() { calls.stroke++; },
+        measureText() { return { width: 10 }; }
+    };
+    Object.defineProperty(ctx, 'calls', { get: () => calls });
+    return ctx;
+}
+
+class ClassList {
+    constructor(el) { this.el = el; }
+    _set() { return new Set((this.el.className || '').split(/\s+/).filter(Boolean)); }
+    _write(s) { this.el.className = [...s].join(' '); }
+    add(c) { const s = this._set(); s.add(c); this._write(s); }
+    remove(c) { const s = this._set(); s.delete(c); this._write(s); }
+    contains(c) { return this._set().has(c); }
+    toggle(c, force) {
+        const s = this._set();
+        const on = force === undefined ? !s.has(c) : !!force;
+        if (on) s.add(c); else s.delete(c);
+        this._write(s);
+        return on;
+    }
+}
+
+let uid = 0;
+class El {
+    constructor(tag) {
+        this.tagName = String(tag).toUpperCase();
+        this.children = [];
+        this.parentNode = null;
+        this.className = '';
+        this.id = '';
+        this.style = {};
+        this.dataset = {};
+        this.listeners = Object.create(null);
+        this.textContent = '';
+        this.value = '';
+        this.disabled = false;
+        this.title = '';
+        this.options = [];
+        this.checked = false;
+        this.rows = 0;
+        this.type = '';
+        this.min = '';
+        this.max = '';
+        this.placeholder = '';
+        this.clientWidth = 360;
+        this.clientHeight = 600;
+        this._ctx = null;
+        this._uid = ++uid;
+        this.classList = new ClassList(this);
+    }
+    get firstChild() { return this.children[0] || null; }
+    get lastChild() { return this.children[this.children.length - 1] || null; }
+    appendChild(child) {
+        child.parentNode = this;
+        this.children.push(child);
+        if (child.tagName === 'OPTION') this.options.push(child);
+        return child;
+    }
+    insertBefore(child, ref) {
+        const idx = ref ? this.children.indexOf(ref) : this.children.length;
+        child.parentNode = this;
+        this.children.splice(idx < 0 ? this.children.length : idx, 0, child);
+        if (child.tagName === 'OPTION') this.options.push(child);
+        return child;
+    }
+    removeChild(child) {
+        const i = this.children.indexOf(child);
+        if (i >= 0) this.children.splice(i, 1);
+        const j = this.options.indexOf(child);
+        if (j >= 0) this.options.splice(j, 1);
+        child.parentNode = null;
+        return child;
+    }
+    remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+    addEventListener(type, fn) { (this.listeners[type] || (this.listeners[type] = [])).push(fn); }
+    removeEventListener() {}
+    fire(type, ev) {
+        const e = ev || { target: this, stopPropagation() {} };
+        if (!e.target) e.target = this;
+        for (const fn of (this.listeners[type] || [])) fn(e);
+    }
+    setAttribute(k, v) { if (k === 'value') this.value = v; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; }
+    getContext() { if (!this._ctx) this._ctx = makeCtx(); return this._ctx; }
+    focus() {}
+    querySelectorAll(sel) { return findAll(this, sel); }
+}
+
+function matches(node, part) {
+    part = part.trim();
+    if (!part) return false;
+    if (part.startsWith('.')) return (node.className || '').split(/\s+/).indexOf(part.slice(1)) !== -1;
+    if (part.startsWith('#')) return node.id === part.slice(1);
+    return node.tagName === part.toUpperCase();
+}
+
+function findAll(root, sel) {
+    const parts = sel.split(/\s+/).filter(Boolean);
+    let level = [root];
+    for (const part of parts) {
+        const next = [];
+        for (const node of level) collect(node, part, next);
+        level = next;
+    }
+    return level;
+}
+
+function collect(node, part, out) {
+    for (const c of node.children) {
+        if (matches(c, part)) out.push(c);
+        collect(c, part, out);
+    }
+}
+
+const ids = new Map();
+const byId = (id) => doc.getElementById(id);
+const tabs = [];
+const backs = [];
+
+const doc = {
+    readyState: 'complete',
+    body: new El('body'),
+    documentElement: new El('html'),
+    createElement(tag) {
+        if (tag === 'canvas') {
+            const c = new El('canvas');
+            c.width = 720;
+            c.height = 1200;
+            return c;
+        }
+        return new El(tag);
+    },
+    createTextNode(t) { const n = new El('#text'); n.textContent = t; return n; },
+    getElementById(id) {
+        if (!ids.has(id)) {
+            const node = new El(id === 'mapCanvas' ? 'canvas' : 'div');
+            node.id = id;
+            if (id === 'mapCanvas') { node.clientWidth = 360; node.clientHeight = 600; }
+            ids.set(id, node);
+        }
+        return ids.get(id);
+    },
+    querySelectorAll(sel) {
+        if (sel === '.tabbar .tab') return tabs;
+        if (sel === '[data-back]') return backs;
+        return [];
+    },
+    addEventListener() {},
+    removeEventListener() {}
+};
+
+// 四个页签 + 返回按钮
+for (const name of ['map', 'events', 'cmds', 'db']) {
+    const b = new El('button');
+    b.dataset.tab = name;
+    tabs.push(b);
+}
+for (let i = 0; i < 8; i++) backs.push(new El('button'));
+
+/* ---------------- 环境 ---------------- */
+
+globalThis.window = globalThis;
+globalThis.document = doc;
+globalThis.devicePixelRatio = 2;
+globalThis.innerWidth = 390;
+globalThis.innerHeight = 844;
+globalThis.addEventListener = function () {};
+globalThis.removeEventListener = function () {};
+globalThis.confirm = () => true;
+globalThis.__MOBILE_TEST__ = true;
+if (typeof globalThis.atob !== 'function') {
+    globalThis.atob = (s) => Buffer.from(s, 'base64').toString('binary');
+    globalThis.btoa = (s) => Buffer.from(s, 'binary').toString('base64');
+}
+
+/* ---------------- 数据桩：SeLoader ---------------- */
+
+const dataFiles = {
+    'data/system.json': path.join(DATA, 'system.json'),
+    'data/mapinfos.json': path.join(DATA, 'mapinfos.json'),
+    'data/tilesets.json': path.join(DATA, 'tilesets.json'),
+    'data/rolelist.json': path.join(DATA, 'rolelist.json'),
+    'data/items.json': path.join(DATA, 'items.json'),
+    'data/careers.json': path.join(DATA, 'careers.json'),
+    'data/weapons.json': path.join(DATA, 'weapons.json'),
+    'data/armors.json': path.join(DATA, 'armors.json'),
+    'data/commonevent.json': path.join(DATA, 'commonevent.json')
+};
+const mapKey = 'data/map11.json';
+dataFiles[mapKey] = path.join(DATA, 'map11.json');
+
+const fileMap = new Map();
+for (const key of Object.keys(dataFiles)) {
+    fileMap.set(key, fs.readFileSync(dataFiles[key], 'utf8'));
+}
+
+const fakeImage = { width: 256, height: 640, complete: true, naturalWidth: 256, naturalHeight: 640 };
+
+globalThis.SeLoader = {
+    fileCount: fileMap.size,
+    pickFolder: async () => { /* 已模拟选择 */ },
+    exists: (p) => fileMap.has(p),
+    listFiles: () => [...fileMap.keys()],
+    loadText: async (p) => {
+        if (!fileMap.has(p)) throw new Error('找不到 ' + p);
+        return fileMap.get(p);
+    },
+    loadImage: async () => fakeImage
+};
+
+globalThis.SeConfig = globalThis.SeConfig || { TILE_SIZE: 32, PATH: { parallax: 'image/parallax/' } };
+
+/* ---------------- 加载真实模块 ---------------- */
+
+const scripts = [
+    'js/SeConfig.js',
+    'editor/js/tileset.js',
+    'editor/js/serialize.js',
+    'editor/js/dbmodel.js',
+    'editor/js/cmdschema.js',
+    'editor/js/save.js',
+    'mobile/js/ui.js',
+    'mobile/js/map.js',
+    'mobile/js/app.js'
+];
+
+for (const rel of scripts) {
+    const file = path.join(ROOT, rel);
+    if (!fs.existsSync(file)) { console.log('缺少脚本：' + file); process.exitCode = 1; continue; }
+    vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
+}
+if (!globalThis.SeConfig || !globalThis.SeConfig.TILE_SIZE) {
+    globalThis.SeConfig = { TILE_SIZE: 32, PATH: { parallax: 'image/parallax/' } };
+}
+
+console.log('手机端冒烟测试');
+
+(async () => {
+    try {
+        globalThis.Mobile.init();
+        await globalThis.Mobile.openProject();
+
+        const st = globalThis.Mobile.state;
+        ok('打开工程后加载了地图', !!st.current, 'current 为空');
+        ok('地图尺寸正确', st.current && st.current.width > 0 && st.current.height > 0,
+            st.current ? st.current.width + '×' + st.current.height : '');
+        ok('事件读取成功', st.current && st.current.events.length > 0,
+            st.current ? String(st.current.events.length) : '');
+        ok('地图有绘制调用', byId('mapCanvas').getContext().calls.drawImage > 0,
+            String(byId('mapCanvas').getContext().calls.drawImage));
+
+        // 事件列表
+        globalThis.Mobile.renderEventList();
+        ok('事件列表渲染', byId('eventList').children.length > 0);
+
+        // 打开第一个事件
+        const ev = st.current.events[0];
+        globalThis.Mobile.openEvent(ev.id);
+        ok('事件详情渲染', byId('eventForm').children.length >= 1);
+        ok('事件详情含页签', findAll(byId('eventForm'), '.page-tab').length >= 1);
+
+        // 插指令
+        byId('cmdAddType').value = 'VariableModel';
+        byId('cmdAddLayer').value = '0';
+        const pg = ev.pages[0];
+        const before = (pg.CommandList || []).length;
+        globalThis.Mobile.addCommand();
+        ok('插入指令后数量 +1', (pg.CommandList || []).length === before + 1,
+            before + ' → ' + (pg.CommandList || []).length);
+        ok('插入的类型正确', pg.CommandList[pg.CommandList.length - 1].type === 'VariableModel');
+
+        globalThis.Mobile.renderCmdList();
+        ok('指令列表渲染', byId('cmdList').children.length > 0);
+
+        // 点第一条指令，打开编辑页
+        const firstRow = byId('cmdList').children[0];
+        firstRow.fire('click');
+        ok('指令编辑页渲染', byId('cmdForm').children.length >= 1);
+
+        // 上移/下移不应抛错
+        st.selCmd = pg.CommandList.length - 1;
+        globalThis.Mobile.moveCommand(-1);
+        globalThis.Mobile.moveCommand(1);
+        ok('指令可移动（不抛错）', Array.isArray(pg.CommandList));
+
+        // 数据库
+        globalThis.Mobile.goTab('db');
+        await new Promise((r) => setTimeout(r, 60));
+        ok('数据库类型列表', byId('dbTypes').children.length >= 5,
+            String(byId('dbTypes').children.length));
+
+        // 保存计划
+        if (globalThis.Save && Save.planSave && st.current) {
+            const files = Save.planSave(st.current);
+            ok('保存计划可生成', Array.isArray(files));
+        }
+    } catch (e) {
+        console.error(e);
+        fail++;
+        ok('整体流程不抛异常', false, e.message);
+    }
+
+    console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
+    if (fail) process.exitCode = 1;
+})();
+
+
+
+
+
