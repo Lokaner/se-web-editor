@@ -3,6 +3,7 @@
 
     let running = false;       // 阻塞式事件（交互 / 接触 / 自动）正在执行
     let parallelRuns = 0;      // 并行事件执行数
+    let waitFlag = false;      // 阻塞事件是否正处于「等待帧」 并行事件执行数
 
     /**
      * @param {Array} list 指令列表
@@ -21,6 +22,12 @@
             parallelRuns++;
         }
         ctx = ctx || {};
+        // 并行事件标记：解释器会分帧执行，避免一帧跑完整段长指令把画面卡住
+        ctx = Object.assign({}, ctx, {
+            parallel: !blocking,
+            // 只有阻塞事件的等待帧允许玩家起步；并行事件不参与
+            onWait: blocking ? (on) => { waitFlag = !!on; } : null,
+        });
 
         try {
             await SeInterpreter.run(list, ctx);

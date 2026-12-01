@@ -47,7 +47,9 @@
         canvas.width = VIEW_WIDTH;
         canvas.height = VIEW_HEIGHT;
 
-        ctx = canvas.getContext('2d');
+        // willReadFrequently：色调是逐像素的 getImageData，强制 CPU 画布，避免每帧 GPU 回读造成卡顿
+        ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) ctx = canvas.getContext('2d');
         ctx.imageSmoothingEnabled = false; // 像素风格，不模糊
 
         console.log(`[SeRenderer] 初始化完成，视口 ${VIEW_WIDTH}×${VIEW_HEIGHT}`);
@@ -283,9 +285,24 @@
     function setTint(next, frames) {
         if (!window.SeTint) return;
         const n = SeTint.norm(next);
+
+        // 并行事件可能每一轮都重设同一个色调：目标没变就不重启过渡，否则过渡会永远停在起点
+        if (tintTo && tintTo.r === n.r && tintTo.g === n.g && tintTo.b === n.b && tintTo.gray === n.gray) {
+            return;
+        }
+        // 已经在目标色上：直接吸附，避免 1 帧的无意义过渡
+        if (tint && n.r === tint.r && n.g === tint.g && n.b === tint.b && n.gray === tint.gray) {
+            tintTo = null;
+            tintFrames = 0;
+            tintStep = 0;
+            return;
+        }
+
         if (!frames) {
             tint = n;
             tintTo = null;
+            tintFrames = 0;
+            tintStep = 0;
             return;
         }
         tintFrom = tint ? {

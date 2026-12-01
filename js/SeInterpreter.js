@@ -36,6 +36,7 @@
     let commonEvents = [];       // 公共事件表（commonevent.json 的 CommonevList）
     let commonDepth = 0;         // 公共事件嵌套层数（防互相调用）
     let jumpBusy = false;        // 跳转换图中
+    let runDepth = 0;            // 正在执行的事件层数（并行也算）
 
     // 特殊控制流（用异常做栈展开）
     const ABORT = { __se: 'abort' };   // 事件中断（MoreModel 模式 3）
@@ -240,13 +241,19 @@
     }
 
     /** 等待 n 帧；reset 后立即返回 false */
-    async function waitFrames(n) {
+    async function waitFrames(n, ctx) {
         const my = token;
-        for (let i = 0; i < n; i++) {
-            if (my !== token) return false;
-            await nextFrame();
+        // 等待帧：阻塞事件在等待时允许玩家起步走一格（原版行为）
+        if (ctx && ctx.onWait) ctx.onWait(true);
+        try {
+            for (let i = 0; i < n; i++) {
+                if (my !== token) return false;
+                await nextFrame();
+            }
+            return my === token;
+        } finally {
+            if (ctx && ctx.onWait) ctx.onWait(false);
         }
-        return my === token;
     }
 
     /** 等待玩家点地图；返回绝对坐标，reset 后返回 null */
@@ -422,6 +429,14 @@
                 return;
             }
 
+            // 并行事件分帧执行：一帧最多跑 40 条指令就还给渲染循环，
+            // 否则 265 条的长事件会整段挤在一帧里，导致走路动画掉帧
+            if (ctx && ctx.parallel && steps % 40 === 0) {
+                const my = token;
+                await nextFrame();
+                if (my !== token) return;
+            }
+
             const cmd = list[i];
             const cLayer = cmd.layer || 0;
             if (cLayer !== layer) continue; // 更深层的指令属于块内部，由块自己递归
@@ -500,7 +515,7 @@
                     const mode = p[0] ?? 0;
                     if (mode === 0) {
                         // 等待帧数
-                        const done = await waitFrames(Math.max(0, Math.min(600, p[1] | 0)));
+                        const done = await waitFrames(Math.max(0, Math.min(600, p[1] | 0)), ctx);
                         if (!done) return;                 // 已被停止/重置
                     } else if (mode === 1) {
                         // 公共事件
@@ -552,18 +567,25 @@
     async function run(list, ctx) {
         // 不调用 reset()：并行事件可能同时执行，reset 会取消彼此的等待
         steps = 0;
+        runDepth++;
         try {
             await runRange(list || [], 0, (list || []).length, 0, ctx || {});
         } catch (e) {
             if (e !== ABORT) throw e;   // 事件中断：安静结束
+        } finally {
+            runDepth--;
         }
     }
+
+    /** 是否有事件正在执行（用于把「改开关后重判页面」攒到事件结束后再做） */
+    function isBusy() { return runDepth > 0; }
 
     window.SeInterpreter = {
         init,
         reset,
         run,
         bindCanvas,
+        isBusy,
         setCommonEvents,
         getVars,
         getSwitches,

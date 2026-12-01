@@ -1,9 +1,9 @@
 /**
- * moveblock.mjs — 自动事件执行期间玩家必须无法移动
+ * moveblock.mjs — 阻塞事件期间的行走语义
  *
- * 直接加载真实的 js/SePlayer.js，桩掉 SeInput / SeMap / SeCommand：
- *   1. SeCommand.isRunning() === true（自动事件正在跑，包括它在等待）→ update() 不移动、不播走路动画
- *   2. 解除阻塞 → 同样的按键会开始移动
+ * 原版行为：
+ *   - 事件执行中，只有「等待帧」发出的行走信号才被处理
+ *   - 一旦起步，这一格必须完整走完（即使事件在途中恢复执行）
  *
  * 运行：node editor/test/moveblock.mjs
  */
@@ -23,7 +23,7 @@ function ok(name, cond, extra) {
 
 const DIR_VEC = { down: { dx: 0, dy: 1 }, left: { dx: -1, dy: 0 }, right: { dx: 1, dy: 0 }, up: { dx: 0, dy: -1 } };
 
-const sandbox = { console, Math, Number, Promise, Map, Set, JSON, setTimeout, Date, performance, requestAnimationFrame: (fn) => setTimeout(fn, 16) };
+const sandbox = { console, Math, Number, Promise, Map, Set, JSON, setTimeout, Date, performance };
 sandbox.window = sandbox;
 sandbox.globalThis = sandbox;
 
@@ -39,20 +39,13 @@ sandbox.SeConfig = {
     DIR_VEC,
 };
 sandbox.SeLoader = { loadImage: async () => ({ width: 128, height: 128 }) };
-sandbox.SeMap = {
-    getWidth: () => 20,
-    getHeight: () => 15,
-    canMove: () => true,
-};
+sandbox.SeMap = { getWidth: () => 20, getHeight: () => 15, canMove: () => true };
 const input = { dir: 'right' };
-sandbox.SeInput = {
-    getDirection: () => input.dir,
-    isPressed: () => false,
-    consume: () => {},
-};
-const cmd = { running: false };
+sandbox.SeInput = { getDirection: () => input.dir, isPressed: () => false, consume: () => {} };
+const cmd = { running: false, waiting: false };
 sandbox.SeCommand = {
     isRunning: () => cmd.running,
+    isWaiting: () => cmd.running && cmd.waiting,
 };
 
 vm.createContext(sandbox);
@@ -62,27 +55,50 @@ const P = sandbox.SePlayer;
 await P.init({ role: [0], StartPos: 0 }, [{ id: 0, name: '测试', path: '' }]);
 P.setPosition(5, 6, 'down');
 
-/* ---------- 1. 阻塞中：按键不动 ---------- */
+/* ---------- 1. 阻塞的非等待帧：不接收行走信号 ---------- */
 cmd.running = true;
+cmd.waiting = false;
 for (let i = 0; i < 10; i++) P.update();
+ok('非等待帧：位置不变', P.getPosition().x === 5 && P.getPosition().y === 6, JSON.stringify(P.getPosition()));
+ok('非等待帧：不进入移动状态', P.isMoving() === false);
+ok('非等待帧：走路动画清零', P.isWalking() === false);
 
-ok('自动事件执行中：位置不变', P.getPosition().x === 5 && P.getPosition().y === 6,
-    `(${P.getPosition().x},${P.getPosition().y})`);
-ok('自动事件执行中：不进入移动状态', P.isMoving() === false);
-ok('自动事件执行中：走路动画被清零', P.isWalking() === false);
+/* ---------- 2. 等待帧：起步一格，且必须走完整一格 ---------- */
+cmd.waiting = true;
+P.update();                       // 等待帧 → 起步
+ok('等待帧：开始移动', P.isMoving() === true);
+ok('等待帧：走路动画开始', P.isWalking() === true);
 
-/* ---------- 2. 解除阻塞：同样的按键开始移动 ---------- */
+// 走到一半，事件恢复执行（等待结束）
+cmd.waiting = false;
+P.update();
+P.update();
+ok('等待结束后：仍在走这一格', P.isMoving() === true);
+ok('等待结束后：走路动画没有清零', P.isWalking() === true);
+
+// 再走几帧直到完成（1/9 每帧，共需 9 帧）
+for (let i = 0; i < 9; i++) P.update();
+ok('一整格走完：位置 +1', P.getPosition().x === 6 && P.getPosition().y === 6, JSON.stringify(P.getPosition()));
+ok('走完后：不再连走', P.isMoving() === false);
+ok('走完后：动画回到站立', P.isWalking() === false);
+
+/* ---------- 3. 继续阻塞：不会自动多走 ---------- */
+for (let i = 0; i < 10; i++) P.update();
+ok('继续阻塞：位置保持不变', P.getPosition().x === 6, JSON.stringify(P.getPosition()));
+
+/* ---------- 4. 解除阻塞：按键恢复连走 ---------- */
 cmd.running = false;
 P.update();
-ok('解除阻塞后：同方向按键开始移动', P.isMoving() === true);
+ok('解除阻塞后：同方向开始移动', P.isMoving() === true);
+ok('解除阻塞后：走路动画恢复', P.isWalking() === true);
 
-/* ---------- 3. 再来一次阻塞：位移冻结 ---------- */
+/* ---------- 5. 等待帧但没有方向键：不起步 ---------- */
+P.setPosition(8, 6, 'down');
+input.dir = null;
 cmd.running = true;
-const pp = P.getPixelPosition();
-for (let i = 0; i < 10; i++) P.update();
-const pp2 = P.getPixelPosition();
-ok('再次阻塞：像素位置冻结不再推进', pp.x === pp2.x && pp.y === pp2.y,
-    `(${pp.x},${pp.y}) → (${pp2.x},${pp2.y})`);
+cmd.waiting = true;
+for (let i = 0; i < 5; i++) P.update();
+ok('等待帧无输入：不起步', P.isMoving() === false && P.getPosition().x === 8);
 
 console.log(`\nmoveblock: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

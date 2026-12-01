@@ -154,26 +154,48 @@
 
     // ========== 每帧更新（无参数，一次调用 = 过一帧） ==========
 
-    function update() {
+    /** 推进当前这一格；返回是否已经到格 */
+    function stepMove() {
+        moveProgress += speed;
+        if (moveProgress >= 1) {
+            x = toX;
+            y = toY;
+            moving = false;
+            moveProgress = 0;
+            return true;
+        }
+        return false;
+    }
 
-        if (window.SeCommand && SeCommand.isRunning()) {
-            walkAnimating = false;
-            animFrame = 0;
-            animTimer = 0;
+    function update() {
+        const blocking = !!(window.SeCommand && SeCommand.isRunning());
+        // 只有阻塞事件的「等待帧」才接受行走信号（原版语义）
+        const waiting = blocking && typeof SeCommand.isWaiting === 'function' && SeCommand.isWaiting();
+
+        // 已经开始的一格必须走完：事件中途回来执行也照样走完，不卡在半格
+        if (moving) {
+            const arrived = stepMove();
+            if (walkAnimating) advanceAnimation();
+            if (arrived) {
+                walkAnimating = false;
+                animFrame = 0;
+                animTimer = 0;
+                if (!blocking) tryStartMove(); // 不阻塞时才连走
+            }
             return;
         }
 
-        if (moving) {
-            moveProgress += speed;
-            if (moveProgress >= 1) {
-                x = toX;
-                y = toY;
-                moving = false;
-                moveProgress = 0;
-                tryStartMove(); // 立即接上
+        if (blocking) {
+            if (!waiting) {
+                // 非等待帧：不接收新的行走信号
+                walkAnimating = false;
+                animFrame = 0;
+                animTimer = 0;
+                return;
             }
-            // 动画照常推进
-            if (walkAnimating) advanceAnimation();
+            // 等待帧：只起步一格，起步后交给上面 moving 分支走完，不连走
+            tryStartMove();
+            if (moving && walkAnimating) advanceAnimation();
             return;
         }
 

@@ -28,6 +28,7 @@
      */
     const iswitchStore = new Map();
     let frameCount = 0;
+    let flagsDirty = false;   // 变量/开关改动过，下一帧统一重判页面（避免一帧内多次全量扫描）
 
     // ========== 页条件 ==========
 
@@ -178,8 +179,16 @@
         return changed;
     }
 
-    /** 变量/开关改动后由 SeInterpreter 调用：立即重判事件页 */
+    /**
+     * 变量/开关改动：事件执行中只打标记（避免一帧内多次全量扫描），
+     * 事件结束后或外部直接改动时立即重判
+     */
     function onFlagsChanged() {
+        if (window.SeInterpreter && SeInterpreter.isBusy && SeInterpreter.isBusy()) {
+            flagsDirty = true;
+            return;
+        }
+        flagsDirty = false;
         refreshPages();
     }
 
@@ -253,6 +262,7 @@
                 animFrame: 0,
                 animTimer: 0,
                 parallelBusy: false,
+                parallelCooldown: 0,
                 autorunBusy: false,
                 contactBusy: false,
                 contactCell: null,
@@ -370,18 +380,25 @@
         for (const ev of events) {
             if (ev.execute !== 3) continue;
             if (ev.parallelBusy) continue;
+            if (ev.parallelCooldown > 0) { ev.parallelCooldown--; continue; }
             if (ev.pageIndex < 0 || !ev.commandList || !ev.commandList.length) continue;
             ev.parallelBusy = true;
             Promise.resolve(SeCommand.run(ev.commandList, { event: ev }, { blocking: false }))
-                .finally(() => { ev.parallelBusy = false; });
+                .finally(() => {
+                    ev.parallelBusy = false;
+                    ev.parallelCooldown = 1;   // 跑完歇一帧，别让长并行事件占满每个渲染帧
+                });
         }
     }
 
     function update() {
         frameCount++;
 
-        // 变量/开关改动会立即触发 onFlagsChanged；这里低频兜底
-        if (frameCount % PAGE_RECHECK_FRAMES === 0) refreshPages();
+        // 变量/开关改动打标记，下一帧统一重判；另外低频兜底一次
+        if (flagsDirty || frameCount % PAGE_RECHECK_FRAMES === 0) {
+            flagsDirty = false;
+            refreshPages();
+        }
 
         updateAnimations();
 

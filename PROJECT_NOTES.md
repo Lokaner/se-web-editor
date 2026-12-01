@@ -75,6 +75,8 @@ node editor/test/pages.mjs
 
 # 17. 自动事件执行期间玩家无法移动（真实 SePlayer）
 node editor/test/moveblock.mjs
+node editor/test/autorunwalk.mjs
+node editor/test/parallelwalk.mjs
 
 # 18. 手机端：静态自检（id / 脚本路径 / 页签 / 无弹窗）
 node mobile/test/check-dom.mjs

@@ -126,16 +126,18 @@
 - `TriggerInward >= 0`：本事件自己的**独立开关**必须为开（`0 = A`、`1 = B`、`2 = C`、`3 = D`，`-1` = 不启用）。独立开关每个事件 4 个，事件之间不共享；初始全关，状态按「地图 + 事件」永久保留（真实游戏会写进存档，试玩里跨地图切换不丢，换到另一张地图的同 id 事件是另一份状态）
 - 条件不依赖 `parm[5]` 之类的隐藏字段
 
-判定时机：变量/开关/独立开关被指令改动时**立即重判**（`SeInterpreter.setVar/setSwitch` 与 `SeEvent.setISwitch` → `SeEvent.onFlagsChanged()`），另有每 30 帧一次的兜底，防止外部脚本改值后不刷新。**切页会重置行走动画**。
+判定时机：变量/开关/独立开关被指令改动时会重判（`SeInterpreter.setVar/setSwitch` 与 `SeEvent.setISwitch` → `SeEvent.onFlagsChanged()`）。事件正在执行时只打脏标记、下一帧统一重判（避免一帧内多次全量扫描）；事件外部改值则立即重判。另有每 30 帧一次的兜底。**切页会重置行走动画**。
 
 | `Execute` | 触发 | 行为 |
 |---|---|---|
 | 0 | 交互 | 按 A：脚下 `Pass=1` 或面前 `Pass=0` |
 | 1 | 接触 | 走到事件格（或顶着面前的事件）自动跑一次，离开后重新武装 |
 | 3 | 并行 | 循环执行，**不阻塞玩家**（等待只并行等待） |
-| 4 | 自动 | 循环执行，**阻塞玩家**（等待期间玩家不能动） |
+| 4 | 自动 | 循环执行，**平时锁住玩家，但等待帧里可以起步走一格** |
 
 > 原作作者没有实现 `Execute=2`，这里也不做。自动/并行都是「按顺序执行一遍后从头开始」。
+
+**自动事件的行走规则**（按原作行为）：非等待帧上收到的方向键不处理；只有事件停在「等待 N 帧」时，玩家发出的行走信号才会被接受，并且**起步的这一格必须完整走完**——事件在途中恢复执行也不会把人卡在半格。并行事件不受此限制，玩家随时可走。
 
 ### 数据库
 
@@ -299,8 +301,10 @@ editor/
     ├── runner.mjs     SeRunner：固定步/追帧上限/停止/错误回调
     ├── interpreter.mjs 事件解释器：变量/条件/选项/循环/委托/层级过滤
     ├── filepicker.mjs 文件选择器：类型/目录限制/搜索/预览/只写文件名
-    └── pages.mjs      事件页与触发：页条件/切页重置/交互/接触/并行/自动
-    └── moveblock.mjs  自动事件执行期间玩家无法移动（真实 SePlayer）
+    ├── pages.mjs      事件页与触发：页条件/切页重置/交互/接触/并行/自动
+    ├── moveblock.mjs  阻塞事件的行走语义：等待帧起步、一格必须走完（真实 SePlayer）
+    ├── autorunwalk.mjs 自动事件等待期间可以走、不卡半格（真实四件套）
+    └── parallelwalk.mjs 并行事件带等待时不卡玩家；长并行分帧执行
 ```
 
 ## 测试
@@ -323,9 +327,11 @@ node editor/test/interpreter.mjs
 node editor/test/filepicker.mjs
 node editor/test/pages.mjs
 node editor/test/moveblock.mjs
+node editor/test/autorunwalk.mjs
+node editor/test/parallelwalk.mjs
 ```
 
-十八个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
+二十个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
 
 ## 已知限制
 
