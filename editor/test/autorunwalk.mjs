@@ -1,9 +1,12 @@
 /**
- * autorunwalk.mjs — 自动事件等待期间玩家可以走，而且必须走完整格
+ * autorunwalk.mjs — 自动事件（Execute=4）期间的行走窗口
+ *
+ * 原版语义：
+ *   - 事件停在「等待 N 帧」时，行走信号不被处理（人不动、动画清零）；
+ *   - 等待之外（事件正在执行指令的帧）接受行走信号，并且必须走完整一格。
  *
  * 真实 SeEvent + SeCommand + SeInterpreter + SePlayer：
- *   自动事件（Execute=4）里放「等待 30 帧」，玩家按住右。
- *   预期：等待帧里起步；一格走完才停；非等待帧不起步。
+ *   自动事件 = [等待 40 帧, 变量 +1]，循环执行；玩家按住右。
  *
  * 运行：node editor/test/autorunwalk.mjs
  */
@@ -58,30 +61,47 @@ const page = (execute, list) => ({
 });
 
 await sandbox.SeEvent.load([{ Id: 1, Name: '自动', Pos: 0, PageList: [page(4, [
-    { type: 'MoreModel', layer: 0, parm: [0, 30, 0] },
+    { type: 'MoreModel', layer: 0, parm: [0, 40, 0] },
     { type: 'VariableModel', layer: 0, parm: [0, 1, 0, 0, 1, 0] },
 ])] }]);
 
-const startX = sandbox.SePlayer.getPosition().x;
-let movedAtSomePoint = false;
-let fractionStops = 0;
-
-for (let i = 0; i < 45; i++) {
+const frame = async () => {
     sandbox.SePlayer.update();
     sandbox.SeEvent.update();
+    await new Promise((r) => setTimeout(r, 0));
+};
+
+// 先让自动事件真正跑起来（进入第一段等待）
+for (let i = 0; i < 6; i++) await frame();
+ok('自动事件已在运行', sandbox.SeCommand.isRunning() === true);
+ok('自动事件处在等待帧', sandbox.SeCommand.isWaiting() === true);
+
+// 等待窗口内：不动、不播走路动画
+// （等待开始前可能已经起步了一格，先让它走完，再观察）
+for (let i = 0; i < 20 && (sandbox.SePlayer.isMoving() || !sandbox.SeCommand.isWaiting()); i++) await frame();
+const waitStartX = sandbox.SePlayer.getPosition().x;
+for (let i = 0; i < 10; i++) await frame();
+ok('等待帧：位置不变', sandbox.SePlayer.getPosition().x === waitStartX, JSON.stringify(sandbox.SePlayer.getPosition()));
+ok('等待帧：走路动画不播', sandbox.SePlayer.isWalking() === false);
+ok('等待帧：没有停在半格', sandbox.SePlayer.isMoving() === false);
+
+// 跑过整个循环：非等待的那个窗口里应该起步，并完整走一格
+const startX = sandbox.SePlayer.getPosition().x;
+let fractionStops = 0;
+let movedAtSomePoint = false;
+for (let i = 0; i < 120; i++) {
+    await frame();
     if (sandbox.SePlayer.isMoving()) movedAtSomePoint = true;
     else {
         const pp = sandbox.SePlayer.getPixelPosition();
         if (pp.px % 32 !== 0 || pp.py % 32 !== 0) fractionStops++;
     }
-    await new Promise((r) => setTimeout(r, 0));
 }
-
 const endX = sandbox.SePlayer.getPosition().x;
-ok('自动事件等待期间玩家确实移动了', endX > startX, `${startX} → ${endX}`);
-ok('至少在等待帧起步过一次', movedAtSomePoint);
+ok('非等待窗口里起步过', movedAtSomePoint === true);
+ok('确实走出了格子', endX > startX, `${startX} → ${endX}`);
 ok('没有停在地图格中间（每格走完）', fractionStops === 0, 'fractionStops=' + fractionStops);
-ok('45 帧内不会一直连走（非等待帧被拦住）', endX - startX <= 4, `走了 ${endX - startX} 格`);
+ok('不会在等待期间连走', endX - startX <= 4, `走了 ${endX - startX} 格`);
 ok('自动事件仍在循环（变量在涨）', sandbox.SeInterpreter.getVar(0) >= 1, 'var0=' + sandbox.SeInterpreter.getVar(0));
 
 console.log(`\nautorunwalk: ${pass} 通过 / ${fail} 失败`);

@@ -25,7 +25,7 @@
         // 并行事件标记：解释器会分帧执行，避免一帧跑完整段长指令把画面卡住
         ctx = Object.assign({}, ctx, {
             parallel: !blocking,
-            // 只有阻塞事件的等待帧允许玩家起步；并行事件不参与
+            // 阻塞事件停在等待帧时通知玩家层；并行事件不参与
             onWait: blocking ? (on) => { waitFlag = !!on; } : null,
         });
 
@@ -41,6 +41,11 @@
 
     function isRunning() {
         return running;
+    }
+
+    /** 阻塞事件是否正停在「等待帧」上 */
+    function isWaiting() {
+        return running && waitFlag;
     }
 
     function isParallelRunning() {
@@ -60,6 +65,7 @@
     window.SeCommand = {
         run,
         isRunning,
+        isWaiting,
         isParallelRunning,
         update,
         reset

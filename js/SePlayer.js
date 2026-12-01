@@ -169,10 +169,10 @@
 
     function update() {
         const blocking = !!(window.SeCommand && SeCommand.isRunning());
-        // 只有阻塞事件的「等待帧」才接受行走信号（原版语义）
+        // 原版语义：阻塞事件的等待帧不接受行走信号，非等待帧接受
         const waiting = blocking && typeof SeCommand.isWaiting === 'function' && SeCommand.isWaiting();
 
-        // 已经开始的一格必须走完：事件中途回来执行也照样走完，不卡在半格
+        // 已经开始的一格必须走完：事件中途进入等待也照样走完，不卡在半格
         if (moving) {
             const arrived = stepMove();
             if (walkAnimating) advanceAnimation();
@@ -186,14 +186,14 @@
         }
 
         if (blocking) {
-            if (!waiting) {
-                // 非等待帧：不接收新的行走信号
+            if (waiting) {
+                // 等待帧：不接收行走信号
                 walkAnimating = false;
                 animFrame = 0;
                 animTimer = 0;
                 return;
             }
-            // 等待帧：只起步一格，起步后交给上面 moving 分支走完，不连走
+            // 非等待帧：接受行走信号，只起步一格，走完交给上面 moving 分支
             tryStartMove();
             if (moving && walkAnimating) advanceAnimation();
             return;
