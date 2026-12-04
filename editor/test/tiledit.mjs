@@ -107,10 +107,10 @@ t('onChange 被调用', changes === 1);
 canvas.fire('click', { clientX: 1 * 56 + 28, clientY: 28 });
 t('再点 0→15', inst.getTile(1).c1 === 15);
 
-// 四向：格 2 当前 2（右挡），点左侧 → 左位 8 翻转
+// 四向：格 2 当前 2（右挡），点左侧 → 左位 4 翻转
 inst.setMode('dirs');
 canvas.fire('click', { clientX: 2 * 56 + 6, clientY: 28 });
-t('四向只翻左位', inst.getTile(2).c1 === (2 | 8));
+t('四向只翻左位', inst.getTile(2).c1 === (2 | 4));
 canvas.fire('click', { clientX: 2 * 56 + 6, clientY: 28 });
 t('四向再点翻回', inst.getTile(2).c1 === 2);
 

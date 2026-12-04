@@ -514,8 +514,10 @@
                     const p = cmd.parm || [];
                     const mode = p[0] ?? 0;
                     if (mode === 0) {
-                        // 等待帧数
-                        const done = await waitFrames(Math.max(0, Math.min(600, p[1] | 0)), ctx);
+                        // 等待帧数（0 帧 = 不等待，也就不会阻塞玩家）
+                        const frames = Math.max(0, Math.min(600, p[1] | 0));
+                        if (frames === 0) warnOnce('MoreModel 等待 0 帧：不会阻塞玩家');
+                        const done = await waitFrames(frames, ctx);
                         if (!done) return;                 // 已被停止/重置
                     } else if (mode === 1) {
                         // 公共事件

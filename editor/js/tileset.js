@@ -9,7 +9,7 @@
     const TILE = 32;
 
     // 方向 → c1 位（1=上 2=右 4=下 8=左），位为 1 表示阻挡
-    const DIR_BIT = { up: 0x01, right: 0x02, down: 0x04, left: 0x08 };
+    const DIR_BIT = { up: 0x01, right: 0x02, down: 0x08, left: 0x04 };
     const DIRS = ['up', 'right', 'down', 'left'];
     const DIR_CN = ['上', '右', '下', '左'];
 

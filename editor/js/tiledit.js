@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const BIT = { up: 0x01, right: 0x02, down: 0x04, left: 0x08 };
+    const BIT = { up: 0x01, right: 0x02, down: 0x08, left: 0x04 };
     const DIRS = ['up', 'right', 'down', 'left'];
     const DIR_CN = { up: '上', right: '右', down: '下', left: '左' };
     const COVER_COLOR = ['#64748b', '#e08a00', '#7c3aed'];

@@ -151,10 +151,24 @@
     function startLoop() {
         if (SeRunner.isRunning()) return;
         document.body.classList.add('playing');
+        let lastState = '';
         SeRunner.start({
             onError(e, phase) {
                 setStatus(phase + '出错：' + e.message);
                 document.body.classList.remove('playing');
+            },
+            onFrame() {
+                // 让试玩时的状态栏直接反映事件执行状态，方便判断「自动事件到底有没有跑」
+                let text = '就绪';
+                if (window.SeCommand && SeCommand.isRunning()) {
+                    text = SeCommand.isWaiting && SeCommand.isWaiting() ? '事件等待中…' : '事件执行中…';
+                } else if (window.SeCommand && SeCommand.isParallelRunning && SeCommand.isParallelRunning()) {
+                    text = '并行事件执行中…';
+                }
+                if (text !== lastState) {
+                    lastState = text;
+                    setStatus(text);
+                }
             }
         });
     }

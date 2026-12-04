@@ -21,8 +21,8 @@
     const DIR_MASK = {
         up: 0x01,
         right: 0x02,
-        down: 0x04,
-        left: 0x08
+        down: 0x08,
+        left: 0x04
     };
 
     // ========== 移动速度档位 ==========

@@ -431,10 +431,21 @@
         }
         if (fields.length) form.appendChild(group);
 
+        const zeroHint = waitZeroHint(cmd);
+        if (zeroHint) form.appendChild(zeroHint);
+
         form.appendChild(mk('div', {
             class: 'muted tiny mt6',
             text: '未命名的参数按真实槽位编号显示；含义未确认的不硬猜。'
         }));
+    }
+
+    // 更多指令：0 帧不阻塞，容易被误认为「自动事件没生效」
+    function waitZeroHint(cmd) {
+        if (!cmd || cmd.type !== 'MoreModel') return null;
+        const p = cmd.parm || [];
+        if ((p[0] ?? 0) !== 0 || (p[1] | 0) > 0) return null;
+        return mk('div', { class: 'hint' }, '0 帧 = 不等待，事件会立刻继续，玩家不会被锁住。');
     }
 
     function buildSchemaControl(cmd, f, cur) {

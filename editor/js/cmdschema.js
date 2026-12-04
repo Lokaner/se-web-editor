@@ -225,7 +225,7 @@
                 { p: 2, label: '参数 2', kind: 'num' }
             ];
         },
-        make: () => ({ parm: [0, 0, 0] }),
+        make: () => ({ parm: [0, 60, 0] }),
         summary: (c) => {
             const p = c.parm || [];
             if ((p[0] ?? 0) === 0) return '等待 ' + (p[1] ?? 0) + ' 帧';
