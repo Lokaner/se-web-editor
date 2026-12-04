@@ -21,6 +21,7 @@
         previewPath: '',
         projectKey: '', // 草稿命名空间：游戏名 + 地图数
         writeHandle: null, // 保存目录句柄（只在本次会话有效）
+        dirHandle: null, // 工程根目录句柄（FSA，可存 IndexedDB 跨刷新）
         dbs: {}, // 数据库：key → {def, path, raw, rawText, style}
         dbDirty: {}, // 数据库改动标记：key → true
         selectedCell: null, // 选中的空地图格 {x, y}
@@ -77,6 +78,25 @@
     $('btnZoomIn').addEventListener('click', () => MapView.setZoom(MapView.getZoom() * 1.25));
     $('btnZoomOut').addEventListener('click', () => MapView.setZoom(MapView.getZoom() / 1.25));
     $('btnFit').addEventListener('click', () => MapView.fit());
+
+    // ---- 刷新后恢复上次工程（Chrome / Edge） ----
+    (async function initRestore() {
+        if (!window.DirHandle || !DirHandle.supported()) return;
+        let rec = null;
+        try { rec = await DirHandle.load(); } catch (e) { return; }
+        if (!rec || !rec.handle) return;
+        const perm = await DirHandle.query(rec.handle);
+        if (perm === 'granted') {
+            openProject({ handle: rec.handle });
+            return;
+        }
+        if (perm !== 'prompt') return;
+        const b = $('btnRestore');
+        if (!b) return;
+        b.textContent = `恢复「${rec.name || '上次工程'}」`;
+        b.classList.remove('hidden');
+        b.addEventListener('click', () => openProject({ handle: rec.handle }));
+    })();
 
     // ---- 地图列表 / 新建地图 / 快捷按钮 ----
     $('btnMapNew').addEventListener('click', () => {
@@ -230,20 +250,57 @@
 
     /* ---------------- 工程 ---------------- */
 
-    async function openProject() {
+    /**
+     * 接管一个目录句柄：检查/申请权限 → 递归读取 → 交给 SeLoader。
+     * 同时把这个句柄留作保存目录，避免再选一次。
+     */
+    async function adoptDirHandle(handle) {
+        const perm = await DirHandle.query(handle);
+        if (perm !== 'granted') {
+            const got = await DirHandle.request(handle);
+            if (got !== 'granted') throw new Error('没有获得文件夹的访问权限');
+        }
+        setStatus('正在读取文件夹…');
+        const map = await DirHandle.walk(handle);
+        SeLoader.adoptFileMap(map);
+        state.dirHandle = handle;
+        state.writeHandle = handle;
+        DirHandle.save(handle).catch(() => {});
+        const rb = $('btnRestore');
+        if (rb) rb.classList.add('hidden');
+    }
+
+    async function openProject(opts) {
         const btn = $('btnOpen');
         if (btn.disabled) return;
         const label = btn.textContent;
         btn.disabled = true;
         btn.textContent = '选择中…';
+        state.dirHandle = null;
 
         try {
-            try {
-                setStatus('请选择游戏工程文件夹…');
-                await SeLoader.pickFolder();
-            } catch (e) {
-                setStatus('已取消选择', false);
-                return;
+            const handle = opts && opts.handle;
+            if (handle) {
+                btn.textContent = '恢复中…';
+                await adoptDirHandle(handle);
+            } else if (window.DirHandle && DirHandle.supported()) {
+                setStatus('请选择游戏工程文件夹（Chrome / Edge 会记住，刷新后可一键恢复）…');
+                let picked = null;
+                try {
+                    picked = await DirHandle.pick();
+                } catch (e) {
+                    setStatus('已取消选择', false);
+                    return;
+                }
+                await adoptDirHandle(picked);
+            } else {
+                try {
+                    setStatus('请选择游戏工程文件夹…');
+                    await SeLoader.pickFolder();
+                } catch (e) {
+                    setStatus('已取消选择', false);
+                    return;
+                }
             }
 
             console.log(`[editor] 已载入 ${SeLoader.fileCount} 个文件`);
@@ -284,7 +341,8 @@
 
             tilesetCache.clear();
             state.projectKey = `${state.system.GameName || 'project'}#${state.mapinfos.length}`;
-            state.writeHandle = null; // 换工程必须重新选保存位置
+            // 有目录句柄时保存直接复用（同一个 readwrite 句柄）；旧路径才需要重新选
+            state.writeHandle = state.dirHandle || null;
             updateSaveUi();
             restoreDbDrafts();
 
@@ -1596,6 +1654,7 @@
                 startMapId: state.dbs.system && state.dbs.system.raw ? state.dbs.system.raw.StartMapID : null,
                 startPos: state.dbs.system && state.dbs.system.raw ? state.dbs.system.raw.StartPos : null,
                 clipboard: !!state.clipboardEvent,
+                hasDirHandle: !!state.dirHandle,
                 tilesetId: state.current ? state.current.tilesetId : null,
                 music: state.current && state.current.raw ? state.current.raw.music : null,
                 env: state.current && state.current.raw ? state.current.raw.env : null,

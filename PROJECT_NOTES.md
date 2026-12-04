@@ -77,6 +77,7 @@ node editor/test/pages.mjs
 node editor/test/moveblock.mjs
 node editor/test/autorunwalk.mjs
 node editor/test/parallelwalk.mjs
+node editor/test/dirhandle.mjs
 
 # 18. 手机端：静态自检（id / 脚本路径 / 页签 / 无弹窗）
 node mobile/test/check-dom.mjs

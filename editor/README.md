@@ -9,6 +9,19 @@
 > 需要 Chrome / Edge（`webkitdirectory`）。
 > 修改过代码后请 `Ctrl + F5` 强刷。
 
+## 刷新后恢复工程（Chrome / Edge）
+
+用 File System Access 的目录句柄代替 `<input webkitdirectory>`：
+
+1. 「打开工程」时用 `showDirectoryPicker` 选目录，句柄和文件树一起拿到；
+2. 句柄存进 **IndexedDB**（`seweb-fs` / `handles` / `project`），刷新后还在；
+3. 刷新页面时：
+   - 权限仍是 `granted` → **自动重新打开上次的工程**；
+   - 权限是 `prompt` → 顶栏出现「恢复「工程名」」按钮，**点一下**即可（浏览器要求用户手势才能重新授权）；
+   - 权限是 `denied` → 什么都不做，走普通「打开工程」。
+
+同一个目录句柄也直接当作保存目录，因此「保存」不再单独选文件夹。Firefox / Safari 没有这套 API，自动退回旧的选文件夹方式（刷新后仍需重选）。
+
 ## 界面
 
 顶栏：打开工程 / **▶ 试玩** / **保存** / **导出**。
@@ -278,6 +291,7 @@ editor/
 │   ├── cmdpanel.js   指令属性表单（对话/图片/变量/色调专用 + 其余按类型表生成）
 │   ├── tiledit.js    图块组网格：通行（圈/叉）/ 四向（四箭头）/ 覆盖（012）
 │   ├── app.js        工程加载、地图列表、调色板、撤销栈、面板切换、预览联动、试玩上下文、保存/草稿接线
+│   ├── dirhandle.js 目录句柄持久化（IndexedDB + 权限恢复）
 │   ├── save.js       导出器（Se JSON / RLE 复用 / 差分）、ZIP、目录写入、草稿
 │   ├── serialize.js  Se JSON 序列化：紧凑单行 / CRLF + 4 空格 / 长数组 120 列折行
 │   ├── dbmodel.js    7 个数据库的字段定义、键序、引用库
@@ -301,6 +315,7 @@ editor/
     ├── runner.mjs     SeRunner：固定步/追帧上限/停止/错误回调
     ├── interpreter.mjs 事件解释器：变量/条件/选项/循环/委托/层级过滤
     ├── filepicker.mjs 文件选择器：类型/目录限制/搜索/预览/只写文件名
+    ├── dirhandle.mjs  目录句柄：遍历/IndexedDB 存取/权限/隐藏文件过滤
     ├── pages.mjs      事件页与触发：页条件/切页重置/交互/接触/并行/自动
     ├── moveblock.mjs  阻塞事件的行走语义：等待帧起步、一格必须走完（真实 SePlayer）
     ├── autorunwalk.mjs 自动事件等待期间可以走、不卡半格（真实四件套）
@@ -325,19 +340,20 @@ node editor/test/cmdschema.mjs
 node editor/test/runner.mjs
 node editor/test/interpreter.mjs
 node editor/test/filepicker.mjs
+node editor/test/dirhandle.mjs
 node editor/test/pages.mjs
 node editor/test/moveblock.mjs
 node editor/test/autorunwalk.mjs
 node editor/test/parallelwalk.mjs
 ```
 
-二十个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
+二十二个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
 
 ## 已知限制
 
-- 编辑只存在于内存，**刷新即丢**（有草稿兜底）；切换地图时有未保存修改会弹确认。
+- 编辑只存在于内存，**刷新即丢**（有草稿兜底）；切换地图时有未保存修改会弹确认。目录访问本身会记住（见上一节）。
 - 直接写盘仅在 Chromium 系可用（且需 `http(s)://` 或 localhost 等安全上下文），其他浏览器走 ZIP 下载。
-- 保存目录句柄只存在内存里，重开页面要重选一次。
+- 目录句柄存 IndexedDB，但 Chrome 重新打开页面时通常仍需**点一次**「恢复」授权（装成 PWA 可免点击）；Firefox / Safari 不支持，刷新后要重选文件夹。
 - 试玩用编辑器内存里的地图，因此**看不到磁盘上的旧版本**，也不会保存试玩中的任何改动。
 - 图集图片固定拼 `image/tileset/`，加载失败时地图只显示网格（状态栏会提示）。
 - 单个图块固定 32px（Se 引擎的约定）。

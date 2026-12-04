@@ -251,9 +251,44 @@
         return result;
     }
 
+    /**
+     * 直接接管一份「相对路径 → File」映射。
+     * 给 File System Access 用：目录句柄遍历出来的结果直接塞进来，
+     * 与 pickFolder() 走 webkitdirectory 时的内部结构完全一致。
+     * @param {Map<string, File>|Object<string, File>} map
+     */
+    function adoptFileMap(map) {
+        fileMap.clear();
+        cache.clear();
+        if (map instanceof Map) {
+            for (const [k, v] of map) fileMap.set(k, v);
+        } else if (map) {
+            for (const k of Object.keys(map)) fileMap.set(k, map[k]);
+        }
+        ready = true;
+        console.log(`[SeLoader] 已载入 ${fileMap.size} 个文件（目录句柄）`);
+    }
+
+    /**
+     * 用 showDirectoryPicker 选文件夹，拿到可持久化的目录句柄。
+     * 需要浏览器支持 File System Access，且必须由用户点击触发。
+     * @returns {Promise<FileSystemDirectoryHandle>} 选中的目录句柄
+     */
+    async function pickFolderFSA() {
+        if (!window.DirHandle || !window.DirHandle.supported()) {
+            throw new Error('这个浏览器不支持目录句柄');
+        }
+        const handle = await window.DirHandle.pick();
+        const map = await window.DirHandle.walk(handle);
+        adoptFileMap(map);
+        return handle;
+    }
+
     // ========== 对外暴露 ==========
     window.SeLoader = {
         pickFolder: pickFolder,
+        pickFolderFSA: pickFolderFSA,
+        adoptFileMap: adoptFileMap,
         loadJSON: loadJSON,
         loadText: loadText,
         loadImage: loadImage,
