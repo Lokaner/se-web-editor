@@ -25,6 +25,8 @@
         selected: null, // event id
         selectedCell: null, // {x,y} 选中的空格子（弹出新建/起点/粘贴菜单用）
         paintMode: 'pan', // pan | brush | erase
+        layer: 0, // 当前正在编辑的图层（填充工具需要读同层数值）
+        tool: 'brush', // brush | rect | fill（rect/fill 只在 paintMode 非 pan 时生效）
         preview: null, // 图片指令预览 { image, x, y, scaleX, scaleY, anchor, rotation }
         previewRect: null,
         onHover: null,
@@ -43,6 +45,7 @@
     let paintMode = 'brush';
     let lastPaintKey = '';
     let photoDrag = null;
+    let rectDrag = null; // { x0, y0, x1, y1 }
 
     /* ---------------- 初始化 ---------------- */
 
@@ -227,6 +230,31 @@
         if (S.onPaint) S.onPaint(cell, mode);
     }
 
+    /** 填充：把与起点相连、图块号相同的整片区域都画一遍（4 邻接） */
+    function fillAt(start) {
+        if (!S.map) return;
+        const layer = S.layer;
+        const arr = S.map.layers[layer];
+        const w = S.map.width, h = S.map.height;
+        const old = arr[start.y * w + start.x];
+        const seen = new Uint8Array(w * h);
+        const stack = [{ x: start.x, y: start.y }];
+        let guard = w * h;
+        if (S.onStrokeStart) S.onStrokeStart();
+        while (stack.length && guard-- > 0) {
+            const c = stack.pop();
+            if (c.x < 0 || c.y < 0 || c.x >= w || c.y >= h) continue;
+            const i = c.y * w + c.x;
+            if (seen[i] || arr[i] !== old) continue;
+            seen[i] = 1;
+            if (S.onPaint) S.onPaint({ x: c.x, y: c.y }, 'brush');
+            stack.push({ x: c.x + 1, y: c.y }, { x: c.x - 1, y: c.y },
+                { x: c.x, y: c.y + 1 }, { x: c.x, y: c.y - 1 });
+        }
+        if (S.onStrokeEnd) S.onStrokeEnd();
+        redraw();
+    }
+
     function bindPointer() {
         S.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -266,6 +294,18 @@
                 dragStart = { x: e.clientX, y: e.clientY, camX: S.camX, camY: S.camY };
                 S.stage.classList.add('dragging');
                 return;
+            }
+
+            // 矩形 / 填充（左键；右键仍走橡皮）
+            if (e.button === 0 && insideMap(cell) && S.tool !== 'brush') {
+                e.preventDefault();
+                if (S.tool === 'fill') { fillAt(cell); return; }
+                if (S.tool === 'rect') {
+                    rectDrag = { x0: cell.x, y0: cell.y, x1: cell.x, y1: cell.y };
+                    if (S.onStrokeStart) S.onStrokeStart();
+                    redraw();
+                    return;
+                }
             }
 
             // 绘制：左键画笔，右键擦除
@@ -308,6 +348,15 @@
                 if (S.onHover) S.onHover(next);
             }
 
+            if (rectDrag) {
+                if (next) {
+                    rectDrag.x1 = next.x;
+                    rectDrag.y1 = next.y;
+                    redraw();
+                }
+                return;
+            }
+
             if (painting && next) paintAt(next, paintMode);
         });
 
@@ -316,6 +365,21 @@
             if (dragging) {
                 dragging = false;
                 S.stage.classList.remove('dragging');
+            }
+            if (rectDrag) {
+                const r = rectDrag;
+                rectDrag = null;
+                const x0 = Math.min(r.x0, r.x1), x1 = Math.max(r.x0, r.x1);
+                const y0 = Math.min(r.y0, r.y1), y1 = Math.max(r.y0, r.y1);
+                for (let y = y0; y <= y1; y++) {
+                    for (let x = x0; x <= x1; x++) {
+                        const cell = { x, y };
+                        if (insideMap(cell) && S.onPaint) S.onPaint(cell, 'brush');
+                    }
+                }
+                if (S.onStrokeEnd) S.onStrokeEnd();
+                redraw();
+                return;
             }
             if (painting) {
                 painting = false;
@@ -463,6 +527,21 @@
             ctx.setLineDash([]);
         }
 
+        // ---- 矩形拖拽预览 ----
+        if (rectDrag) {
+            const rx = Math.min(rectDrag.x0, rectDrag.x1);
+            const ry = Math.min(rectDrag.y0, rectDrag.y1);
+            const rw = Math.abs(rectDrag.x1 - rectDrag.x0) + 1;
+            const rh = Math.abs(rectDrag.y1 - rectDrag.y0) + 1;
+            ctx.fillStyle = 'rgba(169, 123, 0, 0.16)';
+            ctx.fillRect(rx * TILE, ry * TILE, rw * TILE, rh * TILE);
+            ctx.strokeStyle = '#a97b00';
+            ctx.lineWidth = 2 / S.zoom;
+            ctx.setLineDash([5 / S.zoom, 3 / S.zoom]);
+            ctx.strokeRect(rx * TILE + 1, ry * TILE + 1, rw * TILE - 2, rh * TILE - 2);
+            ctx.setLineDash([]);
+        }
+
         // ---- 悬停高亮 ----
         if (S.hover) {
             ctx.strokeStyle = '#4d8dff';
@@ -594,6 +673,19 @@
 
     function getPaintMode() {
         return S.paintMode;
+    }
+
+    function setTool(tool) {
+        S.tool = tool === 'rect' || tool === 'fill' ? tool : 'brush';
+        rectDrag = null;
+    }
+
+    function setLayer(layer) {
+        S.layer = layer | 0;
+    }
+
+    function getTool() {
+        return S.tool;
     }
 
     /* ---------------- 图片预览绘制 ---------------- */
@@ -860,7 +952,11 @@
         redraw,
         setPaintMode,
         getPaintMode,
+        setTool,
+        getTool,
+        setLayer,
         screenToTile,
+        getCamera: () => ({ x: S.camX, y: S.camY, zoom: S.zoom }),
         setPreview,
         centerScreenOn,
         getRulerInfo: () => S.rulerInfo || null

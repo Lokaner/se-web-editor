@@ -156,25 +156,39 @@
     // ---- 工具 / 图层 ----
     $('layerSelect').addEventListener('change', (e) => {
         state.layer = Number(e.target.value) || 0;
+        MapView.setLayer(state.layer);
         setStatus(`当前编辑层：${state.layer}`);
     });
 
     const toolButtons = {
         brush: $('toolBrush'),
         erase: $('toolEraser'),
+        rect: $('toolRect'),
+        fill: $('toolFill'),
         pan: $('toolPan')
     };
 
     function setTool(name) {
-        MapView.setPaintMode(name);
+        const shape = name === 'rect' || name === 'fill';
+        MapView.setPaintMode(shape ? 'brush' : name);
+        MapView.setTool(shape ? name : 'brush');
         for (const [k, btn] of Object.entries(toolButtons)) {
             btn.classList.toggle('active', k === name);
         }
-        setStatus(name === 'pan' ? '平移模式' : (name === 'brush' ? '画笔：左键绘制' : '橡皮：左键擦除'));
+        const tips = {
+            pan: '平移模式',
+            brush: '画笔：左键绘制',
+            erase: '橡皮：左键擦除',
+            rect: '矩形：按住左键拖出一个范围，松开填充（右键仍是橡皮）',
+            fill: '填充：左键点击，把相连的同号图块整片替换（右键仍是橡皮）'
+        };
+        setStatus(tips[name] || '');
     }
 
     toolButtons.brush.addEventListener('click', () => setTool('brush'));
     toolButtons.erase.addEventListener('click', () => setTool('erase'));
+    toolButtons.rect.addEventListener('click', () => setTool('rect'));
+    toolButtons.fill.addEventListener('click', () => setTool('fill'));
     toolButtons.pan.addEventListener('click', () => setTool('pan'));
 
     // ---- 撤销 / 重做 ----

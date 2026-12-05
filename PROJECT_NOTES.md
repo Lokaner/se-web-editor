@@ -90,6 +90,9 @@ node editor/test/history.mjs
 
 # 21. 试玩调试面板：FPS / 事件 / 变量 / 开关 / 最近指令
 node editor/test/playdebug.mjs
+
+# 22. 矩形/填充绘制：范围、预览不落笔、不越墙
+node editor/test/paintools.mjs
 ```
 
 ---
