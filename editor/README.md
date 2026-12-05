@@ -222,13 +222,26 @@
 
 事件属性面板按组折叠：触发与条件、通行与显示默认展开，动画、自动移动、外观默认收起（`eventpanel.js` 的 `GROUP_OPEN`）。
 
+### 撤销 / 重做
+
+`editor/js/history.js` 是通用的命令栈：每条记录带 `label`、可选的 `coalesceKey` 与 `applyUndo/applyRedo`。同 `coalesceKey` 的连续操作在 800ms 内合并成一条（避免输入框每敲一个字就占一条历史），超出 120 条丢最旧的，新操作会清空重做栈。
+
+覆盖范围：
+
+- 图块绘制（一笔一条，橡皮/画笔都算）
+- 事件的增删、改名、坐标、页与属性修改
+- 指令的插入、删除、上移下移、勾选否则、块结构变化
+- 指令参数表单的修改与图片拖动
+
+不在栈里的：切地图、切图层、变量/开关库、数据库条目（这些或属于视图状态，或还没有做撤销）。
+
 ### 快捷键
 
 | 键 | 作用 |
 |---|---|
 | `B` / `E` / `P` | 画笔 / 橡皮 / 平移 |
 | `1` `2` `3` | 切图层 |
-| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做 |
+| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做（绘制、事件、指令结构、指令参数统一一个栈） |
 | 空格 + 拖拽 | 临时平移 |
 | `0` | 适应窗口 |
 | `Ctrl+S` | 保存 |
@@ -257,11 +270,10 @@
 
 ## 尚未实现（下一步）
 
-1. **编辑撤销**（当前撤销只覆盖图块绘制；指令结构改动不可撤销）。
-2. 自动图块（`auto` / `ac1` / `ac2`）、矩形/填充工具。
-3. 保存目录句柄持久化（IndexedDB）——现在每次开浏览器都要重选一次。
-4. 数据库里尚未确认语义的字段（见下方「待确认」）。
-5. `mapinfos.json` 的地图顺序编辑。
+1. 自动图块（`auto` / `ac1` / `ac2`）、矩形/填充工具。
+2. 保存目录句柄持久化（IndexedDB）——现在每次开浏览器都要重选一次。
+3. 数据库里尚未确认语义的字段（见下方「待确认」）。
+4. `mapinfos.json` 的地图顺序编辑。
 
 ### 数据库待确认字段
 
@@ -290,7 +302,8 @@ editor/
 │   ├── filepicker.js 文件选择器：浏览工程里的图片/音频，带缩略图和预览
 │   ├── cmdpanel.js   指令属性表单（对话/图片/变量/色调专用 + 其余按类型表生成）
 │   ├── tiledit.js    图块组网格：通行（圈/叉）/ 四向（四箭头）/ 覆盖（012）
-│   ├── app.js        工程加载、地图列表、调色板、撤销栈、面板切换、预览联动、试玩上下文、保存/草稿接线
+│   ├── app.js        工程加载、地图列表、调色板、面板切换、预览联动、试玩上下文、保存/草稿接线
+│   ├── history.js    通用撤销/重做命令栈（合并、上限、onChange）
 │   ├── dirhandle.js 目录句柄持久化（IndexedDB + 权限恢复）
 │   ├── save.js       导出器（Se JSON / RLE 复用 / 差分）、ZIP、目录写入、草稿
 │   ├── serialize.js  Se JSON 序列化：紧凑单行 / CRLF + 4 空格 / 长数组 120 列折行
@@ -319,7 +332,8 @@ editor/
     ├── pages.mjs      事件页与触发：页条件/切页重置/交互/接触/并行/自动
     ├── moveblock.mjs  阻塞事件的行走语义：等待帧起步、一格必须走完（真实 SePlayer）
     ├── autorunwalk.mjs 自动事件等待期间可以走、不卡半格（真实四件套）
-    └── parallelwalk.mjs 并行事件带等待时不卡玩家；长并行分帧执行
+    ├── parallelwalk.mjs 并行事件带等待时不卡玩家；长并行分帧执行
+    └── history.mjs    撤销栈：撤销/重做/合并/上限/reset
 ```
 
 ## 测试
@@ -345,9 +359,10 @@ node editor/test/pages.mjs
 node editor/test/moveblock.mjs
 node editor/test/autorunwalk.mjs
 node editor/test/parallelwalk.mjs
+node editor/test/history.mjs
 ```
 
-二十二个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
+二十三个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `history.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
 
 ## 已知限制
 

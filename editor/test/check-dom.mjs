@@ -1,4 +1,4 @@
-﻿/**
+/**
  * check-dom.mjs — 静态自检：HTML 的 id 是否覆盖 JS 引用的全部 id；脚本路径是否存在
  * 用法：node editor/test/check-dom.mjs
  */
@@ -15,7 +15,7 @@ const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
 
 const jsFiles = ['js/app.js', 'js/mapview.js', 'js/tileset.js', 'js/eventpanel.js', 'js/cmdpanel.js', 'js/ui.js',
     'js/picker.js',
-    'js/filepicker.js', 'js/dirhandle.js', 'js/play.js', 'js/save.js', 'js/serialize.js', 'js/dbmodel.js', 'js/dbpanel.js', 'js/windows.js', 'js/tiledit.js', 'js/cmdschema.js'].map((p) => path.join(root, p));
+    'js/filepicker.js', 'js/dirhandle.js', 'js/play.js', 'js/save.js', 'js/serialize.js', 'js/dbmodel.js', 'js/dbpanel.js', 'js/windows.js', 'js/tiledit.js', 'js/cmdschema.js', 'js/history.js'].map((p) => path.join(root, p));
 const refs = new Set();
 for (const f of jsFiles) {
   const src = fs.readFileSync(f, 'utf8');

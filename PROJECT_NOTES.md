@@ -84,6 +84,9 @@ node mobile/test/check-dom.mjs
 
 # 19. 手机端：打开工程 → 地图 → 事件 → 指令 → 数据库 → 保存计划
 node mobile/test/smoke.mjs "<工程 data 目录>"
+
+# 20. 撤销栈：撤销/重做/合并/上限/reset
+node editor/test/history.mjs
 ```
 
 ---

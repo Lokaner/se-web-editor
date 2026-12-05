@@ -30,9 +30,8 @@
         newFiles: new Map() // 新建地图等还不存在的文件：path → text
     };
 
-    // 撤销/重做：一次笔画 = 一个 stroke
-    const undoStack = [];
-    const redoStack = [];
+    // 撤销/重做：由 js/history.js 统一管理（绘制笔画 + 事件/指令结构）
+    let eventsSnap = null; // 当前地图事件数组的 JSON 快照
     let stroke = null;
 
     const tilesetCache = new Map(); // tilesetId → 解码后的图块组
@@ -754,9 +753,9 @@
             clearHoverInfo();
 
             // 切图后重置编辑状态
-            undoStack.length = 0;
-            redoStack.length = 0;
+            history.reset();
             stroke = null;
+            eventsSnap = snapshotEvents();
             clearDirty();
 
             state.selCmd = null;
@@ -855,40 +854,91 @@
     }
 
     function onStrokeEnd() {
-        if (stroke && stroke.changes.length) {
-            undoStack.push(stroke);
-            redoStack.length = 0;
-            if (undoStack.length > 200) undoStack.shift();
+        if (!state.current || !stroke || !stroke.changes.length) {
+            stroke = null;
+            return;
         }
+        const changes = stroke.changes;
         stroke = null;
-        updateUndoButtons();
+        const apply = (key) => () => {
+            const m = state.current;
+            if (!m) return;
+            for (const c of changes) m.layers[c.layer][c.idx] = c[key];
+            markDirty();
+            MapView.redraw();
+        };
+        history.push({
+            label: '绘制',
+            applyUndo: apply('old'),
+            applyRedo: apply('nv')
+        });
+    }
+
+    /* ---------------- 撤销 / 重做（绘制 + 事件 / 指令） ---------------- */
+
+    const history = window.History.create({
+        limit: 120,
+        onChange: () => updateUndoButtons()
+    });
+
+    function snapshotEvents() {
+        return state.current ? JSON.stringify(state.current.events) : '[]';
+    }
+
+    function pushEventHistory(label) {
+        if (!state.current || typeof eventsSnap !== 'string') return;
+        const after = snapshotEvents();
+        if (after === eventsSnap) return;
+
+        const before = eventsSnap;
+        eventsSnap = after;
+        history.push({
+            label,
+            coalesceKey: 'event:' + (state.selectedEventId ?? '-') + ':' + label,
+            applyUndo: () => restoreEvents(before, '已撤销：' + label),
+            applyRedo: () => restoreEvents(after, '已重做：' + label)
+        });
+    }
+
+    function restoreEvents(json, label) {
+        if (!state.current) return;
+        state.current.events = JSON.parse(json);
+        eventsSnap = json;
+
+        const keepId = state.selectedEventId;
+        EventPanel.render(state.current);
+        if (keepId !== null && keepId !== undefined &&
+            state.current.events.some((e) => e.id === keepId)) {
+            EventPanel.selectById(keepId);
+        }
+
+        state.selectedCell = null;
+        MapView.setSelectedCell(null);
+        state.selCmd = null;
+        state.previewPath = '';
+        state.previewImage = null;
+        MapView.setPreview(null);
+        CmdPanel.clear();
+
+        renderMapInfo(state.current);
+        MapView.redraw();
+        markDirty();
+        setStatus(label);
     }
 
     function undo() {
-        const s = undoStack.pop();
-        if (!s || !state.current) return;
-        for (const c of s.changes) state.current.layers[c.layer][c.idx] = c.old;
-        redoStack.push(s);
-        markDirty();
-        MapView.redraw();
-        updateUndoButtons();
-        setStatus('已撤销');
+        const label = history.undo();
+        if (label === '绘制') setStatus('已撤销：绘制');
     }
 
     function redo() {
-        const s = redoStack.pop();
-        if (!s || !state.current) return;
-        for (const c of s.changes) state.current.layers[c.layer][c.idx] = c.nv;
-        undoStack.push(s);
-        markDirty();
-        MapView.redraw();
-        updateUndoButtons();
-        setStatus('已重做');
+        const label = history.redo();
+        if (label === '绘制') setStatus('已重做：绘制');
     }
 
     function updateUndoButtons() {
-        $('btnUndo').disabled = undoStack.length === 0;
-        $('btnRedo').disabled = redoStack.length === 0;
+        $('btnUndo').disabled = !history.canUndo();
+        $('btnRedo').disabled = !history.canRedo();
     }
 
     function markDirty() {
@@ -972,14 +1022,17 @@
         onChange: () => {
             markDirty();
             MapView.redraw();
+            pushEventHistory('编辑事件');
         },
         onEventAdded: () => {
             MapView.redraw();
             renderMapInfo(state.current);
+            pushEventHistory('事件列表');
         },
         onEventRemoved: () => {
             MapView.redraw();
             renderMapInfo(state.current);
+            pushEventHistory('事件列表');
         },
         onCommandSelect: (sel) => selectCommand(sel),
         onSelectEvent: (id) => {
@@ -994,6 +1047,7 @@
         onStructureChange: () => {
             markDirty();
             MapView.redraw();
+            pushEventHistory('指令结构');
         }
     });
 
@@ -1005,7 +1059,10 @@
         getEvents: () => (state.current ? state.current.events : []),
         getSwitches: () => (state.system && state.system.Switches) || [],
         getVariables: () => (state.system && state.system.Variables) || [],
-        onChange: () => markDirty(),
+        onChange: () => {
+            markDirty();
+            pushEventHistory('指令参数');
+        },
         refreshPreview: () => refreshPreview(),
         onDeleteCommand: () => EventPanel.deleteCommand(),
         onToggleElse: (cmd) => EventPanel.toggleElse(cmd),
@@ -1217,6 +1274,7 @@
         CmdPanel.syncPos(x, y);
         refreshPreview();
         markDirty();
+        pushEventHistory('拖动图片');
     }
 
     /* ---------------- 侧栏 ---------------- */
@@ -1658,8 +1716,15 @@
                 tilesetId: state.current ? state.current.tilesetId : null,
                 music: state.current && state.current.raw ? state.current.raw.music : null,
                 env: state.current && state.current.raw ? state.current.raw.env : null,
-                far: state.current && state.current.raw ? state.current.raw.FarImg : null
+                far: state.current && state.current.raw ? state.current.raw.FarImg : null,
+                canUndo: history.canUndo(),
+                canRedo: history.canRedo(),
+                undoDepth: history.depth(),
+                redoDepth: history.redoDepth()
             };
-        }
+        },
+        /** 供测试/调试：手动触发一次撤销 / 重做 */
+        undo,
+        redo
     };
 })();

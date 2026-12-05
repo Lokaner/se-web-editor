@@ -154,6 +154,8 @@ globalThis.Tileset = {
 };
 
 /* ---------------- 加载 app.js ---------------- */
+const hsrc = fs.readFileSync(new URL('../js/history.js', import.meta.url), 'utf8');
+(0, eval)(hsrc);
 const src = fs.readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
 (0, eval)(src);
 
