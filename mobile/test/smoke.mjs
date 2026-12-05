@@ -1,4 +1,4 @@
-﻿/**
+/**
  * smoke.mjs —— 手机端编辑器的无头冒烟测试
  * 用极简 DOM 桩加载 mobile/js 下的三个脚本 + 桌面端复用的模块，
  * 用真实工程数据跑一遍：打开工程 → 选事件 → 插指令 → 移动指令 → 数据库。
@@ -223,8 +223,10 @@ const dataFiles = {
     'data/armors.json': path.join(DATA, 'armors.json'),
     'data/commonevent.json': path.join(DATA, 'commonevent.json')
 };
-const mapKey = 'data/map11.json';
-dataFiles[mapKey] = path.join(DATA, 'map11.json');
+// 把所有地图文件都给桩，避免 StartMapID / mapinfos 指向哪张就缺哪张
+for (const f of fs.readdirSync(DATA)) {
+    if (/^map\d+\.json$/.test(f)) dataFiles['data/' + f] = path.join(DATA, f);
+}
 
 const fileMap = new Map();
 for (const key of Object.keys(dataFiles)) {

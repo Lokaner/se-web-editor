@@ -85,24 +85,26 @@ ok('等待帧：位置不变', sandbox.SePlayer.getPosition().x === waitStartX, 
 ok('等待帧：走路动画不播', sandbox.SePlayer.isWalking() === false);
 ok('等待帧：没有停在半格', sandbox.SePlayer.isMoving() === false);
 
-// 跑过整个循环：非等待的那个窗口里应该起步，并完整走一格
+// 自动事件循环执行期间：玩家完全不能起步
 const startX = sandbox.SePlayer.getPosition().x;
+let everMoving = false;
+let everWalking = false;
 let fractionStops = 0;
-let movedAtSomePoint = false;
-for (let i = 0; i < 120; i++) {
+for (let i = 0; i < 150; i++) {
     await frame();
-    if (sandbox.SePlayer.isMoving()) movedAtSomePoint = true;
-    else {
+    if (sandbox.SePlayer.isMoving()) everMoving = true;
+    if (sandbox.SePlayer.isWalking()) everWalking = true;
+    if (!sandbox.SePlayer.isMoving()) {
         const pp = sandbox.SePlayer.getPixelPosition();
         if (pp.px % 32 !== 0 || pp.py % 32 !== 0) fractionStops++;
     }
 }
 const endX = sandbox.SePlayer.getPosition().x;
-ok('非等待窗口里起步过', movedAtSomePoint === true);
-ok('确实走出了格子', endX > startX, `${startX} → ${endX}`);
-ok('没有停在地图格中间（每格走完）', fractionStops === 0, 'fractionStops=' + fractionStops);
-ok('不会在等待期间连走', endX - startX <= 4, `走了 ${endX - startX} 格`);
-ok('自动事件仍在循环（变量在涨）', sandbox.SeInterpreter.getVar(0) >= 1, 'var0=' + sandbox.SeInterpreter.getVar(0));
+ok('自动事件持续循环（变量在涨）', sandbox.SeInterpreter.getVar(0) >= 2, 'var0=' + sandbox.SeInterpreter.getVar(0));
+ok('自动事件期间：位置不变', endX === startX, `${startX} → ${endX}`);
+ok('自动事件期间：从未起步', everMoving === false);
+ok('自动事件期间：走路动画不播', everWalking === false);
+ok('没有停在地图格中间', fractionStops === 0, 'fractionStops=' + fractionStops);
 
 console.log(`\nautorunwalk: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

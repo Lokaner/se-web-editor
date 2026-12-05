@@ -365,12 +365,18 @@
     function triggerAutorun() {
         if (!window.SeCommand) return;
         for (const ev of events) {
-            if (ev.execute !== 4) continue;
-            if (ev.autorunBusy || SeCommand.isRunning()) continue;
-            if (ev.pageIndex < 0 || !ev.commandList || !ev.commandList.length) continue;
+            const isAuto = ev.execute === 4 && ev.pageIndex >= 0
+                && ev.commandList && ev.commandList.length;
+            // 自动页被切走 / 没有页 / 指令空：解除自动状态
+            if (!isAuto) { ev.autorunBusy = false; continue; }
+            // 这一轮还在跑（或别的阻塞事件在跑）：等下一帧
+            if (SeCommand.isRunning()) continue;
+            if (ev.autorunBusy && SeCommand.isRunning()) continue;
             ev.autorunBusy = true;
+            // autorunBusy 故意跨轮保持：自动事件是循环执行，若每轮结束就清掉，
+            // 玩家会在循环边界溜一格。只有页面不再是自动页时才在上面的分支清。
             Promise.resolve(SeCommand.run(ev.commandList, { event: ev }))
-                .finally(() => { ev.autorunBusy = false; });
+                .catch(() => { ev.autorunBusy = false; });
         }
     }
 
@@ -451,6 +457,11 @@
         return events.find(e => e.x === x && e.y === y) || null;
     }
 
+    /** 有自动事件正在跑（含两次循环之间的空档）。SePlayer 用它锁住玩家 */
+    function hasAutorunBusy() {
+        return events.some(e => e.autorunBusy);
+    }
+
     /** 调试面板用：有页或正在跑的事件摘要（不含指令内容） */
     function getDebug() {
         return events
@@ -474,6 +485,7 @@
         getById,
         getByPosition,
         getDebug,
+        hasAutorunBusy,
         refreshPages,
         onFlagsChanged,
         pickPage,

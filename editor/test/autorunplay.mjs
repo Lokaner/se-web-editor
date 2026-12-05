@@ -4,7 +4,7 @@
  * 场景：合成地图 10×10，一个自动事件只放一条「等待 60 帧」。
  * 键盘按住右：
  *   - 等待帧：人物不动
- *   - 等待之外的执行帧：可以起步，并完整走一格
+ *   - 自动事件执行期间：玩家一步都不能走（含两个循环之间的空档）
  *
  * 不依赖真实工程目录。
  * 运行：node editor/test/autorunplay.mjs
@@ -186,7 +186,7 @@ const ok = (name, cond, extra) => {
     else { fail++; console.log('  ❌ ' + name + (extra ? '  → ' + extra : '')); }
 };
 
-// 跑几帧，让自动事件起来（会先起步一格，属正常）
+// 跑几帧，让自动事件起来
 for (let i = 0; i < 5; i++) {
     const cbs = rafQueue.splice(0, rafQueue.length);
     for (const cb of cbs) cb(performance.now() + 40 * (i + 1));
@@ -213,15 +213,16 @@ ok('等待帧：人物不动', SePlayer.getPosition().x === x0, `${x0} → ${SeP
 ok('等待帧：没有走半格', SePlayer.isMoving() === false);
 ok('等待帧：动画不播', SePlayer.isWalking() === false);
 
-// 跑完等待，等到非等待窗口里起步并走完
-let moved = false;
-for (let i = 0; i < 90 && !moved; i++) {
+// 跑满多个循环：自动事件期间玩家一步都不该动
+let everMoving = false;
+for (let i = 0; i < 120; i++) {
     const cbs = rafQueue.splice(0, rafQueue.length);
     for (const cb of cbs) cb(performance.now() + 1000 + i * 40);
     await new Promise((r) => setTimeout(r, 0));
-    if (SePlayer.isMoving()) moved = true;
+    if (SePlayer.isMoving()) everMoving = true;
 }
-ok('非等待窗口里能起步', moved === true);
+ok('自动事件期间：人物始终没动', SePlayer.getPosition().x === x0, `${x0} → ${SePlayer.getPosition().x}`);
+ok('自动事件期间：从未起步', everMoving === false);
 
 globalThis.Playtest.stop();
 

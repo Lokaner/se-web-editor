@@ -168,11 +168,12 @@
     }
 
     function update() {
-        const blocking = !!(window.SeCommand && SeCommand.isRunning());
-        // 原版语义：阻塞事件的等待帧不接受行走信号，非等待帧接受
-        const waiting = blocking && typeof SeCommand.isWaiting === 'function' && SeCommand.isWaiting();
+        // 自动事件在两次循环之间会短暂 isRunning=false，用 autorunBusy 补上这段空档，
+        // 否则玩家能在每个循环边界「溜」一格
+        const autorun = !!(window.SeEvent && typeof SeEvent.hasAutorunBusy === 'function' && SeEvent.hasAutorunBusy());
+        const blocking = !!(window.SeCommand && SeCommand.isRunning()) || autorun;
 
-        // 已经开始的一格必须走完：事件中途进入等待也照样走完，不卡在半格
+        // 已经开始的一格必须走完：事件中途开始阻塞也照样走完，不卡在半格
         if (moving) {
             const arrived = stepMove();
             if (walkAnimating) advanceAnimation();
@@ -186,16 +187,11 @@
         }
 
         if (blocking) {
-            if (waiting) {
-                // 等待帧：不接收行走信号
-                walkAnimating = false;
-                animFrame = 0;
-                animTimer = 0;
-                return;
-            }
-            // 非等待帧：接受行走信号，只起步一格，走完交给上面 moving 分支
-            tryStartMove();
-            if (moving && walkAnimating) advanceAnimation();
+            // 阻塞事件（自动 / 接触 / 交互 / 公共事件）执行期间不接受新的行走输入。
+            // 原版里「非等待帧可以溜进一格」依赖的是已经起步的格子，这里让那一格走完即可。
+            walkAnimating = false;
+            animFrame = 0;
+            animTimer = 0;
             return;
         }
 

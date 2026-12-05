@@ -328,7 +328,7 @@ const checks = [
   ['地图列表条数等于地图数', mapListBefore === bridgeBefore.mapCount],
   ['列表点击切换地图', switchedByList],
   ['新建地图后列表 +1', stNew.mapCount === bridgeBefore.mapCount + 1],
-  ['新建地图文件进入待写列表', stNew.newFiles.indexOf('data/map15.json') >= 0],
+  ['新建地图文件进入待写列表', stNew.newFiles.indexOf(`data/map${stNew.mapId}.json`) >= 0],
   ['新地图尺寸正确', !!newMap && newMap.width === 8 && newMap.height === 6],
   ['第一次点格子只选中', !!afterFirstClick && afterFirstClick.x === 4 && afterFirstClick.y === 5],
   ['设为起点改造了 system', stStart.startMapId === stNew.mapId && stStart.startPos === 5 * 8 + 4],
