@@ -87,6 +87,9 @@ node mobile/test/smoke.mjs "<工程 data 目录>"
 
 # 20. 撤销栈：撤销/重做/合并/上限/reset
 node editor/test/history.mjs
+
+# 21. 试玩调试面板：FPS / 事件 / 变量 / 开关 / 最近指令
+node editor/test/playdebug.mjs
 ```
 
 ---

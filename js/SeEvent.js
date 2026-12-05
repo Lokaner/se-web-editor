@@ -451,6 +451,21 @@
         return events.find(e => e.x === x && e.y === y) || null;
     }
 
+    /** 调试面板用：有页或正在跑的事件摘要（不含指令内容） */
+    function getDebug() {
+        return events
+            .filter(e => e.pageIndex >= 0 || e.parallelBusy || e.autorunBusy || e.contactBusy)
+            .map(e => ({
+                id: e.id,
+                name: e.name,
+                x: e.x,
+                y: e.y,
+                page: e.pageIndex,
+                execute: e.execute,
+                busy: !!(e.parallelBusy || e.autorunBusy || e.contactBusy)
+            }));
+    }
+
     window.SeEvent = {
         load,
         update,
@@ -458,6 +473,7 @@
         getAll,
         getById,
         getByPosition,
+        getDebug,
         refreshPages,
         onFlagsChanged,
         pickPage,

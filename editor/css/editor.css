@@ -873,3 +873,54 @@ body { display: flex; flex-direction: column; }
 .fp-kind.active { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
 
 .fp-note { flex: none; padding: 0 14px 8px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line-2); }
+
+/* ---------------- 试玩调试面板 ---------------- */
+.pdebug {
+    position: absolute;
+    top: 56px;
+    right: 14px;
+    z-index: 95;
+    width: 272px;
+    max-height: calc(100% - 132px);
+    display: flex;
+    flex-direction: column;
+    background: rgba(20, 22, 28, .92);
+    color: #e9e2cf;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+    font: 12px/1.45 ui-monospace, Consolas, monospace;
+}
+.pdebug.hidden { display: none; }
+.pdebug-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, .12);
+}
+.pdebug-title { font-weight: 600; color: #ffd54a; }
+.pdebug-fps { margin-left: auto; color: #8fd18f; }
+.pdebug-close {
+    background: none;
+    border: 0;
+    color: #bbb;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+}
+.pdebug-close:hover { color: #fff; }
+.pdebug-body { overflow: auto; padding: 6px 8px; }
+.pdebug-sec { margin-bottom: 8px; }
+.pdebug-sec-title {
+    color: #ffd54a;
+    font-size: 11px;
+    letter-spacing: .5px;
+    margin-bottom: 2px;
+}
+.pdebug-row { white-space: pre-wrap; word-break: break-all; }
+.pdebug-hot { color: #ffb454; }
+.pdebug-var { color: #9fd4ff; }
+.pdebug-switch { color: #b7e39b; }
+.pdebug-cmd { color: #d7cfa8; }
+.pdebug-muted { color: #8a8472; }

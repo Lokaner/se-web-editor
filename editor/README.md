@@ -108,6 +108,15 @@
 - 操作：方向键移动 · `Enter`/空格 确认 · `Esc` 或「退出」关闭 · 「重开」回到起点
 - 浮层打开时编辑器快捷键自动让位（`body.playing`）
 
+**调试面板**（试玩里的「调试」按钮或 `F2`）：
+
+- 状态：FPS、地图名、玩家坐标、阻塞 / 并行 / 等待中
+- 事件：当前有页或正在跑的事件，显示 `#id 名字 p页 Ex类型`，忙碌的带 `▶`
+- 变量：只列非 0 的，带 `system.json` 里的名字；开关：只列已开启的
+- 最近指令：`SeInterpreter` 保留最近 80 条执行记录，面板显示最新 10 条的中文摘要（滚动查看可临时改成更多）
+
+面板只读，不做「改值」——要改变量请用事件或直接在数据库里改。
+
 > 注意：试玩读的是编辑器里的地图对象，**不会**写回磁盘。
 
 ### 事件解析器
@@ -310,6 +319,7 @@ editor/
 │   ├── dbmodel.js    7 个数据库的字段定义、键序、引用库
 │   ├── dbpanel.js    数据库面板：库页签 / 条目列表 / 字段控件 / 图标选择器
 │   ├── play.js       试玩：浮层画布 + 启停，循环交给 SeRunner
+│   ├── playdebug.js  试玩调试面板：FPS / 事件 / 变量 / 开关 / 最近指令
 │   ├── （../js/SeRunner.js 固定步循环，播放器与试玩共用）
 │   └── （../js/SeInterpreter.js 事件指令解释器：变量/条件/选项/循环/对话/图片）
 └── test/
@@ -333,7 +343,8 @@ editor/
     ├── moveblock.mjs  阻塞事件的行走语义：等待帧起步、一格必须走完（真实 SePlayer）
     ├── autorunwalk.mjs 自动事件等待期间可以走、不卡半格（真实四件套）
     ├── parallelwalk.mjs 并行事件带等待时不卡玩家；长并行分帧执行
-    └── history.mjs    撤销栈：撤销/重做/合并/上限/reset
+    ├── history.mjs    撤销栈：撤销/重做/合并/上限/reset
+    └── playdebug.mjs  调试面板：FPS/事件/变量/开关/最近指令渲染与开关
 ```
 
 ## 测试
@@ -360,9 +371,10 @@ node editor/test/moveblock.mjs
 node editor/test/autorunwalk.mjs
 node editor/test/parallelwalk.mjs
 node editor/test/history.mjs
+node editor/test/playdebug.mjs
 ```
 
-二十三个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `history.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
+二十四个都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `history.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `playdebug.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
 
 ## 已知限制
 

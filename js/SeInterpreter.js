@@ -38,6 +38,23 @@
     let jumpBusy = false;        // 跳转换图中
     let runDepth = 0;            // 正在执行的事件层数（并行也算）
 
+    // 最近执行过的指令（调试面板用），最多保留 80 条
+    const MAX_TRACE = 80;
+    const trace = [];
+
+    function clearTrace() {
+        trace.length = 0;
+    }
+
+    function recordTrace(cmd) {
+        trace.push({ cmd: cmd, at: Date.now() });
+        if (trace.length > MAX_TRACE) trace.shift();
+    }
+
+    function getTrace() {
+        return trace;
+    }
+
     // 特殊控制流（用异常做栈展开）
     const ABORT = { __se: 'abort' };   // 事件中断（MoreModel 模式 3）
     const BREAK = { __se: 'break' };   // 跳出循环（MoreModel 模式 7）
@@ -441,6 +458,8 @@
             const cLayer = cmd.layer || 0;
             if (cLayer !== layer) continue; // 更深层的指令属于块内部，由块自己递归
 
+            recordTrace(cmd);
+
             switch (cmd.type) {
                 case 'VariableModel':
                     runVariable(cmd.parm, ctx);
@@ -570,6 +589,8 @@
         // 不调用 reset()：并行事件可能同时执行，reset 会取消彼此的等待
         steps = 0;
         runDepth++;
+        // 阻塞事件开始新一趟时清空痕迹；并行事件保留，方便看轮转
+        if (!ctx || !ctx.parallel) clearTrace();
         try {
             await runRange(list || [], 0, (list || []).length, 0, ctx || {});
         } catch (e) {
@@ -593,6 +614,8 @@
         getSwitches,
         getVar,
         setVar,
+        getTrace,
+        clearTrace,
         getSwitch,
         setSwitch
     };

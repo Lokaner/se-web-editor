@@ -16,8 +16,13 @@
     const $ = (id) => document.getElementById(id);
 
     let ready = false;
-    let lastCtx = null; // 重开用
-    let starting = false;
+    let lastCtx = null;
+    let debugCtx = null;   // { system, mapName }，调试面板读取
+    let frameCount = 0;
+    let fpsFrames = 0;
+    let fpsSince = 0;
+    let fpsValue = 0;
+    let starting = false; // 重开用
 
     function isOpen() {
         return !$('playOverlay').classList.contains('hidden');
@@ -56,6 +61,7 @@
 
         starting = true;
         lastCtx = ctx;
+        debugCtx = { system: null, mapName: ctx.mapName || ('地图 ' + ctx.map.id) };
         stopLoop();
 
         // 上一局可能卡在指令执行中，或留着 UI 元素
@@ -89,6 +95,7 @@
 
         // 变量/开关表（事件指令读写它们）
         SeInterpreter.init(system);
+        if (debugCtx) debugCtx.system = system;
 
         // 公共事件表（更多 → 公共事件）
         try {
@@ -140,6 +147,7 @@
         if (window.SeTouch) SeTouch.setActive(false);
         if (window.SeCommand && SeCommand.reset) SeCommand.reset();
         if (window.SeInterpreter && SeInterpreter.reset) SeInterpreter.reset();
+        if (window.PlayDebug) PlayDebug.close();
 
         $('playOverlay').classList.add('hidden');
         document.body.classList.remove('playing');
@@ -169,6 +177,20 @@
                     lastState = text;
                     setStatus(text);
                 }
+
+                // FPS + 调试面板：每 30 帧统计一次，面板约 6Hz 刷新
+                frameCount++;
+                fpsFrames++;
+                const now = performance.now();
+                if (!fpsSince) fpsSince = now;
+                if (now - fpsSince >= 500) {
+                    fpsValue = Math.round(fpsFrames * 1000 / (now - fpsSince));
+                    fpsFrames = 0;
+                    fpsSince = now;
+                }
+                if (window.PlayDebug && PlayDebug.isOpen() && frameCount % 5 === 0) {
+                    PlayDebug.update(fpsValue, debugCtx || {});
+                }
             }
         });
     }
@@ -182,6 +204,8 @@
     function bind() {
         $('btnPlay').addEventListener('click', () => start());
         $('btnPlayClose').addEventListener('click', () => stop());
+        const dbg = $('btnPlayDebug');
+        if (dbg) dbg.addEventListener('click', () => { if (window.PlayDebug) PlayDebug.toggle(); });
         $('btnPlayRestart').addEventListener('click', async () => {
             // 重开：重新取一次 EditorBridge（可能切过地图/改过事件）
             stopLoop();
@@ -198,6 +222,9 @@
             if (e.key === 'Escape') {
                 e.preventDefault();
                 stop();
+            } else if (e.key === 'F2') {
+                e.preventDefault();
+                if (window.PlayDebug) PlayDebug.toggle();
             }
         }, true);
     }
