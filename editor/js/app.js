@@ -203,16 +203,24 @@
         const x = (e.clientX - rect.left) * (cv.width / rect.width);
         const y = (e.clientY - rect.top) * (cv.height / rect.height);
         const col = Math.floor(x / 32);
-        const row = Math.floor(y / 32);
-        if (col < 0 || row < 0 || col >= m.tileset.cols || row >= m.tileset.rows) return;
-        if (row === 0 && col < 8) {
-            // 图集第一行 = 自动图块封面，对应 -2…-9
+        const band = Math.floor(y / 32);
+        if (col < 0 || col >= Math.max(8, m.tileset.cols)) return;
+        if (band === 0) {
+            // 上方独立一行：8 个自动图块槽位
+            if (col >= 8) return;
+            const autoName = ((m.tileset.raw.auto || [])[col] || '');
+            if (!autoName) {
+                setStatus(`自动图块槽 ${col + 1} 还没有配置图片`);
+                return;
+            }
             state.selectedTile = -(col + 2);
             $('selTile').textContent = '自动 ' + (col + 1);
             drawPalette(m);
-            setStatus(`已选中自动图块 ${col + 1}（${m.tileset.raw.auto[col] || '空'}）`);
+            setStatus(`已选中自动图块 ${col + 1}（${autoName}）`);
             return;
         }
+        const row = band - 1;
+        if (row < 0 || row >= m.tileset.rows) return;
         state.selectedTile = row * m.tileset.cols + col;
         $('selTile').textContent = '#' + state.selectedTile;
         drawPalette(m);
@@ -981,7 +989,7 @@
         const ctx = cv.getContext('2d');
         const ts = m && m.tileset;
 
-        if (!ts || !ts.img) {
+        if (!ts) {
             cv.width = 256;
             cv.height = 96;
             ctx.clearRect(0, 0, cv.width, cv.height);
@@ -991,34 +999,74 @@
             return;
         }
 
-        const w = ts.cols * 32;
-        const h = ts.rows * 32;
+        const autoW = Math.max(8, ts.cols) * 32;
+        const w = autoW;
+        const h = 32 + ts.rows * 32;
         cv.width = w;
         cv.height = h;
 
         ctx.imageSmoothingEnabled = false;
         ctx.clearRect(0, 0, w, h);
-        ctx.drawImage(ts.img, 0, 0, w, h, 0, 0, w, h);
 
+        // ---- 第一行：8 个自动图块（封面取各自图块左上角 32×32）----
+        ctx.fillStyle = '#2a2f3a';
+        ctx.fillRect(0, 0, w, 32);
+        for (let i = 0; i < 8; i++) {
+            const img = ts.autos && ts.autos[i];
+            const x = i * 32;
+            if (img && window.SeAutoTile) {
+                SeAutoTile.drawCover(ctx, img, x, 32, 32);
+            } else {
+                ctx.fillStyle = 'rgba(255,255,255,0.03)';
+                ctx.fillRect(x + 1, 1, 30, 30);
+                ctx.fillStyle = 'rgba(255,255,255,0.28)';
+                ctx.font = '10px system-ui, sans-serif';
+                ctx.fillText('空', x + 10, 20);
+            }
+        }
+
+        // 分隔线：自动图块与普通图集不连在一起
+        ctx.strokeStyle = 'rgba(201,138,0,0.75)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 32);
+        ctx.lineTo(w, 32);
+        ctx.stroke();
+
+        // ---- 下方：原图集（从 y=32 开始）----
+        if (ts.img) {
+            const tw = ts.cols * 32;
+            const th = ts.rows * 32;
+            ctx.drawImage(ts.img, 0, 0, tw, th, 0, 32, tw, th);
+        }
+
+        // 网格
         ctx.strokeStyle = 'rgba(255,255,255,0.10)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         for (let x = 0; x <= ts.cols; x++) {
-            ctx.moveTo(x * 32 + 0.5, 0);
+            ctx.moveTo(x * 32 + 0.5, 32);
             ctx.lineTo(x * 32 + 0.5, h);
         }
         for (let y = 0; y <= ts.rows; y++) {
-            ctx.moveTo(0, y * 32 + 0.5);
-            ctx.lineTo(w, y * 32 + 0.5);
+            ctx.moveTo(0, 32 + y * 32 + 0.5);
+            ctx.lineTo(tw + 0.5, 32 + y * 32 + 0.5);
         }
         ctx.stroke();
 
-        const auto = state.selectedTile < -1;
-        const c = auto ? (-state.selectedTile - 2) : state.selectedTile % ts.cols;
-        const r = auto ? 0 : Math.floor(state.selectedTile / ts.cols);
-        ctx.strokeStyle = auto ? '#c98a00' : '#4d8dff';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(c * 32 + 1, r * 32 + 1, 30, 30);
+        // 选中框
+        if (state.selectedTile < -1) {
+            const c = -state.selectedTile - 2;
+            ctx.strokeStyle = '#c98a00';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(c * 32 + 1, 1, 30, 30);
+        } else {
+            const c = state.selectedTile % ts.cols;
+            const r = Math.floor(state.selectedTile / ts.cols);
+            ctx.strokeStyle = '#4d8dff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(c * 32 + 1, 32 + r * 32 + 1, 30, 30);
+        }
     }
 
     /* ---------------- 面板切换 ---------------- */
