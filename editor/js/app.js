@@ -1016,7 +1016,7 @@
             const img = ts.autos && ts.autos[i + 1];
             const x = i * 32;
             if (img && window.SeAutoTile) {
-                SeAutoTile.drawCover(ctx, img, x, 32, 32);
+                SeAutoTile.drawCover(ctx, img, x, 0, 32);
             } else {
                 ctx.fillStyle = 'rgba(255,255,255,0.03)';
                 ctx.fillRect(x + 1, 1, 30, 30);
@@ -1038,10 +1038,11 @@
         ctx.lineTo(w, 32);
         ctx.stroke();
 
+        const tw = ts.cols * 32;
+        const th = ts.rows * 32;
+
         // ---- 下方：原图集（从 y=32 开始）----
         if (ts.img) {
-            const tw = ts.cols * 32;
-            const th = ts.rows * 32;
             ctx.drawImage(ts.img, 0, 0, tw, th, 0, 32, tw, th);
         }
 
