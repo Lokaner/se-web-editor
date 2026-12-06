@@ -203,18 +203,42 @@
         rippleScale: 1.5, // 扩散到多大
         rippleAlpha: 0.7 // 起始透明度
     };
-    const UI_TILES = {
-        skin: 'image/system/Skin.png',
-        dialogBox: [0, 0, 96, 96, 32, 32],
-        bubbleBox: [0, 0, 96, 96, 32, 32],
-        bubbleTail: [0, 96, 32, 16, 0, 0],
-        // 触控贴图（占位）
-        dpadSkin: [0, 0, 220, 220, 0, 0], // 方向键底图，整张正方形，不九宫格
-        btnA: [0, 220, 45, 45, 0, 0],
-        btnB: [110, 220, 45, 45, 0, 0],
-        btnX: [0, 265, 56, 56, 0, 0],
-        btnY: [110, 265, 56, 56, 0, 0]
+    // 按 Skin.png 官方切片表（playtown-k 文档）重定位；每项 [sx, sy, sw, sh, mx, my]（mx/my 为九宫格边）
+    const SKIN_SLOTS = {
+        dir:      [0,   0,   222, 222, 0,  0],
+        x:        [0,   224, 110, 110, 0,  0],
+        c:        [112, 224, 110, 110, 0,  0],
+        s:        [0,   336, 110, 110, 0,  0],
+        q:        [112, 336, 110, 110, 0,  0],
+        select:   [224, 0,   100, 100, 25, 25],
+        bg:       [326, 0,   100, 100, 25, 25],
+        main:     [224, 102, 100, 100, 25, 25],
+        box:      [326, 102, 100, 100, 25, 25],
+        bg2:      [224, 204, 100, 100, 25, 25],
+        mini:     [326, 204, 100, 100, 25, 25],
+        check:    [428, 0,   72,  72,  0,  0],
+        cross:    [428, 74,  72,  72,  0,  0],
+        triangle: [428, 148, 16,  12,  0,  0],
+        hpbg1:    [0,   448, 50,  50,  15, 15],
+        hp1:      [52,  448, 50,  50,  10, 10],
+        hp3:      [104, 448, 50,  50,  10, 10],
+        hp2:      [156, 448, 50,  50,  10, 10],
+        hpbg2:    [212, 448, 50,  50,  15, 15],
+        hpbg3:    [264, 448, 50,  50,  15, 15]
     };
+    const UI_TILES = Object.assign({
+        skin: 'image/system/Skin.png',
+        // 语义别名：对话框底 = bg，气泡底 = box，气泡尖角 = triangle
+        dialogBox: SKIN_SLOTS.bg,
+        bubbleBox: SKIN_SLOTS.box,
+        bubbleTail: SKIN_SLOTS.triangle,
+        // 触屏：方向键底 = dir；A=○(交互) B=□ X=×(菜单) Y=△(武器)
+        dpadSkin: SKIN_SLOTS.dir,
+        btnA: SKIN_SLOTS.c,
+        btnB: SKIN_SLOTS.q,
+        btnX: SKIN_SLOTS.x,
+        btnY: SKIN_SLOTS.s
+    }, SKIN_SLOTS);
 
 
 

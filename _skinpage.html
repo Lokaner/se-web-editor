@@ -1,0 +1,618 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Skin.png åæå·¥å·</title>
+<style>
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+        font-family: "Microsoft YaHei", sans-serif;
+    }
+    body {
+        padding: 16px;
+        background: #f6f6f6;
+    }
+    .wrap {
+        max-width: 750px;
+        margin: 0 auto;
+    }
+    h1 {
+        font-size: 20px;
+        color: #222;
+        margin-bottom: 12px;
+    }
+    .btn-group {
+        margin-bottom: 16px;
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+    button {
+        padding: 7px 14px;
+        border: none;
+        border-radius: 4px;
+        background: #2574e8;
+        color: #fff;
+        cursor: pointer;
+        font-size: 14px;
+    }
+    button:hover {
+        background: #1d62cc;
+    }
+    button:disabled {
+        background: #999;
+        cursor: not-allowed;
+    }
+    #downloadBtn {
+        background: #009999;
+    }
+    #downloadBtn:hover {
+        background: #008080;
+    }
+    #clearAll {
+        background: #e84747;
+    }
+    #clearAll:hover {
+        background: #c83535;
+    }
+    #fillDemo {
+        background: #22aa55;
+    }
+    #fillDemo:hover {
+        background: #1e944b;
+    }
+    .tips {
+        font-size: 13px;
+        color: #555;
+        margin-bottom: 12px;
+        line-height: 1.6;
+        background: #fff;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        padding: 10px;
+    }
+    .info-panel {
+        padding: 8px 10px;
+        background: #fff;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        margin-bottom: 12px;
+        font-size: 14px;
+        line-height: 1.6;
+    }
+    .info-panel span {
+        color: #2385bb;
+        font-weight: bold;
+    }
+    .check-row {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        flex-wrap: wrap;
+        font-size: 13px;
+        color: #333;
+    }
+    .check-row label {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+    }
+    .canvas-wrap {
+        display: inline-block;
+        position: relative;
+        background-image: linear-gradient(45deg, #e0e0e0 25%, transparent 25%, transparent 75%, #e0e0e0 75%, #e0e0e0),
+            linear-gradient(45deg, #e0e0e0 25%, #fff 25%, #fff 75%, #e0e0e0 75%, #e0e0e0);
+        background-size: 16px 16px;
+        background-position: 0 0, 8px 8px;
+        border: 1px solid #777;
+    }
+    canvas {
+        display: block;
+        user-select: none;
+    }
+    #mainCanvas {
+        width: 512px;
+        max-width: 100%;
+        height: auto;
+    }    .result-area {
+        margin-bottom: 16px;
+    }
+    .result-area h4 {
+        font-size: 14px;
+        color: #333;
+        margin-bottom: 8px;
+    }
+    .slot-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+        gap: 10px;
+    }
+    .slot {
+        background: #fff;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .slot.done {
+        border-color: #22aa55;
+        box-shadow: 0 0 0 1px #22aa55 inset;
+    }
+    .slot-head {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        flex-wrap: wrap;
+        min-height: 22px;
+    }
+    .slot-name {
+        font-size: 14px;
+        font-weight: bold;
+        color: #1454b8;
+    }
+    .slot-cn {
+        font-size: 12px;
+        color: #666;
+    }
+    .slot-meta {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        min-height: 44px;
+        align-content: flex-start;
+        font-size: 12px;
+        color: #555;
+    }
+    .slot-meta span {
+        background: #f1f4f9;
+        border-radius: 3px;
+        padding: 1px 6px;
+    }
+    .badge {
+        background: #fff3e0 !important;
+        color: #b26a00 !important;
+    }
+    .slot-prev {
+        position: relative;
+        width: 100%;
+        height: 96px;
+        border: 1px solid #bbb;
+        background-image: linear-gradient(45deg, #e8e8e8 25%, transparent 25%, transparent 75%, #e8e8e8 75%, #e8e8e8),
+            linear-gradient(45deg, #e8e8e8 25%, #fff 25%, #fff 75%, #e8e8e8 75%, #e8e8e8);
+        background-size: 12px 12px;
+        background-position: 0 0, 6px 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .slot-prev canvas {
+        max-width: 100%;
+        max-height: 100%;
+    }
+    .slot-empty {
+        position: absolute;
+        font-size: 12px;
+        color: #999;
+        pointer-events: none;
+    }
+    .slot-btns {
+        display: flex;
+        gap: 8px;
+    }
+    .slot-btns button {
+        flex: 1;
+        padding: 6px 8px;
+        font-size: 13px;
+    }
+    .rm {
+        background: #e84747;
+    }
+    .rm:hover {
+        background: #c83535;
+    }
+    .miss-list {
+        font-size: 12px;
+        color: #666;
+        margin-top: 6px;
+        line-height: 1.6;
+        word-break: break-all;
+    }
+    .miss-list span {
+        color: #c0392b;
+        font-weight: normal;
+    }
+</style>
+</head>
+<body>
+<div class="wrap">
+    <h1>Skin.pngåæå·¥å·ï¼512Ã512ï¼</h1>
+
+    <div class="btn-group">
+        <button id="downloadBtn">çæå¹¶ä¸è½½ Skin.png</button>
+        <button id="fillDemo">å¡«å¥ç¤ºä¾è²å</button>
+        <button id="clearAll">æ¸ç©ºå¨é¨</button>
+    </div>
+
+    <div class="tips">
+        1. ç»å¸åºå® 512Ã512ï¼åæ åç¹å·¦ä¸è§ãy è½´åä¸ï¼ææç©ºä½å°ºå¯¸ä¸å¯ç¼©æ¾ï¼<br>
+        2. ç¹å»æä¸ªç©ºä½çãä¸ä¼ ãï¼éå¾å<b>å°ºå¯¸å¿é¡»ä¸è¯¥ç©ºä½å®å¨ä¸è´</b>ï¼ä¾å¦ hpbg1 å¿é¡»æ­£å¥½ 50Ã50pxï¼ï¼å¦åæç»æ¾å¥ï¼<br>
+        3. å¾çæ 1:1 åæ ·è´´å¥ï¼ä¸ç¼©æ¾ãä¸è£åï¼æªæ¾ç½®åºåä¿æå¨éæï¼<br>
+        4. ãä¹å®«æ ¼ãæ°å¼æ¯è¯¥å¾å¨ FairyGUI éçæä¼¸è¾¹æ¡ï¼åªä½æç¤ºï¼ä¸å½±ååæï¼<br>
+        5. å¯¼åºçæ¯çº¯å¾é <b>Skin.png</b>ï¼é¢è§éçèçº¿æ¡ååå­æ æ³¨ä¸ä¼åè¿æåã
+    </div>
+
+    <div class="info-panel" id="infoPanel">
+        ç»å¸å°ºå¯¸ï¼<span>512 Ã 512 px</span>ãå·²æ¾ç½®ï¼<span id="doneCount">0 / 20</span>
+    </div>
+    <div class="info-panel">
+        <div class="check-row">
+            <label><input type="checkbox" id="showGuides" checked><span>é¢è§æ¾ç¤ºç©ºä½æ çº¿</span></label>
+            <label><input type="checkbox" id="showGrid" checked><span>é¢è§æ¾ç¤ºä¹å®«æ ¼åçº¿</span></label>
+            <label><input type="checkbox" id="pixelView"><span>é¢è§éºæ»¡å®¹å¨å®½åº¦</span></label>
+        </div>
+        <div class="miss-list" id="missList"></div>
+    </div>
+
+    <div class="result-area">
+        <h4>åæé¢è§ï¼æ£çæ ¼ = éæï¼ï¼</h4>
+        <div class="canvas-wrap">
+            <canvas id="mainCanvas" width="512" height="512"></canvas>
+        </div>
+    </div>
+
+    <h4 style="font-size:14px;color:#333;margin-bottom:8px;">åç©ºä½ï¼ç¹å»ä¸ä¼ ï¼ï¼</h4>
+    <div class="slot-grid" id="slotGrid"></div>
+</div>
+
+<input type="file" id="hiddenInput" accept="image/png,image/jpeg,image/webp" style="display:none;">
+
+<script>
+// ===================== å¾éåçæ°æ®ï¼ç± Skin.png ç FairyGUI åçè¡¨å¾åºï¼ =====================
+// x, y ä¸ºå·¦ä¸è§åç´ åæ ï¼grid ä¸ºä¹å®«æ ¼è¾¹æ¡ï¼FairyGUI scale9grid æ¢ç®åçåè¾¹å¼ï¼
+// name = å¾ééç sprite åï¼skin.png ä¸­ä½ è®¤è¯çé£ä¸ªåå­ï¼ï¼fid = FairyGUI ç»ä»¶åé¨ id
+const SLOTS = [
+    { name: "dir",      fid: "fmhj18", cn: "ææåºåº§ï¼åå­é®ï¼",    x: 0,   y: 0,   w: 222, h: 222, grid: 0 },
+    { name: "x",        fid: "fmhj1b", cn: "X é®ï¼èåé®ï¼", x: 0,   y: 224, w: 110, h: 110, grid: 0 },
+    { name: "c",        fid: "fmhj17", cn: "â é®ï¼äº¤äºé®ï¼", x: 112, y: 224, w: 110, h: 110, grid: 0 },
+    { name: "s",        fid: "fmhj1a", cn: "â³ é®ï¼å¸¸ç¨æ­¦å¨é®ï¼",        x: 0,   y: 336, w: 110, h: 110, grid: 0 },
+    { name: "q",        fid: "fmhj19", cn: "â¡ é®",        x: 112, y: 336, w: 110, h: 110, grid: 0 },
+    { name: "select",   fid: "hh9m2s", cn: "é¢æ¿åº select",         x: 224, y: 0,   w: 100, h: 100, grid: 25 },
+    { name: "bg",       fid: "hh9m2t", cn: "é¢æ¿åº bg",             x: 326, y: 0,   w: 100, h: 100, grid: 25 },
+    { name: "main",     fid: "hh9m2v", cn: "é¢æ¿åº main",           x: 224, y: 102, w: 100, h: 100, grid: 25 },
+    { name: "box",      fid: "mre57",  cn: "é¢æ¿åº box",            x: 326, y: 102, w: 100, h: 100, grid: 25 },
+    { name: "bg2",      fid: "hh9m2u", cn: "é¢æ¿åº bg2",            x: 224, y: 204, w: 100, h: 100, grid: 25 },
+    { name: "mini",     fid: "hh9m2r", cn: "é«äº®å mini",           x: 326, y: 204, w: 100, h: 100, grid: 25 },
+    { name: "edtv15",   fid: "edtv15", cn: "å¯¹å¾",                  x: 428, y: 0,   w: 72,  h: 72,  grid: 0 },
+    { name: "error-01", fid: "q3791f", cn: "åï¼å³é­ / åéæé®ï¼", x: 428, y: 74,  w: 72,  h: 72,  grid: 0 },
+    { name: "triangle", fid: "poh7p",  cn: "å°ä¸è§æç¤º",            x: 428, y: 148, w: 16,  h: 12,  grid: 0 },
+    { name: "hpbg1",    fid: "pykj36", cn: "ç©å®¶éµè¥è¡æ¡åº",          x: 0,   y: 448, w: 50,  h: 50,  grid: 15 },
+    { name: "hp1",      fid: "pykj35", cn: "ç©å®¶éµè¥è¡æ¡",        x: 52,  y: 448, w: 50,  h: 50,  grid: 10 },
+    { name: "hp3",      fid: "pykj37", cn: "éµè¥2è¡æ¡å¡«å",        x: 104, y: 448, w: 50,  h: 50,  grid: 10 },
+    { name: "hp2",      fid: "pykj34", cn: "éµè¥1è¡æ¡å¡«å",      x: 156, y: 448, w: 50,  h: 50,  grid: 10 },
+    { name: "hpbg2",    fid: "quxm39", cn: "è¡æ¡åºï¼1ï¼",      x: 212, y: 448, w: 50,  h: 50,  grid: 15 },
+    { name: "hpbg3",    fid: "quxm3a", cn: "è¡æ¡åºï¼2ï¼",      x: 264, y: 448, w: 50,  h: 50,  grid: 15 }
+];
+
+const CANVAS_SIZE = 512;
+const slots = SLOTS.map(s => Object.assign({}, s, { img: null, fileName: "" }));
+
+const mainCanvas = document.getElementById("mainCanvas");
+const ctx = mainCanvas.getContext("2d");
+const hiddenInput = document.getElementById("hiddenInput");
+const slotGrid = document.getElementById("slotGrid");
+const doneCount = document.getElementById("doneCount");
+const missList = document.getElementById("missList");
+const showGuidesCb = document.getElementById("showGuides");
+const showGridCb = document.getElementById("showGrid");
+const pixelViewCb = document.getElementById("pixelView");
+const downloadBtn = document.getElementById("downloadBtn");
+const clearBtn = document.getElementById("clearAll");
+const fillDemoBtn = document.getElementById("fillDemo");
+
+let pendingIndex = -1;
+let hoverIndex = -1;
+
+// ===================== å·¥å·å½æ° =====================
+function emptyCanvas(w, h) {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    return c;
+}
+
+function drawChecker(ctx2, w, h, size) {
+    for (let y = 0; y < h; y += size) {
+        for (let x = 0; x < w; x += size) {
+            const odd = ((x / size) + (y / size)) % 2 === 1;
+            ctx2.fillStyle = odd ? "#e6e6e6" : "#ffffff";
+            ctx2.fillRect(x, y, size, size);
+        }
+    }
+}
+
+// ===================== æ¸²æï¼å¡çåè¡¨ =====================
+function buildCards() {
+    slotGrid.innerHTML = "";
+    slots.forEach((s, i) => {
+        const card = document.createElement("div");
+        card.className = "slot";
+        card.dataset.i = i;
+
+        const head = document.createElement("div");
+        head.className = "slot-head";
+        const name = document.createElement("span");
+        name.className = "slot-name";
+        name.textContent = s.name;
+        const cn = document.createElement("span");
+        cn.className = "slot-cn";
+        cn.textContent = s.cn;
+        head.appendChild(name);
+        head.appendChild(cn);
+
+        const meta = document.createElement("div");
+        meta.className = "slot-meta";
+        const mPos = document.createElement("span");
+        mPos.textContent = "x" + s.x + " y" + s.y;
+        const mSize = document.createElement("span");
+        mSize.textContent = s.w + "Ã" + s.h + "px";
+        meta.appendChild(mPos);
+        meta.appendChild(mSize);
+        if (s.fid && s.fid !== s.name) {
+            const mFid = document.createElement("span");
+            mFid.textContent = "id " + s.fid;
+            meta.appendChild(mFid);
+        }
+        if (s.grid > 0) {
+            const g = document.createElement("span");
+            g.className = "badge";
+            g.textContent = "ä¹å®«æ ¼ " + s.grid;
+            meta.appendChild(g);
+        }
+
+        const prev = document.createElement("div");
+        prev.className = "slot-prev";
+        const pv = document.createElement("canvas");
+        pv.width = 96;
+        pv.height = 96;
+        pv.className = "pv";
+        const empty = document.createElement("span");
+        empty.className = "slot-empty";
+        empty.textContent = "ç©º";
+        prev.appendChild(pv);
+        prev.appendChild(empty);
+
+        const btns = document.createElement("div");
+        btns.className = "slot-btns";
+        const up = document.createElement("button");
+        up.className = "up";
+        up.textContent = "ä¸ä¼ ";
+        up.onclick = () => pickFile(i);
+        const rm = document.createElement("button");
+        rm.className = "rm";
+        rm.textContent = "æ¸é¤";
+        rm.disabled = true;
+        rm.onclick = () => { slots[i].img = null; slots[i].fileName = ""; refresh(); };
+        btns.appendChild(up);
+        btns.appendChild(rm);
+
+        card.appendChild(head);
+        card.appendChild(meta);
+        card.appendChild(prev);
+        card.appendChild(btns);
+        card.__rmBtn = rm;
+        card.__pv = pv;
+        card.__empty = empty;
+
+        // æ¬åé«äº®å¯¹åºåºå
+        card.addEventListener("mouseenter", () => { hoverIndex = i; renderPreview(); });
+        card.addEventListener("mouseleave", () => { hoverIndex = -1; renderPreview(); });
+
+        // ææ½ä¸ä¼ 
+        card.addEventListener("dragover", e => { e.preventDefault(); card.style.outline = "2px dashed #22aa55"; });
+        card.addEventListener("dragleave", () => { card.style.outline = "none"; });
+        card.addEventListener("drop", e => {
+            e.preventDefault();
+            card.style.outline = "none";
+            const f = e.dataTransfer.files && e.dataTransfer.files[0];
+            if (f) loadInto(i, f);
+        });
+
+        slotGrid.appendChild(card);
+    });
+}
+
+// ===================== ä¸ä¼ ä¸å°ºå¯¸æ ¡éª =====================
+function pickFile(i) {
+    pendingIndex = i;
+    hiddenInput.value = "";
+    hiddenInput.click();
+}
+
+hiddenInput.onchange = e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f || pendingIndex < 0) return;
+    loadInto(pendingIndex, f);
+    pendingIndex = -1;
+};
+
+function loadInto(i, file) {
+    const s = slots[i];
+    if (!file.type || file.type.indexOf("image/") !== 0) {
+        alert("åªæ¯æå¾çæä»¶ï¼png / jpg / webpï¼");
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = res => {
+        const img = new Image();
+        img.onload = () => {
+            if (img.naturalWidth !== s.w || img.naturalHeight !== s.h) {
+                alert("å°ºå¯¸ä¸ç¬¦ï¼å·²æç»ï¼\n\n" + s.name + " éè¦ " + s.w + "Ã" + s.h + "px\næä¸ä¼ å¾ççå°ºå¯¸ " +
+                    img.naturalWidth + "Ã" + img.naturalHeight + "px\n\nè¯·å¤çå°ç²¾ç¡®å°ºå¯¸ååä¸ä¼ ã");
+                return;
+            }
+            s.img = img;
+            s.fileName = file.name || "";
+            refresh();
+        };
+        img.onerror = () => alert("å¾çè§£ç å¤±è´¥ï¼è¯·æ¢ä¸ä¸ªæä»¶ã");
+        img.src = res.target.result;
+    };
+    reader.readAsDataURL(file);
+}
+
+// ===================== é¢è§ä¸å¡çå·æ° =====================
+function refresh() {
+    renderPreview();
+    updateCards();
+    updateInfo();
+}
+
+function renderPreview() {
+    ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+    // ç©ºä½æ çº¿
+    if (showGuidesCb.checked) {
+        slots.forEach(s => {
+            if (!s.img) {
+                ctx.strokeStyle = "rgba(255, 60, 60, 0.85)";
+                ctx.lineWidth = 1;
+                ctx.setLineDash([5, 4]);
+                ctx.strokeRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1);
+                ctx.setLineDash([]);
+                ctx.fillStyle = "rgba(255, 60, 60, 0.06)";
+                ctx.fillRect(s.x, s.y, s.w, s.h);
+            }
+        });
+    }
+
+    // å·²æ¾ç½®å¾
+    ctx.imageSmoothingEnabled = false;
+    slots.forEach(s => {
+        if (s.img) ctx.drawImage(s.img, s.x, s.y, s.w, s.h);
+    });
+
+    // ä¹å®«æ ¼åçº¿
+    if (showGridCb.checked) {
+        ctx.strokeStyle = "rgba(0, 150, 255, 0.9)";
+        ctx.lineWidth = 1;
+        slots.forEach(s => {
+            if (!s.img || !s.grid) return;
+            const g = s.grid;
+            if (s.w <= g * 2 || s.h <= g * 2) return;
+            [[s.x + g, s.y, s.x + g, s.y + s.h], [s.x + s.w - g, s.y, s.x + s.w - g, s.y + s.h],
+             [s.x, s.y + g, s.x + s.w, s.y + g], [s.x, s.y + s.h - g, s.x + s.w, s.y + s.h - g]]
+                .forEach(l => {
+                    ctx.beginPath();
+                    ctx.moveTo(l[0], l[1]);
+                    ctx.lineTo(l[2], l[3]);
+                    ctx.stroke();
+                });
+        });
+    }
+
+    // æ¬åé«äº®
+    if (hoverIndex >= 0) {
+        const hs = slots[hoverIndex];
+        ctx.strokeStyle = "#22aa55";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([]);
+        ctx.strokeRect(hs.x + 1, hs.y + 1, hs.w - 2, hs.h - 2);
+    }
+}
+
+function updateCards() {
+    const cards = slotGrid.children;
+    for (let i = 0; i < cards.length; i++) {
+        const card = cards[i];
+        const s = slots[i];
+        const pv = card.__pv;
+        const pctx = pv.getContext("2d");
+        pctx.clearRect(0, 0, pv.width, pv.height);
+        drawChecker(pctx, pv.width, pv.height, 12);
+        if (s.img) {
+            const scale = Math.min(pv.width / s.w, pv.height / s.h);
+            const dw = Math.max(1, Math.floor(s.w * scale));
+            const dh = Math.max(1, Math.floor(s.h * scale));
+            pctx.imageSmoothingEnabled = false;
+            pctx.drawImage(s.img, Math.floor((pv.width - dw) / 2), Math.floor((pv.height - dh) / 2), dw, dh);
+            card.__empty.style.display = "none";
+            card.classList.add("done");
+            card.__rmBtn.disabled = false;
+            card.title = s.fileName;
+        } else {
+            card.__empty.style.display = "block";
+            card.classList.remove("done");
+            card.__rmBtn.disabled = true;
+            card.title = "";
+        }
+    }
+}
+
+function updateInfo() {
+    const done = slots.filter(s => s.img).length;
+    doneCount.textContent = done + " / " + SLOTS.length;
+    const missing = slots.filter(s => !s.img).map(s => s.name);
+    missList.innerHTML = missing.length
+        ? "æªæ¾ç½®ï¼" + missing.length + "ï¼ï¼<span>" + missing.join("ã") + "</span>"
+        : "å¨é¨ 20 ä¸ªç©ºä½å·²æ¾ç½®ï¼å¯ç´æ¥å¯¼åºã";
+}
+
+// ===================== äº¤äº =====================
+showGuidesCb.onchange = renderPreview;
+showGridCb.onchange = renderPreview;
+pixelViewCb.onchange = () => {
+    const c = document.getElementById("mainCanvas");
+    c.style.width = pixelViewCb.checked ? "512px" : "100%";
+};
+
+clearBtn.onclick = () => {
+    if (slots.some(s => s.img) && !confirm("æ¸ç©ºå¨é¨å·²æ¾ç½®çå¾çï¼")) return;
+    slots.forEach(s => { s.img = null; s.fileName = ""; });
+    refresh();
+};
+
+// ç¤ºä¾è²åï¼ç¨äºåéªè¯çå¼ï¼æ­£å¼ä½¿ç¨è¯·æ¿æ¢æèªå·±çç´ æ
+fillDemoBtn.onclick = () => {
+    if (slots.some(s => s.img) && !confirm("å°ç¨çº¯è²åè¦çå½åå·²æ¾ç½®çå¾çï¼ç»§ç»­ï¼")) return;
+    slots.forEach(s => {
+        const c = emptyCanvas(s.w, s.h);
+        const cctx = c.getContext("2d");
+        const hue = (s.x * 3 + s.y * 5) % 360;
+        cctx.fillStyle = "hsl(" + hue + ", 55%, 55%)";
+        cctx.fillRect(0, 0, s.w, s.h);
+        const img = new Image();
+        img.onload = () => { s.img = img; s.fileName = "demo"; refresh(); };
+        img.src = c.toDataURL("image/png");
+    });
+};
+
+// ===================== å¯¼åº =====================
+downloadBtn.onclick = () => {
+    const done = slots.filter(s => s.img).length;
+    if (done === 0) { alert("è¿æ²¡ææ¾ç½®ä»»ä½å¾çã"); return; }
+    if (done < SLOTS.length && !confirm("è¿æ " + (SLOTS.length - done) + " ä¸ªç©ºä½æªæ¾ç½®ï¼å©ä½åºåå°ä¿æéæãä»è¦å¯¼åºåï¼")) return;
+
+    const out = emptyCanvas(CANVAS_SIZE, CANVAS_SIZE);
+    const octx = out.getContext("2d");
+    octx.imageSmoothingEnabled = false;
+    slots.forEach(s => { if (s.img) octx.drawImage(s.img, s.x, s.y, s.w, s.h); });
+
+    const a = document.createElement("a");
+    a.download = "Skin.png";
+    a.href = out.toDataURL("image/png");
+    a.click();
+};
+
+// ===================== å¯å¨ =====================
+buildCards();
+refresh();
+</script>
+</body>
+</html>
