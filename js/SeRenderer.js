@@ -149,7 +149,7 @@
                 // 自动图块：-2…-9 → auto[0..7]
                 if (tileId < -1) {
                     if (!ts || !window.SeAutoTile || !layerData) continue;
-                    const slot = -tileId - 2;
+                    const slot = -tileId - 1;
                     const img = ts.autoImgs && ts.autoImgs[slot];
                     if (!img) continue;
                     const mask = SeAutoTile.maskAt(layerData, width, height, x, y, tileId);

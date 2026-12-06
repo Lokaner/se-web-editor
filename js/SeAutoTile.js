@@ -20,7 +20,7 @@
  *   只有一个方向连 → 对应边块（n/w/e/s）
  *   两个方向都不连 → 对应外角块（nw/ne/sw/se）
  *
- * 地图里用负数引用自动图块：-1 空，-2…-9 对应图集 auto[0..7]（8 个都可用）。
+ * 地图里用负数引用自动图块：-1 空，-2…-9 依次对应图集 auto[1..8]（auto[0] 是占位槽）。
  */
 (function() {
     'use strict';
@@ -167,7 +167,7 @@
     /** 负数 id → 槽位；-1 或非法返回 -1 */
     function slotOf(id) {
         if (id > -2) return -1;
-        return -id - 2;
+        return -id - 1;
     }
 
     window.SeAutoTile = {

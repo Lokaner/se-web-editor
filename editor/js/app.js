@@ -208,7 +208,7 @@
         if (band === 0) {
             // 上方独立一行：8 个自动图块槽位
             if (col >= 8) return;
-            const autoName = ((m.tileset.raw.auto || [])[col] || '');
+            const autoName = ((m.tileset.raw.auto || [])[col + 1] || '');
             if (!autoName) {
                 setStatus(`自动图块槽 ${col + 1} 还没有配置图片`);
                 return;
@@ -1012,7 +1012,8 @@
         ctx.fillStyle = '#2a2f3a';
         ctx.fillRect(0, 0, w, 32);
         for (let i = 0; i < 8; i++) {
-            const img = ts.autos && ts.autos[i];
+            // 调色板第 i 格对应 id = -(i+2)，即 auto[i+1]
+            const img = ts.autos && ts.autos[i + 1];
             const x = i * 32;
             if (img && window.SeAutoTile) {
                 SeAutoTile.drawCover(ctx, img, x, 32, 32);
@@ -1023,6 +1024,10 @@
                 ctx.font = '10px system-ui, sans-serif';
                 ctx.fillText('空', x + 10, 20);
             }
+            // 槽位编号（=-2…-9），避免「第几个」的歧义
+            ctx.fillStyle = img ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.5)';
+            ctx.font = '9px system-ui, sans-serif';
+            ctx.fillText(String(-2 - i), x + 2, 29);
         }
 
         // 分隔线：自动图块与普通图集不连在一起

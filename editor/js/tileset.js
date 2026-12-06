@@ -35,7 +35,7 @@
         }
         const autos = [];
         const names = raw.auto || [];
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < 9; i++) {
             let a = null;
             if (names[i]) {
                 try {
@@ -62,9 +62,9 @@
         };
     }
 
-    /** 自动图块槽位：-2…-9 → 0…7；-1 或非法返回 -1 */
+    /** 自动图块槽位：-2…-9 → auto[1..8]；-1 或非法返回 -1 */
     function autoSlot(tileId) {
-        return tileId < -1 ? -tileId - 2 : -1;
+        return tileId < -1 ? -tileId - 1 : -1;
     }
 
     /** 某图块在某方向是否可通行 */

@@ -63,7 +63,7 @@
 
         // 预载自动图块图片（image/autotile/）
         await Promise.all(tilesetCache.map(async ts => {
-            ts.autoImgs = await Promise.all((ts.auto || []).map(async name => {
+            ts.autoImgs = await Promise.all(Array.from({ length: 9 }, (_, i) => (ts.auto || [])[i] || '').map(async name => {
                 if (!name) return null;
                 try {
                     return await SeLoader.loadImage(SeConfig.PATH.autotile + name);
@@ -104,8 +104,8 @@
         if (!ts) return true; // 图块组不存在
 
         if (tileId < -1) {
-            // 自动图块：-2…-8 → 槽位 0…6，用 ac1 里的阻挡位
-            const slot = -tileId - 2;
+            // 自动图块：-2…-9 → auto[1..8]，用 ac1 里同下标的阻挡位
+            const slot = -tileId - 1;
             const flags = ts.ac1[slot];
             if (flags === undefined) return true;
             const mask = DIR_MASK[direction];
@@ -136,7 +136,7 @@
         const ts = tilesetCache[tilesetId];
         if (!ts) return 0;
         if (tileId < -1) {
-            const slot = -tileId - 2;
+            const slot = -tileId - 1;
             const v = ts.ac2[slot];
             return v === undefined ? 0 : v;
         }

@@ -265,19 +265,20 @@
         const box = UI.mk('div', { class: 'rows' });
         const arr = Array.isArray(item[f.k]) ? item[f.k].slice() : [];
         const count = f.count || 8;
+        const off = f.offset || 0;
 
         function write(i, v) {
-            arr[i] = v;
+            arr[off + i] = v;
             item[f.k] = arr;
             if (opts.onChange) opts.onChange(activeKey);
         }
 
         for (let i = 0; i < count; i++) {
             const row = UI.mk('div', { class: 'row' }, [
-                UI.mk('span', { class: 'row-label', text: (i + 1) + '（' + (-(i + 2)) + '）' })
+                UI.mk('span', { class: 'row-label', text: (-(i + 2)) + '（auto[' + (off + i) + ']）' })
             ]);
-            const inp = UI.textInput(arr[i] || '', (v) => write(i, v));
-            inp.placeholder = '例：017-Sa_Grass01.png';
+            const inp = UI.textInput(arr[off + i] || '', (v) => write(i, v));
+            inp.placeholder = '例如：017-Sa_Grass01.png';
             row.appendChild(inp);
             if (window.FilePicker && f.roots) {
                 row.appendChild(FilePicker.makeButton(
@@ -288,8 +289,8 @@
             }
             box.appendChild(row);
         }
-        if (arr.length > count) {
-            box.appendChild(UI.mk('div', { class: 'muted tiny', text: `原始数组还有 ${arr.length - count} 个值未显示（保存时原样保留）` }));
+        if (arr.length > off + count) {
+            box.appendChild(UI.mk('div', { class: 'muted tiny', text: '原始数组还有 ' + (arr.length - off - count) + ' 个值未显示（保存时原样保留）' }));
         }
         return box;
     }

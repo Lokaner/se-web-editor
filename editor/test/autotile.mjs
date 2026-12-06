@@ -62,9 +62,9 @@ console.log('maskAt');
 
 console.log('slot / draw');
 ok('-1 → 无槽位', AT.slotOf(-1) === -1);
-ok('-2 → 槽 0', AT.slotOf(-2) === 0);
-ok('-9 → 槽 7', AT.slotOf(-9) === 7);
-ok('-10 → 槽 8（由调用方判越界）', AT.slotOf(-10) === 8);
+ok('-2 → 槽 1', AT.slotOf(-2) === 1);
+ok('-9 → 槽 8', AT.slotOf(-9) === 8);
+ok('-10 → 槽 9（由调用方判越界）', AT.slotOf(-10) === 9);
 
 {
     const calls = [];
