@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dbpanel.js — 数据库编辑面板
  *
  * 数据由 app.js 载入后交给 setDocs()，本模块只负责界面与就地修改；
@@ -202,6 +202,8 @@
                 return UI.field(f.label, refSelect(f.ref, val, (v) => setField(f, v), f.allowNone));
             case 'slots':
                 return UI.field(f.label, slotEditor(f, item));
+            case 'texts':
+                return UI.field(f.label, textsEditor(f, item));
             case 'names':
                 return UI.field(f.label, namesEditor(f, item));
             case 'bools':
@@ -257,6 +259,39 @@
         for (const it of refItems(refKey)) options.push([it.id, `${it.id}: ${DBModel.labelOf(def, it)}`]);
         if (!options.length) options.push([-1, '（没有可选项）']);
         return UI.selectEl(options, val == null ? -1 : val, (v) => onChange(Number(v)));
+    }
+
+    function textsEditor(f, item) {
+        const box = UI.mk('div', { class: 'rows' });
+        const arr = Array.isArray(item[f.k]) ? item[f.k].slice() : [];
+        const count = f.count || 8;
+
+        function write(i, v) {
+            arr[i] = v;
+            item[f.k] = arr;
+            if (opts.onChange) opts.onChange(activeKey);
+        }
+
+        for (let i = 0; i < count; i++) {
+            const row = UI.mk('div', { class: 'row' }, [
+                UI.mk('span', { class: 'row-label', text: (i + 1) + '（' + (-(i + 2)) + '）' })
+            ]);
+            const inp = UI.textInput(arr[i] || '', (v) => write(i, v));
+            inp.placeholder = '例：017-Sa_Grass01.png';
+            row.appendChild(inp);
+            if (window.FilePicker && f.roots) {
+                row.appendChild(FilePicker.makeButton(
+                    () => inp.value,
+                    (v) => { inp.value = v; write(i, v); },
+                    { roots: f.roots, title: '选择自动图块' }
+                ));
+            }
+            box.appendChild(row);
+        }
+        if (arr.length > count) {
+            box.appendChild(UI.mk('div', { class: 'muted tiny', text: `原始数组还有 ${arr.length - count} 个值未显示（保存时原样保留）` }));
+        }
+        return box;
     }
 
     function slotEditor(f, item) {

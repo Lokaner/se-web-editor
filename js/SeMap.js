@@ -324,6 +324,11 @@
         getTile: getTile,
         getTileByPos: getTileByPos,
 
+        // 整层数据（自动图块算邻接用）
+        getLayerData: function(layer) {
+            return mapData && mapData.layers ? mapData.layers[layer] : null;
+        },
+
         // 覆盖性
         getCoverType: getCoverType,
 

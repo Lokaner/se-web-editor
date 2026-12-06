@@ -205,6 +205,14 @@
         const col = Math.floor(x / 32);
         const row = Math.floor(y / 32);
         if (col < 0 || row < 0 || col >= m.tileset.cols || row >= m.tileset.rows) return;
+        if (row === 0 && col < 8) {
+            // 图集第一行 = 自动图块封面，对应 -2…-9
+            state.selectedTile = -(col + 2);
+            $('selTile').textContent = '自动 ' + (col + 1);
+            drawPalette(m);
+            setStatus(`已选中自动图块 ${col + 1}（${m.tileset.raw.auto[col] || '空'}）`);
+            return;
+        }
         state.selectedTile = row * m.tileset.cols + col;
         $('selTile').textContent = '#' + state.selectedTile;
         drawPalette(m);
@@ -1005,9 +1013,10 @@
         }
         ctx.stroke();
 
-        const c = state.selectedTile % ts.cols;
-        const r = Math.floor(state.selectedTile / ts.cols);
-        ctx.strokeStyle = '#4d8dff';
+        const auto = state.selectedTile < -1;
+        const c = auto ? (-state.selectedTile - 2) : state.selectedTile % ts.cols;
+        const r = auto ? 0 : Math.floor(state.selectedTile / ts.cols);
+        ctx.strokeStyle = auto ? '#c98a00' : '#4d8dff';
         ctx.lineWidth = 2;
         ctx.strokeRect(c * 32 + 1, r * 32 + 1, 30, 30);
     }

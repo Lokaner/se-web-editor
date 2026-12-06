@@ -465,18 +465,12 @@
         const y1 = Math.min(m.height - 1, Math.ceil((S.camY + v.h) / TILE) + 1);
 
         // ---- 三层图块 ----
-        if (ts && ts.img) {
+        if (ts) {
             for (let l = 0; l < m.layers.length; l++) {
                 const data = m.layers[l];
                 for (let y = y0; y <= y1; y++) {
-                    const row = y * m.width;
                     for (let x = x0; x <= x1; x++) {
-                        const id = data[row + x];
-                        if (id < 0) continue;
-                        const sx = (id % ts.cols) * TILE;
-                        const sy = Math.floor(id / ts.cols) * TILE;
-                        if (sy + TILE > ts.img.height || sx + TILE > ts.img.width) continue;
-                        ctx.drawImage(ts.img, sx, sy, TILE, TILE, x * TILE, y * TILE, TILE, TILE);
+                        drawTileCell(ctx, m, ts, data, x, y, x * TILE, y * TILE, TILE);
                     }
                 }
             }
@@ -732,10 +726,35 @@
     }
 
     /** 把地图画到给定 2D 上下文（指定缩放与相机偏移） */
+    /* ---------------- 单格绘制（普通图块 / 自动图块） ---------------- */
+
+    /**
+     * 画一格图块到 ctx2 的 (dx,dy)，尺寸 size（地图坐标系）
+     * 自动图块（-2…-9）按同层邻接实时合成
+     */
+    function drawTileCell(ctx2, m, ts, data, x, y, dx, dy, size) {
+        const id = data[y * m.width + x];
+        if (id === -1) return;
+
+        if (id < -1) {
+            if (!window.SeAutoTile || !ts.autos) return;
+            const img = ts.autos[window.Tileset.autoSlot(id)];
+            if (!img) return;
+            const mask = SeAutoTile.maskAt(data, m.width, m.height, x, y, id);
+            SeAutoTile.draw(ctx2, img, dx, dy, size, mask);
+            return;
+        }
+
+        const sx = (id % ts.cols) * TILE;
+        const sy = Math.floor(id / ts.cols) * TILE;
+        if (sy + TILE > ts.img.height || sx + TILE > ts.img.width) return;
+        ctx2.drawImage(ts.img, sx, sy, TILE, TILE, dx, dy, size, size);
+    }
+
     function drawMapTo(ctx2, scale, camX, camY, viewW, viewH, ox, oy) {
         const m = S.map;
         const ts = S.tileset;
-        if (!ts || !ts.img) return;
+        if (!ts) return;
 
         const x0 = Math.max(0, Math.floor(camX / TILE) - 1);
         const y0 = Math.max(0, Math.floor(camY / TILE) - 1);
@@ -750,13 +769,8 @@
         for (let l = 0; l < m.layers.length; l++) {
             const data = m.layers[l];
             for (let y = y0; y <= y1; y++) {
-                const row = y * m.width;
                 for (let x = x0; x <= x1; x++) {
-                    const id = data[row + x];
-                    if (id < 0) continue;
-                    const sx = (id % ts.cols) * TILE;
-                    const sy = Math.floor(id / ts.cols) * TILE;
-                    ctx2.drawImage(ts.img, sx, sy, TILE, TILE, x * TILE, y * TILE, TILE, TILE);
+                    drawTileCell(ctx2, m, ts, data, x, y, x * TILE, y * TILE, TILE);
                 }
             }
         }
@@ -874,7 +888,7 @@
 
         const m = S.map;
         const ts = S.tileset;
-        if (ts && ts.img) {
+        if (ts) {
             const x0 = Math.max(0, Math.floor(S.camX / TILE) - 1);
             const y0 = Math.max(0, Math.floor(S.camY / TILE) - 1);
             const x1 = Math.min(m.width - 1, Math.ceil((S.camX + SCREEN_W) / TILE) + 1);
@@ -882,13 +896,8 @@
             for (let l = 0; l < m.layers.length; l++) {
                 const data = m.layers[l];
                 for (let y = y0; y <= y1; y++) {
-                    const row = y * m.width;
                     for (let x = x0; x <= x1; x++) {
-                        const id = data[row + x];
-                        if (id < 0) continue;
-                        const sx = (id % ts.cols) * TILE;
-                        const sy = Math.floor(id / ts.cols) * TILE;
-                        ctx.drawImage(ts.img, sx, sy, TILE, TILE, x * TILE, y * TILE, TILE, TILE);
+                        drawTileCell(ctx, m, ts, data, x, y, x * TILE, y * TILE, TILE);
                     }
                 }
             }

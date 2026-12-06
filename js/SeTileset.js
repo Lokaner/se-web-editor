@@ -55,9 +55,23 @@
             height: ts.height, // 图集行数
             c1: decodeBase64(ts.c1), // Uint8Array，阻挡标志
             c2: decodeBase64(ts.c2), // Uint8Array，覆盖性
-            auto: ts.auto || [], // 原样保留，第一版不用
+            auto: ts.auto || [], // 自动图块文件名（最多 8 个，实际 7 个可用）
+            autoImgs: [],        // 与 auto 对应的 96×128 图片
             ac1: ts.ac1 || [],
             ac2: ts.ac2 || []
+        }));
+
+        // 预载自动图块图片（image/autotile/）
+        await Promise.all(tilesetCache.map(async ts => {
+            ts.autoImgs = await Promise.all((ts.auto || []).map(async name => {
+                if (!name) return null;
+                try {
+                    return await SeLoader.loadImage(SeConfig.PATH.autotile + name);
+                } catch (e) {
+                    console.warn('[SeTileset] 自动图块加载失败:', name, e.message);
+                    return null;
+                }
+            }));
         }));
 
         console.log(`[SeTileset] 已加载 ${tilesetCache.length} 个图块组`);
@@ -85,9 +99,19 @@
      * @returns {boolean}
      */
     function isPassable(tilesetId, tileId, direction) {
-        if (tileId < 0) return true; // 空图块
+        if (tileId === -1) return true; // 空图块
         const ts = tilesetCache[tilesetId];
         if (!ts) return true; // 图块组不存在
+
+        if (tileId < -1) {
+            // 自动图块：-2…-8 → 槽位 0…6，用 ac1 里的阻挡位
+            const slot = -tileId - 2;
+            const flags = ts.ac1[slot];
+            if (flags === undefined) return true;
+            const mask = DIR_MASK[direction];
+            if (mask === undefined) return true;
+            return (flags & mask) === 0;
+        }
 
         const flags = ts.c1[tileId];
         if (flags === undefined) return true; // 图块 id 越界
@@ -108,9 +132,14 @@
      * @returns {0|1|2}
      */
     function getCoverType(tilesetId, tileId) {
-        if (tileId < 0) return 0;
+        if (tileId === -1) return 0;
         const ts = tilesetCache[tilesetId];
         if (!ts) return 0;
+        if (tileId < -1) {
+            const slot = -tileId - 2;
+            const v = ts.ac2[slot];
+            return v === undefined ? 0 : v;
+        }
         const val = ts.c2[tileId];
         return val === undefined ? 0 : val;
     }

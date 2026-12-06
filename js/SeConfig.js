@@ -116,6 +116,7 @@
     // ========== 素材路径 ==========
     const PATH = {
         tileset: 'image/tileset/',
+        autotile: 'image/autotile/',
         character: 'image/character/',
         parallax: 'image/parallax/',
         picture: 'image/picture/',

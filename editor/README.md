@@ -184,6 +184,15 @@
 - 覆盖模式：格中显示 0/1/2，单击循环；0 人物下 / 1 夹层 / 2 人物上
 - 改完立即回写到内存里的图块组，地图悬停、画笔通行判断马上用新值；保存时随 `tilesets.json` 一起写出去
 
+### 自动图块（圆角单元）
+
+- 地图里用**负数**引用：`-1` = 空白，`-2 … -9` = 该图集 `auto[0..7]` 的 8 个自动图块（原编辑器里它们占图集图片**第一行**，实际图块从第二行开始）
+- 素材在 `image/autotile/`，每个文件是 **96×128**：左上 32×32 封面；右侧 `(64,0)` 的 32×32 切成 4 个 16×16 内凹角；下方 96×96 是 3×3 底块（`nw n ne / w c e / sw s se`）
+- 合成粒度是 **16×16 四象限**（`js/SeAutoTile.js`）：每格四个象限分别看自己那两条邻边，选外角 / 边 / 中心 / 内凹角，再拼成一格。所以孤立一格会得到完整圆角框，一格宽的横竖条两侧也有边
+- 邻接只认**同一个负 id**；普通图块或其他自动图块都算“不连”，会在交界处画边
+- 通行用 `ac1[槽位]`（位掩码，同 `c1` 的方向位），覆盖级用 `ac2[槽位]`；这两个数组的语义目前按此实现，还没有真实样本验证
+- 调色板第一行就是这 8 个封面，点它选中的是自动图块而不是普通图块（状态栏显示「自动 N」）
+
 ### 指令类型表
 
 `cmdschema.js` 收了 18 种指令的：中文名、分组、插入默认值、可编辑字段、一句话摘要。插入下拉直接由它生成，所以**任何指令都能插**；`JudgeEndModel` 由块指令自动补。
@@ -342,6 +351,7 @@ editor/
     ├── dbpanel.mjs    数据库面板：渲染/字段写回/图标选择/增删
     ├── windows.mjs    浮窗：开关/聚焦/最小化/拖动/几何持久化/clamp
     ├── tiledit.mjs    图块组：三种模式点击语义/写回/撤销
+    ├── autotile.mjs   自动图块：四象限选择/内凹角/邻接掩码/槽位
     ├── cmdschema.mjs  指令类型表：18 种默认值/槽位/摘要
     ├── runner.mjs     SeRunner：固定步/追帧上限/停止/错误回调
     ├── interpreter.mjs 事件解释器：变量/条件/选项/循环/委托/层级过滤
@@ -370,6 +380,7 @@ node editor/test/dbsave.mjs "<工程 data 目录>"
 node editor/test/dbpanel.mjs "<工程 data 目录>"
 node editor/test/windows.mjs
 node editor/test/tiledit.mjs
+node editor/test/autotile.mjs
 node editor/test/cmdschema.mjs
 node editor/test/runner.mjs
 node editor/test/interpreter.mjs

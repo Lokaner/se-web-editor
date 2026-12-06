@@ -33,6 +33,19 @@
         } catch (e) {
             console.warn('[Tileset] 图片加载失败:', raw.path, e.message);
         }
+        const autos = [];
+        const names = raw.auto || [];
+        for (let i = 0; i < 8; i++) {
+            let a = null;
+            if (names[i]) {
+                try {
+                    a = await SeLoader.loadImage('image/autotile/' + names[i]);
+                } catch (e) {
+                    console.warn('[Tileset] 自动图块加载失败:', names[i], e.message);
+                }
+            }
+            autos.push(a);
+        }
         return {
             id: raw.id,
             name: raw.name,
@@ -40,33 +53,49 @@
             cols: raw.width,
             rows: raw.height,
             img,
+            autos,
             c1: decodeBase64(raw.c1),
             c2: decodeBase64(raw.c2),
+            ac1: raw.ac1 || [],
+            ac2: raw.ac2 || [],
             raw
         };
     }
 
+    /** 自动图块槽位：-2…-9 → 0…7；-1 或非法返回 -1 */
+    function autoSlot(tileId) {
+        return tileId < -1 ? -tileId - 2 : -1;
+    }
+
     /** 某图块在某方向是否可通行 */
     function passable(ts, tileId, dirIndex) {
-        if (!ts || tileId < 0) return true;
+        if (!ts || tileId === -1) return true;
+        const bit = DIR_BIT[DIRS[dirIndex]];
+        if (tileId < -1) {
+            const flags = ts.ac1[autoSlot(tileId)];
+            return flags === undefined ? true : (flags & bit) === 0;
+        }
         const flags = ts.c1[tileId];
         if (flags === undefined) return true;
-        const bit = DIR_BIT[DIRS[dirIndex]];
         return (flags & bit) === 0;
     }
 
     /** 四向通行字符串，如 "上右·左"（· = 该方向被挡） */
     function passageText(ts, tileId) {
-        if (!ts || tileId < 0) return '—';
+        if (!ts || tileId === -1) return '—';
         return DIRS.map((d, i) => (passable(ts, tileId, i) ? DIR_CN[i] : '·')).join('');
     }
 
     /** 覆盖性：0 人物下 / 1 夹层 / 2 人物上 */
     function cover(ts, tileId) {
-        if (!ts || tileId < 0) return 0;
+        if (!ts || tileId === -1) return 0;
+        if (tileId < -1) {
+            const v = ts.ac2[autoSlot(tileId)];
+            return v === undefined ? 0 : v;
+        }
         const v = ts.c2[tileId];
         return v === undefined ? 0 : v;
     }
 
-    window.Tileset = { TILE, DIRS, load, passable, passageText, cover };
+    window.Tileset = { TILE, DIRS, load, passable, passageText, cover, autoSlot };
 })();

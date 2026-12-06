@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dbmodel.js — 数据库（系统 / 角色 / 职业 / 物品 / 武器 / 防具 / 图块组）的字段定义
  *
  * 字段类型：
@@ -144,9 +144,9 @@
                 { k: 'path', label: '图片路径', type: 'text', roots: ['image/tileset'] },
                 { k: 'width', label: '列数', type: 'num', min: 1 },
                 { k: 'height', label: '行数', type: 'num', min: 1 },
-                slots(['自动1', '自动2', '自动3', '自动4', '自动5', '自动6', '自动7', '自动8'], { k: 'auto', label: '自动图块' }),
-                slots(['AC1-1', 'AC1-2', 'AC1-3', 'AC1-4', 'AC1-5', 'AC1-6', 'AC1-7', 'AC1-8'], { k: 'ac1', label: '动画图块 1' }),
-                slots(['AC2-1', 'AC2-2', 'AC2-3', 'AC2-4', 'AC2-5', 'AC2-6', 'AC2-7', 'AC2-8'], { k: 'ac2', label: '动画图块 2' }),
+                { k: 'auto', label: '自动图块（image/autotile 文件名，-2…-9）', type: 'texts', count: 8, roots: ['image/autotile'] },
+                slots(['AC1-1', 'AC1-2', 'AC1-3', 'AC1-4', 'AC1-5', 'AC1-6', 'AC1-7', 'AC1-8'], { k: 'ac1', label: 'AC1（自动图块通行位，未确认）' }),
+                slots(['AC2-1', 'AC2-2', 'AC2-3', 'AC2-4', 'AC2-5', 'AC2-6', 'AC2-7', 'AC2-8'], { k: 'ac2', label: 'AC2（自动图块覆盖级，未确认）' }),
                 { k: 'collider', label: '通行数据（JSON）', type: 'rawjson' },
                 { k: 'cengji', label: '层级数据（JSON）', type: 'rawjson' },
                 { k: 'c1', label: '内嵌图块图 c1', type: 'readonly' },

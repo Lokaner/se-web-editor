@@ -130,20 +130,35 @@
         if (!tilesetImg) return;
 
         const range = getVisibleRange();
+        const width = SeMap.getWidth();
+        const height = SeMap.getHeight();
+        const layerData = SeMap.getLayerData ? SeMap.getLayerData(layer) : null;
+        const ts = SeTileset.get(tilesetId);
         // let drawnCount = 0;
         for (let y = range.startY; y < range.endY; y++) {
             for (let x = range.startX; x < range.endX; x++) {
                 const tileId = SeMap.getTile(layer, x, y);
-                if (tileId < 0) continue;
+                if (tileId === -1) continue;
 
                 const c2 = SeMap.getCoverType(layer, x, y);
                 if (!filter(c2, y)) continue;
 
-                const rect = SeTileset.getTileRect(tilesetId, tileId);
-                if (!rect) continue;
-
                 const dx = x * TILE_SIZE - camera.x;
                 const dy = y * TILE_SIZE - camera.y;
+
+                // 自动图块：-2…-9 → auto[0..7]
+                if (tileId < -1) {
+                    if (!ts || !window.SeAutoTile || !layerData) continue;
+                    const slot = -tileId - 2;
+                    const img = ts.autoImgs && ts.autoImgs[slot];
+                    if (!img) continue;
+                    const mask = SeAutoTile.maskAt(layerData, width, height, x, y, tileId);
+                    SeAutoTile.draw(ctx, img, dx, dy, TILE_SIZE, mask);
+                    continue;
+                }
+
+                const rect = SeTileset.getTileRect(tilesetId, tileId);
+                if (!rect) continue;
 
                 ctx.drawImage(
                     tilesetImg,
