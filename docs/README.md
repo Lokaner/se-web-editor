@@ -1,6 +1,22 @@
 # 文档索引
 
-这个目录把项目文档按「模块」拆开：**core 管逻辑，ui 管界面**，两者只通过 `SeCore` 约定的数据结构通信。
+这个目录把项目文档按「模块 + 角色」拆开：**core 管逻辑，ui 管界面，spec 存事实**，代码只通过 `SeCore` 约定的数据结构通信。
+
+先读 [CONVENTIONS.md](CONVENTIONS.md)：三个对话（文档 / core / UI）各自负责哪些目录、怎么交接、提交前缀。
+
+## 事实与规格（只读参考）
+
+| 文档 | 内容 |
+|---|---|
+| [spec/SE_SPEC.md](spec/SE_SPEC.md) | 引擎逆向规格：类结构、字段语义、UI 面板反推 |
+| [spec/SEWEB_FORMAT.md](spec/SEWEB_FORMAT.md) | 编辑器中间格式 SeWeb 的设计与字段映射 |
+| [spec/DATA_MAP.md](spec/DATA_MAP.md) | 真实工程数据全景（36 文件 / 2319 条指令 / parm 解析） |
+| [spec/MODELS.md](spec/MODELS.md) | 指令模型字段说明与引擎实现状态 |
+| [spec/PARSER.md](spec/PARSER.md) | 解析器三层分层与验收条件 |
+| [spec/WIKI_PROBES.md](spec/WIKI_PROBES.md) | wiki 待补字段的探针设计 |
+| [wiki/](wiki/) | 逐个数据库文件的实测结论（Weapons / Armors / Items / Careers） |
+
+## 模块实现说明
 
 | 层 | 文档 | 负责 |
 |---|---|---|

@@ -78,10 +78,12 @@ node mobile/test/check-dom.mjs
 | 文档 | 内容 |
 |---|---|
 | [`PROJECT_NOTES.md`](PROJECT_NOTES.md) | 运行机制、数据格式速查、模块 API、渲染管线、已知问题与 TODO |
-| [`SE_SPEC.md`](SE_SPEC.md) | 引擎逆向规格：类结构、字段语义、UI 面板反推 |
-| [`SEWEB_FORMAT.md`](SEWEB_FORMAT.md) | 编辑器中间格式 SeWeb 的设计与字段映射 |
-| [`DATA_MAP.md`](DATA_MAP.md) | 真实工程数据全景（36 文件 / 2319 条指令 / parm 解析） |
-| [`MODELS.md`](MODELS.md) | 指令模型字段说明 |
+| [`docs/README.md`](docs/README.md) | 文档总索引与分层说明 |
+| [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | 文档 / core / UI 三个对话的职责边界与交接规则 |
+| [`docs/spec/SE_SPEC.md`](docs/spec/SE_SPEC.md) | 引擎逆向规格：类结构、字段语义、UI 面板反推 |
+| [`docs/spec/SEWEB_FORMAT.md`](docs/spec/SEWEB_FORMAT.md) | 编辑器中间格式 SeWeb 的设计与字段映射 |
+| [`docs/spec/DATA_MAP.md`](docs/spec/DATA_MAP.md) | 真实工程数据全景（36 文件 / 2319 条指令 / parm 解析） |
+| [`docs/spec/MODELS.md`](docs/spec/MODELS.md) | 指令模型字段说明 |
 | [`editor/README.md`](editor/README.md) | 编辑器逐面板功能说明 |
 | [`mobile/README.md`](mobile/README.md) | 手机端使用说明 |
 
