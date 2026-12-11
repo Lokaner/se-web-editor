@@ -30,8 +30,10 @@ globalThis.localStorage = {
 };
 
 const workspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const savePath = path.join(workspace, 'editor', 'js', 'save.js');
-vm.runInThisContext(fs.readFileSync(savePath, 'utf8'), { filename: savePath });
+for (const rel of ['core/serialize.js', 'core/command-tree.js', 'core/separse.js', 'editor/js/save.js']) {
+    const p = path.join(workspace, rel);
+    vm.runInThisContext(fs.readFileSync(p, 'utf8'), { filename: p });
+}
 
 const Save = globalThis.Save;
 if (!Save) {

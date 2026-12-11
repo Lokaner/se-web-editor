@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#fffdf2">
+<meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>SE 手机编辑器</title>
 <link rel="stylesheet" href="css/mobile.css">
@@ -11,13 +11,47 @@
 <body>
 
 <header class="topbar">
-    <button id="btnOpen" class="btn primary">打开工程</button>
+    <button id="btnOpen" class="btn solid">打开</button>
     <select id="mapSelect" class="select map-select" disabled></select>
-    <span id="dirtyDot" class="dirty-dot hidden" title="有未保存的修改"></span>
-    <button id="btnSave" class="btn ghost" disabled>保存</button>
+    <span id="dirtyDot" class="dot hidden" title="有未保存的修改"></span>
+    <button id="btnSave" class="btn" disabled>保存</button>
+    <button id="btnMenu" class="btn icon" title="更多" aria-label="更多">⋯</button>
 </header>
 
-<main id="screenMap" class="screen map-screen active">
+<!-- 图块绘制：手机端唯一带地图的板块（图层 0/1/2 + 事件层 E） -->
+<main id="screenMap" class="screen map-screen">
+    <div class="edit-bar">
+        <div class="layer-row">
+            <button class="layer-btn active" data-layer="0" title="编辑层 0">0</button>
+            <button class="layer-btn" data-layer="1" title="编辑层 1">1</button>
+            <button class="layer-btn" data-layer="2" title="编辑层 2">2</button>
+            <button class="layer-btn layer-events" data-layer="events" title="事件层 E：只在这一层显示事件">E</button>
+            <span class="spacer"></span>
+            <button id="btnUndo" class="tool sm" title="撤销" aria-label="撤销" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H15a5 5 0 1 1 0 10h-4"/><path d="M11 4L8 7l3 3"/></svg>
+            </button>
+            <button id="btnRedo" class="tool sm" title="重做" aria-label="重做" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7H9a5 5 0 1 0 0 10h4"/><path d="M13 4l3 3-3 3"/></svg>
+            </button>
+        </div>
+        <div class="tool-row">
+            <button class="tool" data-tool="brush" title="画笔" aria-label="画笔">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.6 3.4a2.2 2.2 0 0 1 3.1 3.1L8.4 17.8 4 19l1.2-4.4z"/><path d="M14.8 5.2l3.1 3.1"/></svg>
+            </button>
+            <button class="tool" data-tool="erase" title="橡皮" aria-label="橡皮">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 16.4l-3.2-3.2a2 2 0 0 1 0-2.8l6.2-6.2a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8l-6.2 6.2"/><path d="M9 19h11"/></svg>
+            </button>
+            <button class="tool" data-tool="rect" title="矩形" aria-label="矩形">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="7" width="12" height="10" rx="1.5"/></svg>
+            </button>
+            <button class="tool" data-tool="fill" title="填充" aria-label="填充">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4c3.2 4.4 5 6.9 5 9a5 5 0 0 1-10 0c0-2.1 1.8-4.6 5-9z"/></svg>
+            </button>
+            <button class="tool active" data-tool="pan" title="平移" aria-label="平移">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18"/><path d="M12 3l-2.4 2.6M12 3l2.4 2.6M12 21l-2.4-2.6M12 21l2.4-2.6M3 12l2.6-2.4M3 12l2.6 2.4M21 12l-2.6-2.4M21 12l-2.6 2.4"/></svg>
+            </button>
+        </div>
+    </div>
     <div class="canvas-wrap">
         <canvas id="mapCanvas"></canvas>
         <div class="map-tools">
@@ -25,101 +59,201 @@
             <button id="btnZoomOut" class="tool" aria-label="缩小">−</button>
             <button id="btnFit" class="tool" aria-label="适应屏幕">⤢</button>
         </div>
-        <div id="mapHint" class="map-hint">打开工程后，点一个事件方块查看</div>
+        <div id="mapHint" class="map-hint">打开工程后，切到 E 层点事件</div>
+    </div>
+    <div id="paletteWrap" class="palette-wrap">
+        <canvas id="paletteCanvas"></canvas>
     </div>
 </main>
 
-<section id="screenEvents" class="screen">
-    <div class="page-head">
-        <button class="btn back" data-back>‹ 返回</button>
+<!-- 事件：从 E 层点事件进入（整页），顶部 sticky 小头 + 下方指令 -->
+<section id="screenEvents" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回地图">‹</button>
         <h2>事件</h2>
-        <button id="btnEventAdd" class="btn primary small">新建</button>
+        <span id="evCount" class="bar-meta">0</span>
+        <button id="btnEvSave" class="btn save-btn" disabled title="保存到工程文件夹">保存</button>
+        <button id="btnEventList" class="btn icon" title="事件列表">＋</button>
     </div>
-    <div id="eventList" class="page-scroll"></div>
+    <div id="evHead" class="ev-head"></div>
+    <div id="evBody" class="ev-body">
+        <div id="evCmds"></div>
+        <div id="cmdAddBox" class="inline-add hidden">
+            <select id="cmdAddType" class="select"></select>
+            <input id="cmdAddLayer" class="input" type="number" min="0" max="9" value="0" inputmode="numeric" title="层级 0–9">
+            <button id="btnCmdInsert" class="btn solid block">插到末尾</button>
+        </div>
+    </div>
 </section>
 
-<section id="screenEvent" class="screen">
-    <div class="page-head">
-        <button class="btn back" data-back>‹ 返回</button>
-        <h2 id="eventTitle">事件</h2>
-        <button id="btnEventDel" class="btn danger small">删除</button>
+<!-- 属性二级层：点小头里的按钮进来，只放这一组字段 -->
+<section id="screenEvGroup" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
+        <h2 id="evGroupTitle">属性</h2>
+        <button class="btn solid" data-back>完成</button>
     </div>
-    <div id="eventForm" class="page-scroll"></div>
+    <div id="evGroupBody" class="page-scroll"></div>
 </section>
 
-<section id="screenCmds" class="screen">
-    <div class="page-head">
-        <button class="btn back" data-back>‹ 返回</button>
-        <h2>指令</h2>
-        <button id="btnCmdAddToggle" class="btn primary small">插入</button>
-    </div>
-    <div id="cmdAddBox" class="inline-add hidden">
-        <select id="cmdAddType" class="select"></select>
-        <input id="cmdAddLayer" class="input" type="number" min="0" max="9" value="0" inputmode="numeric">
-        <button id="btnCmdInsert" class="btn primary">插到末尾</button>
-    </div>
-    <div id="cmdIntro" class="page-note hidden"></div>
-    <div id="cmdList" class="page-scroll"></div>
-</section>
-
-<section id="screenCmd" class="screen">
-    <div class="page-head">
-        <button class="btn back" data-back>‹ 返回</button>
+<!-- 指令编辑 -->
+<section id="screenCmd" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
         <h2 id="cmdTitle">指令</h2>
-        <button id="btnCmdDel" class="btn danger small">删除</button>
+        <button id="btnCmdSave" class="btn save-btn" disabled title="保存到工程文件夹">保存</button>
+        <button class="btn solid" data-back>完成</button>
     </div>
     <div id="cmdForm" class="page-scroll"></div>
     <div class="cmd-move-bar">
         <button id="btnCmdUp" class="btn">↑ 上移</button>
         <button id="btnCmdDown" class="btn">↓ 下移</button>
+        <button id="btnCmdDel" class="btn" data-danger>删除</button>
     </div>
 </section>
 
+<!-- 数据库：类型 → 列表 → 条目 -->
 <section id="screenDb" class="screen">
-    <div class="page-head">
-        <button class="btn back" data-back>‹ 返回</button>
-        <h2>数据库</h2>
-        <span class="page-head-pad"></span>
+    <div class="bar">
+        <h2>数据</h2>
+        <span class="bar-meta">选择分类</span>
     </div>
     <div id="dbTypes" class="page-scroll card-list"></div>
 </section>
 
-<section id="screenDbList" class="screen">
-    <div class="page-head">
-        <button class="btn back" data-back>‹ 返回</button>
-        <h2 id="dbListTitle">数据库</h2>
-        <button id="btnDbAdd" class="btn primary small">新建</button>
+<section id="screenDbList" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
+        <h2 id="dbListTitle">数据</h2>
+        <button id="btnDbAdd" class="btn solid">新建</button>
     </div>
     <div id="dbList" class="page-scroll"></div>
 </section>
 
-<section id="screenDbItem" class="screen">
-    <div class="page-head">
-        <button class="btn back" data-back>‹ 返回</button>
+<section id="screenDbItem" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
         <h2 id="dbItemTitle">条目</h2>
-        <button id="btnDbDel" class="btn danger small">删除</button>
+        <button id="btnDbItemSave" class="btn save-btn" disabled title="保存到工程文件夹">保存</button>
+        <button id="btnDbDel" class="btn" data-danger>删除</button>
     </div>
     <div id="dbForm" class="page-scroll"></div>
 </section>
 
+<!-- 更多：新建地图 / 地图信息 / 导出 / 试玩 -->
+<section id="screenMenu" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
+        <h2>更多</h2>
+        <span class="bar-meta"></span>
+    </div>
+    <div class="page-scroll menu-list">
+        <button id="btnNewMap" class="list-item menu-item">
+            <span class="li-main"><span class="li-name">新建地图</span><span class="li-sub">名称 / 尺寸 / 图块组</span></span>
+            <span class="li-arrow">›</span>
+        </button>
+        <button id="btnMapInfo" class="list-item menu-item">
+            <span class="li-main"><span class="li-name">地图信息</span><span class="li-sub">名称 / 图块组 / 音乐 / 远景</span></span>
+            <span class="li-arrow">›</span>
+        </button>
+        <button id="btnExport" class="list-item menu-item">
+            <span class="li-main"><span class="li-name">导出</span><span class="li-sub">下载改动文件（ZIP，含 .bak）</span></span>
+            <span class="li-arrow">›</span>
+        </button>
+        <button id="btnPlay" class="list-item menu-item">
+            <span class="li-main"><span class="li-name">试玩</span><span class="li-sub">从当前地图开始运行</span></span>
+            <span class="li-arrow">›</span>
+        </button>
+    </div>
+</section>
+
+<!-- 新建地图 -->
+<section id="screenNewMap" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
+        <h2>新建地图</h2>
+        <button id="btnNewMapCreate" class="btn solid">创建</button>
+    </div>
+    <div class="page-scroll" id="newMapForm"></div>
+</section>
+
+<!-- 地图信息 -->
+<section id="screenMapInfo" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
+        <h2>地图信息</h2>
+        <button id="btnMapInfoSave" class="btn solid">保存</button>
+    </div>
+    <div class="page-scroll" id="mapInfoForm"></div>
+</section>
+
+<!-- 试玩：引擎跑在固定 512×320 的画布里，按屏幕缩放 -->
+<div id="playOverlay" class="play-overlay hidden">
+    <div class="play-bar">
+        <span id="playTitle" class="play-title">试玩</span>
+        <span id="playStatus" class="play-status"></span>
+        <button id="btnPlayDebug" class="btn sm" title="调试">调试</button>
+        <button id="btnPlayRestart" class="btn sm" title="重开">重开</button>
+        <button id="btnPlayClose" class="btn sm solid" title="退出">退出</button>
+    </div>
+    <div class="play-stage">
+        <div id="playScreen" class="play-screen">
+            <canvas id="playCanvas" width="512" height="320"></canvas>
+            <canvas id="playUiCanvas" class="play-ui" width="512" height="320"></canvas>
+            <canvas id="playTouchCanvas" class="play-ui" width="512" height="320"></canvas>
+        </div>
+    </div>
+</div>
+
 <nav class="tabbar">
-    <button class="tab active" data-tab="map"><span class="tab-ico">▦</span>地图</button>
-    <button class="tab" data-tab="events"><span class="tab-ico">☰</span>事件</button>
-    <button class="tab" data-tab="cmds"><span class="tab-ico">⌘</span>指令</button>
-    <button class="tab" data-tab="db"><span class="tab-ico">▤</span>数据</button>
+    <button class="tab active" data-tab="map">图块</button>
+    <button class="tab" data-tab="db">数据</button>
 </nav>
+
+<!-- 事件列表抽屉：从右侧滑出 -->
+<div id="eventDrawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+        <span>事件</span>
+        <button id="btnDrawerClose" class="btn icon" title="关闭">✕</button>
+    </div>
+    <div class="drawer-top">
+        <button id="btnEventAdd" class="btn solid block">＋ 新建事件</button>
+    </div>
+    <div id="eventList" class="drawer-list"></div>
+</div>
+<div id="drawerScrim" class="scrim hidden"></div>
 
 <div id="toast" class="toast hidden"></div>
 
 <script src="../js/SeConfig.js"></script>
 <script src="../js/SeLoader.js"></script>
+<script src="../js/SeTint.js"></script>
+<script src="../js/SeTileset.js"></script>
+<script src="../js/SeAutoTile.js"></script>
+<script src="../js/SeMap.js"></script>
+<script src="../js/SeCamera.js"></script>
+<script src="../js/SeEvent.js"></script>
+<script src="../js/SeRenderer.js"></script>
+<script src="../js/SeInput.js"></script>
+<script src="../js/SePlayer.js"></script>
+<script src="../js/SeUI.js"></script>
+<script src="../js/SeTouch.js"></script>
+<script src="../js/command/PhotoModel.js"></script>
+<script src="../js/command/PictureModel.js"></script>
+<script src="../js/command/AudioModel.js"></script>
+<script src="../js/command/DialogModel.js"></script>
+<script src="../js/SeCommand.js"></script>
+<script src="../js/SeInterpreter.js"></script>
 <script src="../editor/js/tileset.js"></script>
 <script src="../editor/js/serialize.js"></script>
 <script src="../editor/js/dbmodel.js"></script>
 <script src="../editor/js/cmdschema.js"></script>
 <script src="../editor/js/save.js"></script>
+<script src="../editor/js/evsprite.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/map.js"></script>
 <script src="js/app.js"></script>
+<script src="../js/SeRunner.js"></script>
+<script src="../editor/js/play.js"></script>
 </body>
 </html>

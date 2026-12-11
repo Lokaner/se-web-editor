@@ -203,7 +203,9 @@
 
         const sorted = map.events.slice().sort((a, b) => a.id - b.id);
         for (const ev of sorted) {
+            const thumb = mk('canvas', { class: 'li-thumb', width: 26, height: 26 });
             const li = mk('li', { 'data-id': ev.id }, [
+                thumb,
                 mk('span', { class: 'li-id', text: String(ev.id) }),
                 mk('span', { class: 'li-name', text: ev.name || `事件 ${ev.id}` }),
                 mk('span', { class: 'li-pos', text: `${ev.x},${ev.y}` })
@@ -211,6 +213,7 @@
             if (ev.id === selEventId) li.classList.add('active');
             li.addEventListener('click', () => selectEvent(ev.id));
             ul.appendChild(li);
+            if (window.EvSprite) EvSprite.thumb(thumb, ev);
         }
     }
 
@@ -263,7 +266,7 @@
     }
 
     /* 事件属性分组：记住展开状态，避免每次重渲染都全展开 */
-    const GROUP_OPEN = { trigger: true, pass: true, anim: false, move: false, look: false };
+    const GROUP_OPEN = { trigger: true, pass: true, move: false, look: false };
 
     function groupBox(title, key, nodes) {
         const g = mk('div', { class: 'group ev-group' });
@@ -328,16 +331,12 @@
             ))
         ]));
 
-        form.appendChild(groupBox('通行与显示', 'pass', [
+        // 阻挡（通行）和自动动画都是「这一格怎么站/怎么动」的事，合成一组
+        form.appendChild(groupBox('通行与动画', 'pass', [
             mk('div', { class: 'checks' }, [
                 check('可通过', pg.Pass === 1, (b) => { pg.Pass = b ? 1 : 0; touch(); }),
                 check('锁定朝向', pg.FreezeDir === 1, (b) => { pg.FreezeDir = b ? 1 : 0; touch(); }),
-                check('顶层显示', pg.TopLayer === 1, (b) => { pg.TopLayer = b ? 1 : 0; touch(); })
-            ])
-        ]));
-
-        form.appendChild(groupBox('动画', 'anim', [
-            mk('div', { class: 'checks' }, [
+                check('顶层显示', pg.TopLayer === 1, (b) => { pg.TopLayer = b ? 1 : 0; touch(); }),
                 check('移动动画', pg.run === 1, (b) => { pg.run = b ? 1 : 0; touch(); }),
                 check('待机动画', pg.idle === 1, (b) => { pg.idle = b ? 1 : 0; touch(); })
             ])
@@ -357,20 +356,34 @@
             field('移动频率', numInput(pg.MoveFrequency ?? 0, (v) => { pg.MoveFrequency = v; touch(); }, 0, 99))
         ]));
 
-        const headPathInput = textInput(pg.HeadPath || '', (v) => { pg.HeadPath = v; touch(); }, '文件名，例如 行走-夏晴-1.png');
+        // 改了行走图/帧号，列表缩略图和外觀预览都要跟着变（图是异步载的，thumb 会自己补画）
+        const lookPreview = mk('canvas', { class: 'sprite-preview', width: 56, height: 56 });
+        const refreshThumb = () => {
+            const ev = currentEvent();
+            if (!ev) return;
+            const c = document.querySelector(`#eventList li[data-id="${ev.id}"] .li-thumb`);
+            if (c && window.EvSprite) EvSprite.thumb(c, ev);
+            if (window.EvSprite) EvSprite.thumb(lookPreview, ev);
+        };
+
+        const headPathInput = textInput(pg.HeadPath || '', (v) => { pg.HeadPath = v; touch(); refreshThumb(); }, '文件名，例如 行走-夏晴-1.png');
         const headPathPick = (window.FilePicker && window.FilePicker.makeButton)
             ? window.FilePicker.makeButton(
                 () => pg.HeadPath || '',
-                (v) => { pg.HeadPath = v; headPathInput.value = v; touch(); renderCommands(); },
+                (v) => { pg.HeadPath = v; headPathInput.value = v; touch(); renderCommands(); refreshThumb(); },
                 { kind: 'image', roots: ['image/character'], title: '选择行走图' }
             )
             : null;
         form.appendChild(groupBox('外观', 'look', [
-            field('行走图', [
-                numInput(pg.HeadIndex ?? 0, (v) => { pg.HeadIndex = v; touch(); renderCommands(); }, 0, 15),
-                headPathInput
-            ].concat(headPathPick ? [headPathPick] : []))
+            mk('div', { class: 'sprite-row' }, [
+                mk('div', { class: 'sprite-box', title: '事件第一页的行走图预览' }, [lookPreview]),
+                mk('div', { class: 'sprite-fields' }, [
+                    field('帧号', [numInput(pg.HeadIndex ?? 0, (v) => { pg.HeadIndex = v; touch(); renderCommands(); refreshThumb(); }, 0, 15)]),
+                    field('行走图', [headPathInput].concat(headPathPick ? [headPathPick] : []))
+                ])
+            ])
         ]));
+        if (window.EvSprite) EvSprite.thumb(lookPreview, currentEvent());
     }
 
     /* ---------------- 指令树 ---------------- */

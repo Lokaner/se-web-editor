@@ -121,14 +121,34 @@ function groupsOf(root) {
 
 EventPanel.render(map);
 checks.push(['事件列表渲染出 2 项', $('eventList').children.length === 2]);
+checks.push(['每行带行走图槽位', $('eventList').children.every((li) =>
+  (li.children || []).some((c) => String(c.className || '').includes('li-thumb')))]);
 
 // 选中第 1 个事件
 $('eventList').children[0]._h.click();
 checks.push(['编辑器显示', !$('eventEditor').classList.contains('hidden')]);
 checks.push(['事件页标签 1 个', $('pageTabs').children.length === 1]);
-checks.push(['属性表单已生成', $('pageForm').children.length >= 5]);
-checks.push(['属性分成 5 个可折叠组', groupsOf($('pageForm')).length === 5]);
-checks.push(['默认折叠动画/移动/外观', groupsOf($('pageForm')).filter((g) => g.classList.contains('collapsed')).length === 3]);
+checks.push(['属性表单已生成', $('pageForm').children.length >= 4]);
+checks.push(['属性分成 4 个可折叠组', groupsOf($('pageForm')).length === 4]);
+checks.push(['默认折叠移动/外观', groupsOf($('pageForm')).filter((g) => g.classList.contains('collapsed')).length === 2]);
+function groupTitle(g) {
+  const head = g && g.children[0];
+  if (!head) return '';
+  const parts = [String(head.textContent || '')];
+  for (const c of head.children || []) parts.push(String(c.textContent || ''));
+  return parts.join(' ');
+}
+
+checks.push(['通行与动画合成一组',
+  groupsOf($('pageForm')).filter((g) => groupTitle(g).includes('通行与动画')).length === 1]);
+
+// 外观组里要有行走图预览画布（sprite-row > sprite-box > canvas）
+const lookGroup = groupsOf($('pageForm')).find((g) => groupTitle(g).includes('外观'));
+const lookBody = lookGroup && lookGroup.children[1];
+const lookRow = lookBody && lookBody.children[0];
+const lookBox = lookRow && lookRow.children[0];
+const lookCanvas = lookBox && lookBox.children[0];
+checks.push(['外观组有行走图预览', !!lookCanvas && String(lookCanvas.className || '').includes('sprite-preview')]);
 
 // 点“自动移动”标题展开
 const moveGroup = groupsOf($('pageForm')).find((g) => {
@@ -182,7 +202,7 @@ checks.push(['第二个事件有 2 个页标签', $('pageTabs').children.length 
 
 // 切到第 2 页
 $('pageTabs').children[1]._h.click();
-checks.push(['切页后表单仍在', $('pageForm').children.length >= 5]);
+checks.push(['切页后表单仍在', $('pageForm').children.length >= 4]);
 
 // 新增事件
 const before = map.events.length;

@@ -1,0 +1,36 @@
+# ui/playtest —— 试玩与执行
+
+`editor/js/play.js` + `editor/js/playdebug.js` + `js/{SeRunner,SeInterpreter,SeEvent}.js`
+
+## 试玩（`play.js`）
+
+从「当前地图、当前选中格」开始，叠一层 512×320 的幕布：
+
+- 复用运行期的渲染/输入/事件模块，但不加载 `SeMain`（编辑器有自己的主循环）；
+- 地图来自编辑器内存（`EditorBridge.getPlayContext()`），所以**未保存的改动**也能试玩；
+- 固定步进 1/30 秒，最多补 5 步；`Esc` 退出、按钮重开/关闭；
+- 关闭时停输入、清触摸状态、`SeCommand.reset()`。
+
+## 执行器（`js/SeInterpreter.js`）
+
+把事件页的扁平指令跑起来：
+
+- 文本/图片/色调/音频/变量/开关/条件/循环/跳转/移动/等待/触控输入；
+- 阻塞语义：`Dialog`、`Loop`、`More` 的等待/输入/中断是阻塞的；`picture/variable` 等只要 `blocking` 才阻塞；
+- 并行事件每执行 40 条让出一帧，避免卡死；
+- `MoreModel` 模式 3 = 中止事件、7 = 跳出循环。
+
+## 事件页与触发（`js/SeEvent.js`）
+
+- 页条件：`TriggerSwitch`（开关开）与 `TriggerVarate`（变量 ≥ `Value`，`Value=-1` 视为 ≥0）；
+- 选中顺序：满足条件的页里取最靠后的一页；
+- `Execute`：0 交互、1 接触、3 并行、4 自动；自动事件运行期间锁住玩家输入；
+- 独立开关：`[2, state, slot]`，A–D 对应槽位 0–3，状态 1 开 / 0 关，按地图保存。
+
+## 调试面板（`playdebug.js`）
+
+`F2` 或按钮打开：FPS、玩家坐标、运行/阻塞/并行状态、事件页状态、非零变量、已开开关、最近 10 条指令摘要。
+
+## 测试
+
+`editor/test/{interpreter,pages,moveblock,autorunwalk,autorunplay,runner,playboot,playdebug}.mjs`。

@@ -113,6 +113,7 @@ const load = (rel) => {
     vm.runInThisContext(fs.readFileSync(p, 'utf8'), { filename: p });
 };
 load('editor/js/ui.js');
+load('core/serialize.js');
 load('editor/js/serialize.js');
 load('editor/js/dbmodel.js');
 load('editor/js/dbpanel.js');

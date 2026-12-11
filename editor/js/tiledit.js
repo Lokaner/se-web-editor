@@ -214,16 +214,16 @@
                         ctx.drawImage(img, sx, sy, 32, 32, cx, cy, DS, DS);
                     } catch (e) { /* 图片尺寸不符时留空 */ }
                 } else {
-                    ctx.fillStyle = '#efe6cc';
+                    ctx.fillStyle = '#efefef';
                     ctx.fillRect(cx, cy, DS, DS);
-                    ctx.fillStyle = '#a99a6a';
+                    ctx.fillStyle = '#b0b0b0';
                     ctx.font = '10px sans-serif';
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     ctx.fillText(String(i), cx + DS / 2, cy + DS / 2);
                 }
 
-                ctx.strokeStyle = 'rgba(120, 100, 40, .22)';
+                ctx.strokeStyle = 'rgba(0, 0, 0, .16)';
                 ctx.lineWidth = 1;
                 ctx.strokeRect(cx + 0.5, cy + 0.5, DS - 1, DS - 1);
 
@@ -233,7 +233,7 @@
             }
 
             if (hover >= 0 && hover < cols * rows) {
-                ctx.strokeStyle = '#2563eb';
+                ctx.strokeStyle = '#111111';
                 ctx.lineWidth = 2;
                 ctx.strokeRect((hover % cols) * DS + 1, Math.floor(hover / cols) * DS + 1, DS - 2, DS - 2);
             }

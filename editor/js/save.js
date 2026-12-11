@@ -112,25 +112,22 @@
         if (!cur) throw new Error('没有打开的地图');
         if (!cur.raw) throw new Error('缺少原始 JSON，无法导出（请重新打开这张地图）');
 
-        const obj = clone(cur.raw);
-        obj.Width = cur.width;
-        obj.Height = cur.height;
-        obj.TileID = cur.tilesetId;
-        obj.md = encodeLayers(cur.layers, cur.width, cur.height, cur.raw.md);
-        obj.MapEventList = buildEvents(cur, cur.raw.MapEventList);
-
-        const text = JSON.stringify(obj);
-        let changed = false;
-        if (typeof cur.rawText === 'string' && cur.rawText.trim()) {
-            try {
-                changed = JSON.stringify(JSON.parse(cur.rawText)) !== text;
-            } catch (e) {
-                changed = true;
-            }
-        } else {
-            changed = true;
-        }
-        return { obj, text, changed };
+        const core = global.SeCore && global.SeCore.parse;
+        if (!core) throw new Error('缺少 core/separse.js');
+        const src = typeof cur.rawText === 'string' && cur.rawText.trim() ? cur.rawText : JSON.stringify(cur.raw);
+        const doc = core.parseMap(src, { path: cur.path });
+        const out = core.serializeMap(doc, {
+            raw: cur.raw,
+            width: cur.width,
+            height: cur.height,
+            tilesetId: cur.tilesetId,
+            farImage: cur.farImage,
+            music: cur.music,
+            env: cur.env,
+            layers: cur.layers,
+            events: cur.events
+        });
+        return { obj: out.raw, text: out.text, changed: out.changed };
     }
 
     /** 待写文件列表；目前只有当前地图可编辑 */

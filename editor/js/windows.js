@@ -1,286 +1,379 @@
 /**
- * windows.js — 把右侧固定面板改成可拖动浮窗
+ * windows.js — 面板停靠管理（左栏 / 地图 / 右栏 三栏布局）
  *
- * 每个 .pane 变成一个浮窗：
- *   - 点底部标签打开 / 聚焦；再点一次关闭
- *   - 按住标题栏拖动；右下角可缩放（CSS resize）
- *   - 标题栏「—」最小化（只留标题），「×」关闭
- *   - 位置和大小记在 localStorage
+ * 结构（index.html）：
+ *   aside#sideLeft  > .side-body > (.side-head > #tabsLeft,  #hostLeft  > .pane) + #railLeft
+ *   .gutter[data-gutter=left]
+ *   #stage                                   ← 地图，占满剩余空间
+ *   .gutter[data-gutter=right]
+ *   aside#sideRight > #railRight + .side-body > (.side-head > #tabsRight, #hostRight > .pane)
  *
- * 暴露：window.Windows
- *   init({ onShow })
- *   open(key) / close(key) / toggle(key) / focus(key) / isOpen(key) / closeAll()
+ * 规则：
+ *   - 每个面板（.pane[data-pane]）属于且只属于一栏：assign[key] = 'left' | 'right'。
+ *   - 每栏顶部标签条列出全部面板：点别栏的面板＝把它搬到本栏（替换本栏当前面板）；
+ *     点本栏正在显示的面板＝收起；点折叠状态的栏标签＝展开。
+ *   - 侧栏可折叠（点 rail 竖条），可拖动 gutter 调宽度、双击 gutter 恢复默认宽度。
+ *   - 布局状态存 localStorage，键 seweb:dock:v1。
+ *   - 对外保持旧浮窗 API：open / close / toggle / focus / isOpen / closeAll。
  */
-(function() {
+(function () {
     'use strict';
 
-    const TITLES = {
-        map: '地图',
-        info: '地图信息',
-        event: '事件',
-        cmd: '指令',
-        db: '数据库',
-        tile: '图块'
-    };
+    var KEYS = ['map', 'info', 'event', 'cmd', 'tile', 'db'];
+    var TITLES = { map: '地图', info: '信息', event: '事件', cmd: '指令', db: '数据库', tile: '图块' };
+    var SIDES = ['left', 'right'];
+    var DEFAULT_ASSIGN = { map: 'left', info: 'right', event: 'right', cmd: 'right', tile: 'right', db: 'right' };
+    var DEFAULT_SHOWN = { left: 'map', right: 'event' };
+    var DEFAULT_WIDTH = { left: 288, right: 340 };
+    var MIN_WIDTH = 210;
+    var MAX_WIDTH = 560;
+    var COLLAPSED_WIDTH = 30;
+    var COMPACT_MAX = 900;
+    var STAGE_MIN = 320;
+    var STORE_KEY = 'seweb:dock:v1';
 
-    const DEFAULT_GEO = {
-        map: { x: 20, y: 16, w: 320, h: 480 },
-        info: { x: 20, y: 40, w: 320, h: 460 },
-        event: { x: 360, y: 16, w: 390, h: 600 },
-        cmd: { x: 760, y: 16, w: 380, h: 600 },
-        db: { x: 140, y: 56, w: 800, h: 620 },
-        tile: { x: 20, y: 44, w: 340, h: 540 }
-    };
+    var st = null;      // 布局状态
+    var opts = {};      // { onShow(key), onHide(key) }
+    var dom = null;     // 侧栏节点
+    var panes = {};     // key -> .pane 元素
+    var dragging = null;
 
-    let layer = null;
-    let opts = {};
-    let zTop = 30;
-    let panes = {};
+    /* ---------------- 小工具 ---------------- */
 
-    const geoKey = (key) => 'seweb:win:geo:' + key;
+    function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-    function readGeo(key) {
-        try {
-            const raw = localStorage.getItem(geoKey(key));
-            if (!raw) return null;
-            const g = JSON.parse(raw);
-            if (!g || !Number.isFinite(g.x) || !Number.isFinite(g.w)) return null;
-            return g;
-        } catch (e) {
-            return null;
-        }
-    }
-
-    function writeGeo(key, g) {
-        try {
-            localStorage.setItem(geoKey(key), JSON.stringify(g));
-        } catch (e) { /* 隐私模式下写不了就算了 */ }
-    }
-
-    /** 把窗口限制在可视区域内，并保证标题栏可见 */
-    function clampToLayer(g) {
-        const W = layer.clientWidth || window.innerWidth;
-        const H = layer.clientHeight || window.innerHeight;
-        const minVisible = 120;
-        const w = Math.max(240, Math.min(g.w, W - 16));
-        const h = Math.max(160, Math.min(g.h, H - 16));
-        const x = Math.max(-(w - minVisible), Math.min(g.x, W - minVisible));
-        const y = Math.max(0, Math.min(g.y, H - 40));
-        return { x, y, w, h };
-    }
-
-    function applyGeo(el, g) {
-        const c = clampToLayer(g);
-        el.style.left = c.x + 'px';
-        el.style.top = c.y + 'px';
-        el.style.width = c.w + 'px';
-        el.style.height = c.h + 'px';
-    }
-
-    function currentGeo(el) {
+    function defaultState() {
         return {
-            x: parseFloat(el.style.left) || 0,
-            y: parseFloat(el.style.top) || 0,
-            w: parseFloat(el.style.width) || el.offsetWidth || 320,
-            h: parseFloat(el.style.height) || el.offsetHeight || 400
+            assign: Object.assign({}, DEFAULT_ASSIGN),
+            shown: Object.assign({}, DEFAULT_SHOWN),
+            collapsed: { left: false, right: false },
+            width: Object.assign({}, DEFAULT_WIDTH)
         };
     }
 
-    function buildHead(key, el) {
-        const head = document.createElement('div');
-        head.className = 'win-head';
+    function loadState() {
+        var s = defaultState();
+        var raw = null;
+        try { raw = localStorage.getItem(STORE_KEY); } catch (e) { }
+        if (!raw) return s;
+        var saved;
+        try { saved = JSON.parse(raw); } catch (e) { return s; }
+        if (!saved || typeof saved !== 'object') return s;
 
-        const title = document.createElement('span');
-        title.className = 'win-title';
-        title.textContent = TITLES[key] || key;
-        head.appendChild(title);
-
-        const min = document.createElement('button');
-        min.className = 'win-btn';
-        min.type = 'button';
-        min.title = '最小化 / 展开';
-        min.textContent = '—';
-        min.addEventListener('click', (e) => {
-            e.stopPropagation();
-            el.classList.toggle('min');
-            writeGeo(key, currentGeo(el));
-        });
-        head.appendChild(min);
-
-        const close = document.createElement('button');
-        close.className = 'win-btn';
-        close.type = 'button';
-        close.title = '关闭';
-        close.textContent = '×';
-        close.addEventListener('click', (e) => {
-            e.stopPropagation();
-            closeWin(key);
-        });
-        head.appendChild(close);
-
-        // 标题栏必须在最前面（pane 里原本已经有内容）
-        if (el.firstChild) el.insertBefore(head, el.firstChild);
-        else el.appendChild(head);
-        return head;
+        if (saved.assign) {
+            KEYS.forEach(function (k) {
+                if (saved.assign[k] === 'left' || saved.assign[k] === 'right') s.assign[k] = saved.assign[k];
+            });
+        }
+        if (saved.width) {
+            SIDES.forEach(function (side) {
+                var w = Number(saved.width[side]);
+                if (isFinite(w) && w > 0) s.width[side] = clamp(Math.round(w), MIN_WIDTH, MAX_WIDTH);
+            });
+        }
+        if (saved.collapsed) {
+            SIDES.forEach(function (side) { s.collapsed[side] = !!saved.collapsed[side]; });
+        }
+        if (saved.shown) {
+            // 存档里显示在哪一栏，就认定它属于哪一栏；同一面板不能同时出现在两栏
+            var used = {};
+            SIDES.forEach(function (side) {
+                var k = saved.shown[side];
+                if (KEYS.indexOf(k) < 0 || used[k]) { s.shown[side] = null; return; }
+                used[k] = true;
+                s.shown[side] = k;
+                s.assign[k] = side;
+            });
+        }
+        return s;
     }
 
-    function bindDrag(key, el, head) {
-        let dragging = null;
+    function saveState() {
+        try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch (e) { }
+    }
 
-        head.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0) return;
-            if (e.target.closest('.win-btn')) return;
-            focus(key);
-            dragging = {
-                id: e.pointerId,
-                sx: e.clientX,
-                sy: e.clientY,
-                ox: parseFloat(el.style.left) || 0,
-                oy: parseFloat(el.style.top) || 0
-            };
-            el.classList.add('dragging');
-            try { head.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-            e.preventDefault();
-        });
+    function sideShowing(k) {
+        for (var i = 0; i < SIDES.length; i++) if (st.shown[SIDES[i]] === k) return SIDES[i];
+        return null;
+    }
 
-        head.addEventListener('pointermove', (e) => {
-            if (!dragging || e.pointerId !== dragging.id) return;
-            const g = currentGeo(el);
-            g.x = dragging.ox + (e.clientX - dragging.sx);
-            g.y = dragging.oy + (e.clientY - dragging.sy);
-            applyGeo(el, g);
-        });
+    /** 给地图留出最小宽度；窄屏时两栏是盖在地图上的抽屉，不用给地图让位 */
+    function maxWidthFor(side) {
+        var iw = window.innerWidth || 1440;
+        if (iw < COMPACT_MAX) return clamp(iw - 120, MIN_WIDTH, MAX_WIDTH);
+        var other = side === 'left' ? 'right' : 'left';
+        var otherW = st.collapsed[other] ? COLLAPSED_WIDTH : st.width[other];
+        var avail = iw - otherW - STAGE_MIN - 24;
+        return clamp(avail, MIN_WIDTH, MAX_WIDTH);
+    }
 
-        const end = (e) => {
-            if (!dragging || (e && e.pointerId !== dragging.id)) return;
-            dragging = null;
-            el.classList.remove('dragging');
-            writeGeo(key, currentGeo(el));
-        };
-        head.addEventListener('pointerup', end);
-        head.addEventListener('pointercancel', end);
-        head.addEventListener('lostpointercapture', end);
+    function iconFor(side, collapsed) {
+        if (side === 'left') return collapsed ? '›' : '‹';
+        return collapsed ? '‹' : '›';
+    }
 
-        // 双击标题栏：在「默认大小」和「当前大小」之间切换
-        head.addEventListener('dblclick', (e) => {
-            if (e.target.closest('.win-btn')) return;
-            el.classList.toggle('max');
-            if (el.classList.contains('max')) applyGeo(el, { x: 12, y: 12, w: layer.clientWidth - 24, h: layer.clientHeight - 24 });
-            else applyGeo(el, readGeo(key) || DEFAULT_GEO[key] || { x: 40, y: 40, w: 340, h: 460 });
-            writeGeo(key, currentGeo(el));
+    /* ---------------- 渲染 ---------------- */
+
+    function buildTabs(side) {
+        var box = dom.tabs[side];
+        if (!box) return;
+        box.innerHTML = '';
+        KEYS.forEach(function (k) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'side-tab';
+            b.setAttribute('data-key', k);
+            b.textContent = TITLES[k];
+            b.title = TITLES[k] + '：点击放到' + (side === 'left' ? '左栏' : '右栏') + '，再点一次收起';
+            b.addEventListener('click', function () { pick(side, k); });
+            box.appendChild(b);
         });
     }
 
-    function setTabState(key, state) {
-        for (const btn of document.querySelectorAll('#tabs .tab')) {
-            if (btn.dataset.tab !== key) continue;
-            btn.classList.toggle('open', state === 'open' || state === 'focused');
-            btn.classList.toggle('active', state === 'focused');
+    function syncTabs(side) {
+        var box = dom.tabs[side];
+        if (!box) return;
+        var cur = st.shown[side];
+        for (var i = 0; i < box.children.length; i++) {
+            var b = box.children[i];
+            b.classList.toggle('active', b.getAttribute('data-key') === cur);
         }
     }
 
-    function refreshTabs() {
-        let focused = null;
-        for (const [key, rec] of Object.entries(panes)) {
-            if (rec.el.classList.contains('hidden')) setTabState(key, 'closed');
-            else if (rec.z >= zTop - 0.5) { focused = key; setTabState(key, 'focused'); }
-            else setTabState(key, 'open');
-        }
-        // 如果焦点窗口被关掉了，把最上面的窗口标成 active
-        if (!focused) {
-            let best = null;
-            for (const [key, rec] of Object.entries(panes)) {
-                if (rec.el.classList.contains('hidden')) continue;
-                if (!best || rec.z > best.z) best = rec;
+    function sync() {
+        SIDES.forEach(function (side) {
+            var el = dom.side[side];
+            if (!el) return;
+            var cur = st.shown[side];
+            var collapsed = !!st.collapsed[side];
+            el.classList.toggle('collapsed', collapsed);
+            /* 记住的是作者想要的宽度，窗口不够宽时只在显示上退让，不会把宽度改小存盘 */
+            var shownW = collapsed ? COLLAPSED_WIDTH : Math.min(st.width[side], maxWidthFor(side));
+            el.style.width = shownW + 'px';
+            el.setAttribute('data-active', cur || '');
+            if (dom.empty[side]) dom.empty[side].classList.toggle('hidden', !!cur);
+            syncTabs(side);
+
+            if (dom.railText[side]) dom.railText[side].textContent = cur ? TITLES[cur] : '面板';
+            var rail = dom.rail[side];
+            if (rail) {
+                var icon = rail.querySelector ? rail.querySelector('.rail-icon') : null;
+                if (icon) icon.textContent = iconFor(side, collapsed);
+                rail.classList.toggle('collapsed', collapsed);
+                rail.title = (collapsed ? '展开' : '收起') + (side === 'left' ? '左栏' : '右栏') +
+                    (cur ? ' · ' + TITLES[cur] : '');
             }
-            if (best) setTabState(best.key, 'focused');
-        }
+        });
     }
 
-    function focus(key) {
-        const rec = panes[key];
-        if (!rec) return;
-        rec.z = ++zTop;
-        rec.el.style.zIndex = String(rec.z);
-        refreshTabs();
+    /* ---------------- 面板进出栏 ---------------- */
+
+    function attach(k, side) {
+        var el = panes[k];
+        if (!el) return;
+        var host = dom.host[side];
+        if (host && el.parentNode !== host) host.appendChild(el);
+        el.classList.remove('hidden');
     }
 
-    function open(key) {
-        const rec = panes[key];
-        if (!rec) return;
-        const el = rec.el;
-        if (el.classList.contains('hidden')) {
-            el.classList.remove('hidden');
-            el.classList.remove('min');
-            applyGeo(el, readGeo(key) || DEFAULT_GEO[key] || { x: 40, y: 40, w: 340, h: 460 });
-        }
-        focus(key);
-        if (typeof opts.onShow === 'function') opts.onShow(key);
+    function hidePane(k) {
+        var el = panes[k];
+        if (el) el.classList.add('hidden');
     }
 
-    function closeWin(key) {
-        const rec = panes[key];
-        if (!rec) return;
-        writeGeo(key, currentGeo(rec.el));
-        rec.el.classList.add('hidden');
-        rec.el.classList.remove('max');
-        refreshTabs();
-        if (typeof opts.onHide === 'function') opts.onHide(key);
+    /** 在某一栏显示面板（替换该栏原面板），并展开该栏 */
+    function showIn(k, side) {
+        var prev = st.shown[side];
+        if (prev && prev !== k) hidePane(prev);
+        attach(k, side);
+        st.shown[side] = k;
+        st.assign[k] = side;
+        st.collapsed[side] = false;
+        sync();
     }
 
-    function toggle(key) {
-        const rec = panes[key];
-        if (!rec) return;
-        if (rec.el.classList.contains('hidden')) {
-            open(key);
-            return;
-        }
-        // 已经聚焦 → 收起；只是被别的窗口盖住 → 提到最前
-        if (rec.z === zTop) closeWin(key);
-        else focus(key);
+    /* ---------------- 对外 API ---------------- */
+
+    function open(k) {
+        if (!st || !panes[k]) return;
+        var side = st.assign[k] === 'left' || st.assign[k] === 'right' ? st.assign[k] : DEFAULT_ASSIGN[k];
+        var other = side === 'left' ? 'right' : 'left';
+        if (st.shown[other] === k) { hidePane(k); st.shown[other] = null; }
+        showIn(k, side);
+        saveState();
+        if (opts.onShow) opts.onShow(k);
+    }
+
+    function close(k) {
+        var side = sideShowing(k);
+        if (!side) return;
+        hidePane(k);
+        st.shown[side] = null;
+        sync();
+        saveState();
+        if (opts.onHide) opts.onHide(k);
+    }
+
+    function toggle(k) {
+        if (sideShowing(k)) close(k);
+        else open(k);
+    }
+
+    function isOpen(k) {
+        return !!st && !!sideShowing(k);
     }
 
     function closeAll() {
-        for (const key of Object.keys(panes)) closeWin(key);
+        SIDES.forEach(function (side) {
+            var k = st.shown[side];
+            if (!k) return;
+            hidePane(k);
+            st.shown[side] = null;
+        });
+        sync();
+        saveState();
     }
 
-    function isOpen(key) {
-        const rec = panes[key];
-        return !!rec && !rec.el.classList.contains('hidden');
+    /** 点标签：本栏已显示的收起；别栏显示的搬过来；折叠的栏展开 */
+    function pick(side, k) {
+        if (!panes[k]) return;
+        if (st.shown[side] === k) { close(k); return; }
+        var other = side === 'left' ? 'right' : 'left';
+        if (st.shown[other] === k) { hidePane(k); st.shown[other] = null; }
+        showIn(k, side);
+        saveState();
+        if (opts.onShow) opts.onShow(k);
+    }
+
+    function toggleCollapse(side) {
+        st.collapsed[side] = !st.collapsed[side];
+        sync();
+        saveState();
+    }
+
+    /* ---------------- 侧栏宽度 ---------------- */
+
+    function bindGutter(side) {
+        var g = dom.gutter[side];
+        if (!g) return;
+
+        g.addEventListener('pointerdown', function (e) {
+            if (e.button !== 0 || st.collapsed[side]) return;
+            if (e.preventDefault) e.preventDefault();
+
+            var dir = side === 'left' ? 1 : -1;
+            var startX = e.clientX;
+            var startW = st.width[side];
+            dragging = { side: side, id: e.pointerId };
+
+            g.classList.add('active');
+            if (document.body) document.body.classList.add('resizing');
+            try { if (g.setPointerCapture) g.setPointerCapture(e.pointerId); } catch (err) { }
+
+            function onMove(ev) {
+                var w = clamp(Math.round(startW + dir * (ev.clientX - startX)), MIN_WIDTH, maxWidthFor(side));
+                if (w === st.width[side]) return;
+                st.width[side] = w;
+                sync();
+            }
+
+            function onUp() {
+                dragging = null;
+                g.classList.remove('active');
+                if (document.body) document.body.classList.remove('resizing');
+                g.removeEventListener('pointermove', onMove);
+                g.removeEventListener('pointerup', onUp);
+                g.removeEventListener('pointercancel', onUp);
+                saveState();
+            }
+
+            g.addEventListener('pointermove', onMove);
+            g.addEventListener('pointerup', onUp);
+            g.addEventListener('pointercancel', onUp);
+        });
+
+        g.addEventListener('dblclick', function () {
+            st.width[side] = DEFAULT_WIDTH[side];
+            sync();
+            saveState();
+        });
+    }
+
+    /* ---------------- 启动 ---------------- */
+
+    function onResize() {
+        if (!st) return;
+        sync();
     }
 
     function init(o) {
         opts = o || {};
-        layer = document.getElementById('floatLayer');
-        if (!layer) {
-            console.warn('[Windows] 找不到 #floatLayer');
+        st = loadState();
+        dom = { side: {}, host: {}, tabs: {}, rail: {}, railText: {}, empty: {}, gutter: {} };
+
+        var missing = [];
+        SIDES.forEach(function (side) {
+            var cap = side === 'left' ? 'Left' : 'Right';
+            dom.side[side] = document.getElementById('side' + cap);
+            dom.host[side] = document.getElementById('host' + cap);
+            dom.tabs[side] = document.getElementById('tabs' + cap);
+            dom.rail[side] = document.getElementById('rail' + cap);
+            dom.railText[side] = document.getElementById('railText' + cap);
+            dom.empty[side] = document.getElementById('empty' + cap);
+            dom.gutter[side] = document.querySelector('.gutter[data-gutter="' + side + '"]');
+            if (!dom.side[side] || !dom.host[side] || !dom.tabs[side]) missing.push(side);
+        });
+        if (missing.length) {
+            console.warn('[windows] 缺少侧栏节点：' + missing.join(','));
             return;
         }
 
         panes = {};
-        for (const el of layer.querySelectorAll('.pane')) {
-            const key = el.dataset.pane;
-            el.classList.add('win');
-            el.classList.add('hidden');
-            const head = buildHead(key, el);
-            bindDrag(key, el, head);
-            panes[key] = { key, el, z: 0 };
-        }
-
-        for (const btn of document.querySelectorAll('#tabs .tab')) {
-            btn.addEventListener('click', () => toggle(btn.dataset.tab));
-        }
-
-        window.addEventListener('resize', () => {
-            for (const [key, rec] of Object.entries(panes)) {
-                if (rec.el.classList.contains('hidden')) continue;
-                applyGeo(rec.el, currentGeo(rec.el));
+        SIDES.forEach(function (side) {
+            var list = dom.host[side].querySelectorAll('.pane');
+            for (var i = 0; i < list.length; i++) {
+                var k = list[i].getAttribute('data-pane');
+                if (KEYS.indexOf(k) >= 0) panes[k] = list[i];
             }
         });
+        KEYS.forEach(function (k) {
+            if (!panes[k]) { console.warn('[windows] 缺少面板：' + k); return; }
+            panes[k].classList.add('hidden');
+        });
 
-        // 打开第一个面板（地图），其余收起
-        if (panes.map) open('map');
+        buildTabs('left');
+        buildTabs('right');
+
+        // 窄屏（如手机）默认收起两栏，把整块地方留给地图
+        if ((window.innerWidth || 1440) < COMPACT_MAX) {
+            st.collapsed.left = true;
+            st.collapsed.right = true;
+        }
+
+        SIDES.forEach(function (side) {
+            var k = st.shown[side];
+            if (!k || !panes[k]) { st.shown[side] = null; return; }
+            attach(k, side);          // 恢复位置，不触发 onShow
+        });
+
+        SIDES.forEach(bindGutter);
+        SIDES.forEach(function (side) {
+            if (!dom.rail[side]) return;
+            dom.rail[side].addEventListener('click', function () { toggleCollapse(side); });
+        });
+
+        window.addEventListener('resize', onResize);
+        sync();
     }
 
-    window.Windows = { init, open, close: closeWin, toggle, focus, isOpen, closeAll };
+    window.Windows = {
+        init: init,
+        open: open,
+        close: close,
+        toggle: toggle,
+        focus: open,
+        isOpen: isOpen,
+        closeAll: closeAll,
+        sideOf: sideShowing
+    };
 })();

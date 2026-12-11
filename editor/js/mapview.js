@@ -129,6 +129,7 @@
         S.tileset = tileset;
         S.selected = null;
         S.selectedCell = null;
+        if (window.EvSprite) EvSprite.prepare(map, redraw);
         fit();
     }
 
@@ -296,8 +297,8 @@
                 return;
             }
 
-            // 矩形 / 填充（左键；右键仍走橡皮）
-            if (e.button === 0 && insideMap(cell) && S.tool !== 'brush') {
+            // 矩形 / 填充（左键；右键仍走橡皮）—— 事件层不画图，直接跳过
+            if (S.layer !== 'events' && e.button === 0 && insideMap(cell) && S.tool !== 'brush') {
                 e.preventDefault();
                 if (S.tool === 'fill') { fillAt(cell); return; }
                 if (S.tool === 'rect') {
@@ -308,8 +309,8 @@
                 }
             }
 
-            // 绘制：左键画笔，右键擦除
-            if ((e.button === 0 || e.button === 2) && insideMap(cell)) {
+            // 绘制：左键画笔，右键擦除（事件层只选事件，不改图块）
+            if (S.layer !== 'events' && (e.button === 0 || e.button === 2) && insideMap(cell)) {
                 paintMode = e.button === 2 ? 'erase' : (S.paintMode === 'pan' ? 'brush' : S.paintMode);
                 painting = true;
                 lastPaintKey = '';
@@ -390,10 +391,13 @@
         S.canvas.addEventListener('click', (e) => {
             if (!S.map) return;
             if (S.preview) return; // 预览模式下点画布不切换选中事件，避免预览被意外关掉
-            if (S.paintMode !== 'pan') return; // 绘制模式下不选格子
+            const onEvents = S.layer === 'events';
+            if (!onEvents && S.paintMode !== 'pan') return; // 绘制模式下不选格子
             const cell = screenToTile(e.clientX, e.clientY);
             if (!cell || !insideMap(cell)) return;
-            const ev = S.map.events.find((v) => v.x === cell.x && v.y === cell.y) || null;
+            const ev = onEvents
+                ? (S.map.events.find((v) => v.x === cell.x && v.y === cell.y) || null)
+                : null;
             if (S.onMapClick) {
                 S.onMapClick({ cell, event: ev, clientX: e.clientX, clientY: e.clientY });
             } else if (ev && S.onSelectEvent) {
@@ -423,6 +427,51 @@
     }
 
     /* ---------------- 绘制 ---------------- */
+
+    /**
+     * 事件层：先铺事件格，再把第一页行走图按游戏里的姿势叠上去。
+     * 行走图可能比格子高（48px 帧），所以格子只做「这里挂着事件」的提示，
+     * 真正的形象以 EvSprite 画出来的为准。
+     */
+    function drawEvents(ctx, m) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (const ev of m.events) {
+            const isSel = ev.id === S.selected;
+            const x = ev.x * TILE;
+            const y = ev.y * TILE;
+            ctx.fillStyle = isSel ? 'rgba(17,17,17,0.16)' : 'rgba(17,17,17,0.07)';
+            ctx.fillRect(x, y, TILE, TILE);
+            ctx.strokeStyle = isSel ? '#111' : 'rgba(17,17,17,0.5)';
+            ctx.lineWidth = (isSel ? 2 : 1) / S.zoom;
+            ctx.strokeRect(x + 0.5 / S.zoom, y + 0.5 / S.zoom, TILE - 1 / S.zoom, TILE - 1 / S.zoom);
+        }
+
+        // 行走图单独一轮，保证压在任何格子之上
+        for (const ev of m.events) {
+            if (window.EvSprite) EvSprite.draw(ctx, ev);
+        }
+
+        // 编号角标：行走图会盖住格子中心，编号挪到左上角
+        ctx.font = `600 ${Math.max(8, 9 / S.zoom)}px system-ui, sans-serif`;
+        for (const ev of m.events) {
+            const isSel = ev.id === S.selected;
+            const bx = ev.x * TILE + 2 / S.zoom;
+            const by = ev.y * TILE + 2 / S.zoom;
+            const label = String(ev.id);
+            const w = Math.max(11, ctx.measureText(label).width + 6 / S.zoom);
+            const h = Math.max(11, 11 / S.zoom);
+            ctx.fillStyle = isSel ? '#111' : 'rgba(255,255,255,0.85)';
+            ctx.fillRect(bx, by, w, h);
+            ctx.fillStyle = isSel ? '#fff' : '#111';
+            ctx.fillText(label, bx + w / 2, by + h / 2);
+        }
+
+        ctx.textAlign = 'start';
+        ctx.textBaseline = 'alphabetic';
+    }
 
     function redraw() {
         const ctx = S.ctx;
@@ -476,13 +525,13 @@
             }
         } else {
             // 没有图集：画格子底纹
-            ctx.fillStyle = '#20242c';
+            ctx.fillStyle = '#f2f2f2';
             ctx.fillRect(0, 0, m.width * TILE, m.height * TILE);
         }
 
         // ---- 网格 ----
         if (S.zoom >= 1.4) {
-            ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+            ctx.strokeStyle = 'rgba(0,0,0,0.07)';
             ctx.lineWidth = 1 / S.zoom;
             ctx.beginPath();
             for (let x = 0; x <= m.width; x++) {
@@ -496,25 +545,15 @@
             ctx.stroke();
         }
 
-        // ---- 事件标记 ----
-        ctx.font = `${Math.max(9, 11 / S.zoom)}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        for (const ev of m.events) {
-            const isSel = ev.id === S.selected;
-            ctx.fillStyle = isSel ? 'rgba(255,196,64,0.55)' : 'rgba(77,141,255,0.40)';
-            ctx.fillRect(ev.x * TILE + 2, ev.y * TILE + 2, TILE - 4, TILE - 4);
-            ctx.strokeStyle = isSel ? '#ffc440' : 'rgba(120,170,255,0.9)';
-            ctx.lineWidth = 1.5 / S.zoom;
-            ctx.strokeRect(ev.x * TILE + 2, ev.y * TILE + 2, TILE - 4, TILE - 4);
-            ctx.fillStyle = '#fff';
-            ctx.fillText(String(ev.id), ev.x * TILE + TILE / 2, ev.y * TILE + TILE / 2);
+        // ---- 事件层：只有切到「E」才显示事件格与行走图 ----
+        if (S.layer === 'events') {
+            drawEvents(ctx, m);
         }
 
         // ---- 选中的格子（再点一次会弹出新建/起点/粘贴）----
         if (S.selectedCell) {
             const sc = S.selectedCell;
-            ctx.strokeStyle = '#a97b00';
+            ctx.strokeStyle = '#111';
             ctx.lineWidth = 2 / S.zoom;
             ctx.setLineDash([4 / S.zoom, 3 / S.zoom]);
             ctx.strokeRect(sc.x * TILE + 1, sc.y * TILE + 1, TILE - 2, TILE - 2);
@@ -527,20 +566,25 @@
             const ry = Math.min(rectDrag.y0, rectDrag.y1);
             const rw = Math.abs(rectDrag.x1 - rectDrag.x0) + 1;
             const rh = Math.abs(rectDrag.y1 - rectDrag.y0) + 1;
-            ctx.fillStyle = 'rgba(169, 123, 0, 0.16)';
+            ctx.fillStyle = 'rgba(17, 17, 17, 0.10)';
             ctx.fillRect(rx * TILE, ry * TILE, rw * TILE, rh * TILE);
-            ctx.strokeStyle = '#a97b00';
+            ctx.strokeStyle = '#111';
             ctx.lineWidth = 2 / S.zoom;
             ctx.setLineDash([5 / S.zoom, 3 / S.zoom]);
             ctx.strokeRect(rx * TILE + 1, ry * TILE + 1, rw * TILE - 2, rh * TILE - 2);
             ctx.setLineDash([]);
         }
 
-        // ---- 悬停高亮 ----
+        // ---- 悬停高亮（白底描黑边，深浅底图都看得清）----
         if (S.hover) {
-            ctx.strokeStyle = '#4d8dff';
-            ctx.lineWidth = 2 / S.zoom;
-            ctx.strokeRect(S.hover.x * TILE + 1, S.hover.y * TILE + 1, TILE - 2, TILE - 2);
+            const hx = S.hover.x * TILE + 1;
+            const hy = S.hover.y * TILE + 1;
+            ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+            ctx.lineWidth = 3 / S.zoom;
+            ctx.strokeRect(hx, hy, TILE - 2, TILE - 2);
+            ctx.strokeStyle = '#111';
+            ctx.lineWidth = 1 / S.zoom;
+            ctx.strokeRect(hx, hy, TILE - 2, TILE - 2);
         }
 
         // ---- 坐标尺（固定贴在视口上沿/左沿）----
@@ -568,12 +612,12 @@
         const offY = S.camY * S.zoom;
 
         // 背景条
-        ctx.fillStyle = 'rgba(255,253,244,0.94)';
+        ctx.fillStyle = 'rgba(255,255,255,0.93)';
         ctx.fillRect(0, 0, w, RULER_H);
         ctx.fillRect(0, 0, RULER_W, h);
 
         // 边界线
-        ctx.strokeStyle = '#ecdcaa';
+        ctx.strokeStyle = '#e2e2e2';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, RULER_H + 0.5);
@@ -583,7 +627,7 @@
         ctx.stroke();
 
         // 角上的留白
-        ctx.fillStyle = '#fff6d2';
+        ctx.fillStyle = '#fafafa';
         ctx.fillRect(0, 0, RULER_W, RULER_H);
 
         const visX0 = Math.max(0, Math.floor(S.camX / TILE));
@@ -597,14 +641,14 @@
         if (hover && hover.x >= 0 && hover.x < m.width) {
             const sx = hover.x * px - offX;
             if (sx + px > RULER_W) {
-                ctx.fillStyle = 'rgba(255,210,63,0.55)';
+                ctx.fillStyle = 'rgba(17,17,17,0.07)';
                 ctx.fillRect(Math.max(RULER_W, sx), 0, Math.min(px, w - sx), RULER_H);
             }
         }
         if (hover && hover.y >= 0 && hover.y < m.height) {
             const sy = hover.y * px - offY;
             if (sy + px > RULER_H) {
-                ctx.fillStyle = 'rgba(255,210,63,0.55)';
+                ctx.fillStyle = 'rgba(17,17,17,0.07)';
                 ctx.fillRect(0, Math.max(RULER_H, sy), RULER_W, Math.min(px, h - sy));
             }
         }
@@ -618,13 +662,13 @@
             const sx = i * px - offX;
             if (sx < RULER_W - 1) continue;
             const isMajor = i % step === 0;
-            ctx.strokeStyle = isMajor ? 'rgba(107,82,0,0.55)' : 'rgba(107,82,0,0.25)';
+            ctx.strokeStyle = isMajor ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.16)';
             ctx.beginPath();
             ctx.moveTo(sx + 0.5, isMajor ? 1 : RULER_H - 5);
             ctx.lineTo(sx + 0.5, RULER_H);
             ctx.stroke();
             if (isMajor && sx + 2 < w) {
-                ctx.fillStyle = hover && hover.x === i ? '#7a5a00' : '#6b5200';
+                ctx.fillStyle = hover && hover.x === i ? '#111' : '#4a4a4a';
                 ctx.fillText(String(i), sx + 3, RULER_H / 2);
             }
         }
@@ -635,20 +679,20 @@
             const sy = i * px - offY;
             if (sy < RULER_H - 1) continue;
             const isMajor = i % step === 0;
-            ctx.strokeStyle = isMajor ? 'rgba(107,82,0,0.55)' : 'rgba(107,82,0,0.25)';
+            ctx.strokeStyle = isMajor ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.16)';
             ctx.beginPath();
             ctx.moveTo(isMajor ? 1 : RULER_W - 5, sy + 0.5);
             ctx.lineTo(RULER_W, sy + 0.5);
             ctx.stroke();
             if (isMajor) {
-                ctx.fillStyle = hover && hover.y === i ? '#7a5a00' : '#6b5200';
+                ctx.fillStyle = hover && hover.y === i ? '#111' : '#4a4a4a';
                 ctx.fillText(String(i), 3, sy + 2 + 5);
             }
         }
 
         // 角落：显示悬停格，否则显示地图尺寸
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#6b5200';
+        ctx.fillStyle = '#4a4a4a';
         ctx.font = '9px system-ui, sans-serif';
         const inMap = hover && hover.x >= 0 && hover.x < m.width && hover.y >= 0 && hover.y < m.height;
         const corner = inMap ? `${hover.x},${hover.y}` : `${m.width}×${m.height}`;
@@ -675,7 +719,8 @@
     }
 
     function setLayer(layer) {
-        S.layer = layer | 0;
+        S.layer = layer === 'events' ? 'events' : (layer | 0);
+        redraw();
     }
 
     function getTool() {
@@ -845,12 +890,12 @@
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, lay.w, lay.h);
-        ctx.fillStyle = 'rgba(20,24,32,0.55)';
+        ctx.fillStyle = 'rgba(0,0,0,0.58)';
         ctx.fillRect(0, 0, lay.w, lay.h);
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(tintCanvas, lay.rx, lay.ry, lay.rw, lay.rh);
 
-        ctx.strokeStyle = '#2563eb';
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
         ctx.lineWidth = 2;
         ctx.strokeRect(lay.rx, lay.ry, lay.rw, lay.rh);
 
@@ -870,7 +915,7 @@
         ctx.clearRect(0, 0, lay.w, lay.h);
 
         // 背景暗化
-        ctx.fillStyle = 'rgba(20,24,32,0.55)';
+        ctx.fillStyle = 'rgba(0,0,0,0.58)';
         ctx.fillRect(0, 0, lay.w, lay.h);
 
         // 屏幕区域内：画地图
@@ -923,7 +968,7 @@
                 ctx.drawImage(S.preview.image, -box.ox, -box.oy, box.sw, box.sh);
                 ctx.restore();
 
-                ctx.strokeStyle = '#2563eb';
+                ctx.strokeStyle = 'rgba(255,255,255,0.92)';
                 ctx.lineWidth = 1.5;
                 ctx.setLineDash([5, 3]);
                 ctx.strokeRect(box.px - box.ox, box.py - box.oy, box.sw, box.sh);
@@ -936,7 +981,7 @@
         }
 
         // 屏幕边框
-        ctx.strokeStyle = '#2563eb';
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
         ctx.lineWidth = 2;
         ctx.strokeRect(lay.rx, lay.ry, lay.rw, lay.rh);
 

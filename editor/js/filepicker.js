@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 文件选择器
  * 从已打开的工程文件夹里挑图片 / 音频，避免手打路径出错。
  *
@@ -305,7 +305,7 @@
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = '#f7f0d8';
+        ctx.fillStyle = '#f4f4f4';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         loadImage(path).then((img) => {
             if (!img) return;
@@ -338,12 +338,12 @@
         ui.info.textContent = path;
         const ctx = ui.preview.getContext('2d');
         if (!ctx) return;
-        ctx.fillStyle = '#f7f0d8';
+        ctx.fillStyle = '#f4f4f4';
         ctx.fillRect(0, 0, ui.preview.width, ui.preview.height);
         if (isAudio(path)) return;
         loadImage(path).then((img) => {
             if (!img) return;
-            ctx.fillStyle = '#f7f0d8';
+            ctx.fillStyle = '#f4f4f4';
             ctx.fillRect(0, 0, ui.preview.width, ui.preview.height);
             drawFit(ctx, img, ui.preview.width, ui.preview.height, 8);
             ui.info.textContent = `${path}\n${img.width} × ${img.height} px`;

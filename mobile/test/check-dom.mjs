@@ -59,8 +59,17 @@ for (const src of srcs) {
 ok('HTML 引用的脚本/样式都存在', badSrc.length === 0, badSrc.join(', '));
 
 /* ---------- 必须存在的关键块 ---------- */
-ok('有四个底部页签', (html.match(/data-tab="/g) || []).length === 4);
-ok('没有浮窗/弹窗容器', !/class="win|dialog|modal/i.test(html));
+ok('底部只有两个页签（图块 / 数据）', (html.match(/data-tab="/g) || []).length === 2);
+ok('只有图块板块放地图', (html.match(/id="mapCanvas"/g) || []).length === 1);
+ok('图层方块是 0/1/2 + 事件层 E', ['0', '1', '2', 'events'].every((l) => new RegExp('data-layer="' + l + '"').test(html)));
+ok('工具栏有五个图标工具', ['brush', 'erase', 'rect', 'fill', 'pan'].every((t) => new RegExp('data-tool="' + t + '"').test(html)));
+ok('有图块调色板', /id="paletteCanvas"/.test(html) && /id="paletteWrap"/.test(html));
+ok('有撤销/重做', /id="btnUndo"/.test(html) && /id="btnRedo"/.test(html));
+ok('事件面板有 sticky 小头', /id="evHead"/.test(html) && /id="evBody"/.test(html));
+ok('事件列表是从右侧滑出的抽屉', /id="eventDrawer"/.test(html) && /id="drawerScrim"/.test(html));
+ok('有更多菜单（新建/信息/导出/试玩）', ['btnNewMap', 'btnMapInfo', 'btnExport', 'btnPlay'].every((i) => new RegExp('id="' + i + '"').test(html)));
+ok('试玩跑在 512×320 画布上', /id="playScreen"/.test(html) && /id="playCanvas" width="512" height="320"/.test(html));
+ok('没有浮窗/弹窗容器', !/class="(win-|window|dialog|modal)[^"]*"/i.test(html));
 ok('viewport 已设置', /name="viewport"/.test(html) && /width=device-width/.test(html));
 
 console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');

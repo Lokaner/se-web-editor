@@ -35,6 +35,9 @@ const load = (rel) => {
     const p = path.join(workspace, rel);
     vm.runInThisContext(fs.readFileSync(p, 'utf8'), { filename: p });
 };
+load('core/serialize.js');
+load('core/command-tree.js');
+load('core/separse.js');
 load('editor/js/serialize.js');
 load('editor/js/dbmodel.js');
 load('editor/js/save.js');

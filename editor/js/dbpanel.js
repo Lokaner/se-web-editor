@@ -545,17 +545,17 @@
         const ctx = cv.getContext('2d');
         const draw = () => {
             if (!ctx) return;
-            ctx.fillStyle = '#20242c';
+            ctx.fillStyle = '#f4f4f4';
             ctx.fillRect(0, 0, cv.width, cv.height);
             if (iconImage) {
                 ctx.imageSmoothingEnabled = false;
                 ctx.drawImage(iconImage, 0, 0);
             } else {
-                ctx.fillStyle = '#9aa3b2';
+                ctx.fillStyle = '#9a9a9a';
                 ctx.font = '14px sans-serif';
                 ctx.fillText('找不到 image/system/IconSet.png', 16, 40);
             }
-            ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+            ctx.strokeStyle = 'rgba(0,0,0,0.10)';
             ctx.lineWidth = 1;
             for (let c = 0; c <= ICON_COLS; c++) {
                 ctx.beginPath(); ctx.moveTo(c * ICON_SIZE + 0.5, 0); ctx.lineTo(c * ICON_SIZE + 0.5, cv.height); ctx.stroke();
@@ -566,7 +566,7 @@
             const idx = Number(current) || 0;
             const col = idx % ICON_COLS;
             const row = Math.floor(idx / ICON_COLS);
-            ctx.strokeStyle = '#4d8dff';
+            ctx.strokeStyle = '#111111';
             ctx.lineWidth = 3;
             ctx.strokeRect(col * ICON_SIZE + 1.5, row * ICON_SIZE + 1.5, ICON_SIZE - 3, ICON_SIZE - 3);
         };

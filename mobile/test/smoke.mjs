@@ -153,6 +153,8 @@ const ids = new Map();
 const byId = (id) => doc.getElementById(id);
 const tabs = [];
 const backs = [];
+const layerBtns = [];
+const toolBtns = [];
 
 const doc = {
     readyState: 'complete',
@@ -179,6 +181,8 @@ const doc = {
     },
     querySelectorAll(sel) {
         if (sel === '.tabbar .tab') return tabs;
+        if (sel === '.layer-btn') return layerBtns;
+        if (sel === '[data-tool]') return toolBtns;
         if (sel === '[data-back]') return backs;
         return [];
     },
@@ -186,13 +190,23 @@ const doc = {
     removeEventListener() {}
 };
 
-// 四个页签 + 返回按钮
-for (const name of ['map', 'events', 'cmds', 'db']) {
+// 两个页签 + 返回按钮 + 图层方块 + 工具按钮
+for (const name of ['map', 'db']) {
     const b = new El('button');
     b.dataset.tab = name;
     tabs.push(b);
 }
 for (let i = 0; i < 8; i++) backs.push(new El('button'));
+for (const l of ['0', '1', '2', 'events']) {
+    const b = new El('button');
+    b.dataset.layer = l;
+    layerBtns.push(b);
+}
+for (const t of ['brush', 'erase', 'rect', 'fill', 'pan']) {
+    const b = new El('button');
+    b.dataset.tool = t;
+    toolBtns.push(b);
+}
 
 /* ---------------- 环境 ---------------- */
 
@@ -253,11 +267,16 @@ globalThis.SeConfig = globalThis.SeConfig || { TILE_SIZE: 32, PATH: { parallax: 
 
 const scripts = [
     'js/SeConfig.js',
+    'js/SeAutoTile.js',
     'editor/js/tileset.js',
+    'core/serialize.js',
+    'core/command-tree.js',
+    'core/separse.js',
     'editor/js/serialize.js',
     'editor/js/dbmodel.js',
     'editor/js/cmdschema.js',
     'editor/js/save.js',
+    'editor/js/evsprite.js',
     'mobile/js/ui.js',
     'mobile/js/map.js',
     'mobile/js/app.js'
@@ -288,15 +307,77 @@ console.log('手机端冒烟测试');
         ok('地图有绘制调用', byId('mapCanvas').getContext().calls.drawImage > 0,
             String(byId('mapCanvas').getContext().calls.drawImage));
 
-        // 事件列表
-        globalThis.Mobile.renderEventList();
-        ok('事件列表渲染', byId('eventList').children.length > 0);
+        /* ---- 图层 / 工具 / 调色板 ---- */
+        globalThis.Mobile.setLayer(1);
+        ok('切到图层 1', globalThis.MobileMap.getLayer() === 1);
+        ok('图层方块高亮跟随', layerBtns[1].classList.contains('active') && !layerBtns[0].classList.contains('active'));
 
-        // 打开第一个事件
+        globalThis.Mobile.setLayer('events');
+        ok('切到事件层 E', globalThis.MobileMap.getLayer() === 'events');
+        ok('E 层时工具被禁用（只留平移）', toolBtns[0].disabled === true && toolBtns[4].disabled === false);
+
+        globalThis.Mobile.setLayer(0);
+        globalThis.Mobile.setTool('brush');
+        ok('工具切到画笔', globalThis.MobileMap.getTool() === 'brush');
+        globalThis.Mobile.setBrush(5);
+        ok('画笔图块切到 5', globalThis.MobileMap.getBrush() === 5);
+        ok('调色板画出了图块', byId('paletteCanvas').getContext().calls.drawImage > 0,
+            String(byId('paletteCanvas').getContext().calls.drawImage));
+        ok('调色板条目数 > 0', Number(byId('paletteCanvas').dataset.count) > 0, String(byId('paletteCanvas').dataset.count));
+
+        /* ---- 撤销 / 重做栈 ---- */
+        const st2 = globalThis.Mobile.state;
+        ok('撤销栈初始为空', Array.isArray(st2.undo) && st2.undo.length === 0);
+        ok('撤销/重做按钮初始禁用', byId('btnUndo').disabled === true && byId('btnRedo').disabled === true);
+
+        /* ---- 试玩桥 ---- */
+        const ctx = globalThis.EditorBridge.getPlayContext();
+        ok('试玩桥返回地图与起点', !!ctx && Array.isArray(ctx.map.layers) && ctx.map.layers.length === 3,
+            ctx ? String(ctx.map.layers.length) : 'null');
+        ok('试玩桥带回事件列表', !!ctx && ctx.map.events.length === st.current.events.length);
+
+        // 事件列表（右侧抽屉）
+        globalThis.Mobile.openDrawer();
+        ok('事件抽屉能打开', byId('eventDrawer').classList.contains('open'));
+        ok('事件列表渲染', byId('eventList').children.length > 0);
+        ok('抽屉每行带行走图槽位', findAll(byId('eventList'), '.row-thumb').length === byId('eventList').children.length,
+            String(findAll(byId('eventList'), '.row-thumb').length));
+        globalThis.Mobile.closeDrawer();
+        ok('事件抽屉能关闭', !byId('eventDrawer').classList.contains('open'));
+
+        // 打开第一个事件（整页）
         const ev = st.current.events[0];
         globalThis.Mobile.openEvent(ev.id);
-        ok('事件详情渲染', byId('eventForm').children.length >= 1);
-        ok('事件详情含页签', findAll(byId('eventForm'), '.page-tab').length >= 1);
+        ok('事件小头渲染', byId('evHead').children.length >= 2, String(byId('evHead').children.length));
+        ok('小头含页签', findAll(byId('evHead'), '.page-tab').length >= 1);
+        ok('小头含五个二级入口', findAll(byId('evHead'), '.gbtn').length === 5,
+            String(findAll(byId('evHead'), '.gbtn').length));
+
+        // 二级层：触发与条件
+        globalThis.Mobile.openGroup('trigger');
+        ok('二级层有字段', findAll(byId('evGroupBody'), '.field').length >= 3,
+            String(findAll(byId('evGroupBody'), '.field').length));
+        ok('二级层标题正确', byId('evGroupTitle').textContent === '触发与条件',
+            String(byId('evGroupTitle').textContent));
+
+        // 二级层：通行与动画合并成一组（阻挡 + 自动动画）
+        globalThis.Mobile.openGroup('pass');
+        ok('通行与动画标题', byId('evGroupTitle').textContent === '通行与动画',
+            String(byId('evGroupTitle').textContent));
+        ok('合并后含可通过与动画开关', findAll(byId('evGroupBody'), '.field').length === 5,
+            String(findAll(byId('evGroupBody'), '.field').length));
+
+        // 二级层：外观带行走图预览
+        globalThis.Mobile.openGroup('look');
+        ok('外观层标题', byId('evGroupTitle').textContent === '外观',
+            String(byId('evGroupTitle').textContent));
+        ok('外观有行走图预览', findAll(byId('evGroupBody'), '.sprite-preview').length === 1);
+        ok('外观仍是两个字段', findAll(byId('evGroupBody'), '.field').length === 2,
+            String(findAll(byId('evGroupBody'), '.field').length));
+
+        // 回到事件页
+        globalThis.Mobile.openEvent(ev.id);
+        ok('指令区渲染', byId('evCmds').children.length > 0);
 
         // 插指令
         byId('cmdAddType').value = 'VariableModel';
@@ -309,11 +390,11 @@ console.log('手机端冒烟测试');
         ok('插入的类型正确', pg.CommandList[pg.CommandList.length - 1].type === 'VariableModel');
 
         globalThis.Mobile.renderCmdList();
-        ok('指令列表渲染', byId('cmdList').children.length > 0);
+        const rows = findAll(byId('evCmds'), '.cmd-row');
+        ok('指令列表渲染', rows.length > 0, String(rows.length));
 
         // 点第一条指令，打开编辑页
-        const firstRow = byId('cmdList').children[0];
-        firstRow.fire('click');
+        rows[0].fire('click');
         ok('指令编辑页渲染', byId('cmdForm').children.length >= 1);
 
         // 上移/下移不应抛错

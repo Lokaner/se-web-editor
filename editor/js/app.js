@@ -153,12 +153,28 @@
         get: () => $('infoFar').value, set: (v) => ({ far: v })
     });
 
-    // ---- 工具 / 图层 ----
-    $('layerSelect').addEventListener('change', (e) => {
-        state.layer = Number(e.target.value) || 0;
-        MapView.setLayer(state.layer);
-        setStatus(`当前编辑层：${state.layer}`);
-    });
+    // ---- 图层 / 工具 ----
+    // 图层用三个方块数字直接点（0/1/2 对应 layers[0..2]，快捷键 1/2/3）
+    let layerButtons = [];
+    try { layerButtons = Array.from(document.querySelectorAll('.layer-btn')); } catch (e) { layerButtons = []; }
+
+    function setLayer(n) {
+        const isEvents = n === 'events' || n === 'E';
+        const layer = isEvents ? 'events' : Math.max(0, Math.min(2, Number(n) || 0));
+        state.layer = layer;
+        MapView.setLayer(layer);
+        for (const btn of layerButtons) {
+            const v = btn.dataset.layer;
+            btn.classList.toggle('active', isEvents ? v === 'events' : String(layer) === v);
+        }
+        setStatus(isEvents
+            ? '事件层：点一个事件查看/编辑，点空格新建事件（这一层不改图块）'
+            : `当前编辑层：${layer}`);
+    }
+
+    for (const btn of layerButtons) {
+        btn.addEventListener('click', () => setLayer(btn.dataset.layer));
+    }
 
     const toolButtons = {
         brush: $('toolBrush'),
@@ -258,10 +274,9 @@
         }
 
         if (e.key === '1' || e.key === '2' || e.key === '3') {
-            state.layer = Number(e.key) - 1;
-            $('layerSelect').value = String(state.layer);
-            setStatus(`当前编辑层：${state.layer}`);
-        } else if (e.key === 'b' || e.key === 'B') setTool('brush');
+            setLayer(Number(e.key) - 1);
+        } else if (e.key === '4') setLayer('events');
+        else if (e.key === 'b' || e.key === 'B') setTool('brush');
         else if (e.key === 'e' || e.key === 'E') setTool('erase');
         else if (e.key === 'p' || e.key === 'P') setTool('pan');
     });
@@ -868,6 +883,7 @@
     function onPaintCell(cell, mode) {
         const m = state.current;
         if (!m) return;
+        if (state.layer === 'events') return; // 事件层不改图块
 
         const layer = state.layer;
         const idx = cell.y * m.width + cell.x;
@@ -993,7 +1009,7 @@
             cv.width = 256;
             cv.height = 96;
             ctx.clearRect(0, 0, cv.width, cv.height);
-            ctx.fillStyle = '#6b7280';
+            ctx.fillStyle = '#9a9a9a';
             ctx.font = '12px system-ui, sans-serif';
             ctx.fillText('无图集可显示', 12, 28);
             return;
@@ -1009,7 +1025,7 @@
         ctx.clearRect(0, 0, w, h);
 
         // ---- 第一行：8 个自动图块（封面取各自图块左上角 32×32）----
-        ctx.fillStyle = '#2a2f3a';
+        ctx.fillStyle = '#ececec';
         ctx.fillRect(0, 0, w, 32);
         for (let i = 0; i < 8; i++) {
             // 调色板第 i 格对应 id = -(i+2)，即 auto[i+1]
@@ -1018,20 +1034,22 @@
             if (img && window.SeAutoTile) {
                 SeAutoTile.drawCover(ctx, img, x, 0, 32);
             } else {
-                ctx.fillStyle = 'rgba(255,255,255,0.03)';
+                ctx.fillStyle = 'rgba(0,0,0,0.04)';
                 ctx.fillRect(x + 1, 1, 30, 30);
-                ctx.fillStyle = 'rgba(255,255,255,0.28)';
+                ctx.fillStyle = 'rgba(0,0,0,0.32)';
                 ctx.font = '10px system-ui, sans-serif';
                 ctx.fillText('空', x + 10, 20);
             }
-            // 槽位编号（=-2…-9），避免「第几个」的歧义
-            ctx.fillStyle = img ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.5)';
+            // 槽位编号（=-2…-9），避免「第几个」的歧义；深色底片保证深浅图块都能读
+            ctx.fillStyle = 'rgba(0,0,0,0.55)';
+            ctx.fillRect(x + 1, 19, 15, 11);
+            ctx.fillStyle = '#fff';
             ctx.font = '9px system-ui, sans-serif';
             ctx.fillText(String(-2 - i), x + 2, 29);
         }
 
         // 分隔线：自动图块与普通图集不连在一起
-        ctx.strokeStyle = 'rgba(201,138,0,0.75)';
+        ctx.strokeStyle = '#111111';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(0, 32);
@@ -1047,7 +1065,7 @@
         }
 
         // 网格
-        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+        ctx.strokeStyle = 'rgba(0,0,0,0.10)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         for (let x = 0; x <= ts.cols; x++) {
@@ -1060,18 +1078,24 @@
         }
         ctx.stroke();
 
-        // 选中框
+        // 选中框：白色打底 + 黑色描边，深浅图块上都清晰
         if (state.selectedTile < -1) {
             const c = -state.selectedTile - 2;
-            ctx.strokeStyle = '#c98a00';
+            ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(c * 32 + 2, 2, 28, 28);
+            ctx.strokeStyle = '#111111';
             ctx.lineWidth = 2;
-            ctx.strokeRect(c * 32 + 1, 1, 30, 30);
+            ctx.strokeRect(c * 32 + 2, 2, 28, 28);
         } else {
             const c = state.selectedTile % ts.cols;
             const r = Math.floor(state.selectedTile / ts.cols);
-            ctx.strokeStyle = '#4d8dff';
+            ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(c * 32 + 2, 32 + r * 32 + 2, 28, 28);
+            ctx.strokeStyle = '#111111';
             ctx.lineWidth = 2;
-            ctx.strokeRect(c * 32 + 1, 32 + r * 32 + 1, 30, 30);
+            ctx.strokeRect(c * 32 + 2, 32 + r * 32 + 2, 28, 28);
         }
     }
 

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * app.js —— 手机端编辑器主逻辑
  * 结构：地图画布（MobileMap）+ 全屏列表/表单页 + 底部四页签
  * 数据：复用桌面端的加载器（SeLoader / Tileset / Save / CmdSchema / DBModel / SeSerialize）
@@ -30,7 +30,14 @@
         dbKey: null,
         dbIndex: -1,
         refs: {},
-        dirHandle: null
+        dirHandle: null,
+        /* 地图编辑 */
+        layer: 0,          // 0 | 1 | 2 | 'events'
+        tool: 'pan',       // pan | brush | erase | rect | fill
+        brush: 0,          // 当前图块 ID
+        undo: [],          // 每项是一笔的 changes 数组
+        redo: [],
+        newMaps: []        // 本次会话新建、尚未写盘的地图
     };
 
     /* ================= 小工具 ================= */
@@ -81,12 +88,22 @@
         state.dirty = true;
         const dot = $('dirtyDot');
         if (dot) dot.classList.remove('hidden');
+        syncSaveButtons();
     }
 
     function clearDirty() {
         state.dirty = false;
         const dot = $('dirtyDot');
         if (dot) dot.classList.add('hidden');
+        syncSaveButtons();
+    }
+
+    /** 顶栏、事件页、数据库条目页的保存按钮同步状态 */
+    function syncSaveButtons() {
+        for (const b of document.querySelectorAll('.save-btn, #btnSave')) {
+            b.disabled = !state.current || !state.dirty;
+            b.classList.toggle('dirty', state.dirty);
+        }
     }
 
     function setHint(text) {
@@ -122,6 +139,8 @@
 
             state.system = sys;
             state.mapinfos = infos.MapList || [];
+            state.mapinfosRaw = infos;
+            state.mapinfosText = infoText;
             state.tilesets = tsRaw.tilesetList || [];
             state.tsCache.clear();
             state.dbs = {};
@@ -190,9 +209,19 @@
             state.selCmd = -1;
 
             if (!initial) clearDirty();
+            state.undo.length = 0;
+            state.redo.length = 0;
             const sel = $('mapSelect');
             if (sel) sel.value = String(mapId);
-            if (window.MobileMap) MobileMap.setMap(state.current, ts, far);
+            if (window.MobileMap) {
+                MobileMap.setMap(state.current, ts, far);
+                MobileMap.setLayer(state.layer);
+                MobileMap.setTool(state.tool);
+                MobileMap.setBrush(state.brush);
+            }
+            if (window.EvSprite) EvSprite.prepare(state.current, () => { if (window.MobileMap) MobileMap.redraw(); });
+            renderEditBar();
+            renderPalette();
             setHint((info.MapName || '地图') + ' · ' + width + '×' + height + ' · ' + events.length + ' 个事件');
             updateSaveUi();
         } catch (e) {
@@ -226,150 +255,260 @@
 
     function goTab(name) {
         UI.resetScreens();
+        closeDrawer();
         const tabs = document.querySelectorAll('.tabbar .tab');
         for (const t of tabs) t.classList.toggle('active', t.dataset.tab === name);
-        if (name === 'map') return;
-        if (name === 'events') { UI.showScreen('screenEvents'); renderEventList(); }
-        else if (name === 'cmds') { UI.showScreen('screenCmds'); renderCmdList(); }
+        if (name === 'map') {
+            renderEditBar();
+            renderDrawer();
+            return;
+        }
+        if (name === 'events') { UI.showScreen('screenEvents'); renderEvents(); }
         else if (name === 'db') { UI.showScreen('screenDb'); loadAndRenderDbTypes(); }
+        renderDrawer();
     }
 
-    /* ================= 事件列表 / 详情 ================= */
+    /* ================= 事件：右侧抽屉 + sticky 小头 + 二级层 ================= */
 
-    function renderEventList() {
+    const TRIGGER_NAMES = { 0: '交互', 1: '接触', 3: '并行', 4: '自动' };
+    const MOVE_NAMES = ['静止', '徘徊', '追踪', '逃跑', '自定义'];
+    const FREEZE_NAMES = ['不锁', '下', '左', '右', '上'];
+    const GROUP_TITLES = {
+        basic: '基本',
+        trigger: '触发与条件',
+        pass: '通行与动画',
+        move: '自动移动',
+        look: '外观'
+    };
+
+    /** 事件列表（抽屉） */
+    function renderDrawer() {
         const list = $('eventList');
         if (!list) return;
         clear(list);
         const m = state.current;
+        const count = $('evCount');
+        if (count) count.textContent = m ? (m.events.length + ' 个') : '—';
         if (!m) {
-            list.appendChild(el('div', { class: 'page-note', text: '还没有打开地图。先点左上角「打开工程」。' }));
+            list.appendChild(el('div', { class: 'page-note', text: '还没有打开地图。先点左上角「打开」。' }));
             return;
         }
         if (!m.events.length) {
-            list.appendChild(el('div', { class: 'page-note', text: '这张地图还没有事件。点右上角「新建」在中间放一个。' }));
+            list.appendChild(el('div', { class: 'page-note', text: '这张地图还没有事件，点上面的「＋ 新建事件」。' }));
+            return;
         }
         for (const ev of m.events) {
-            const row = el('button', { class: 'row', type: 'button' }, [
+            const thumb = el('canvas', { class: 'row-thumb', width: 28, height: 28 });
+            const row = el('button', { class: 'row' + (ev.id === state.selEventId ? ' on' : ''), type: 'button' }, [
+                thumb,
                 el('span', { class: 'tag', text: '#' + ev.id }),
                 el('span', { class: 'grow' }, [
                     el('div', { class: 'name', text: ev.name }),
-                    el('div', { class: 'meta', text: '(' + ev.x + ', ' + ev.y + ') · ' + (ev.pages.length) + ' 页' })
+                    el('div', { class: 'meta', text: '(' + ev.x + ', ' + ev.y + ') · ' + ev.pages.length + ' 页' })
                 ]),
                 el('span', { class: 'chev', text: '›' })
             ]);
-            row.addEventListener('click', () => openEvent(ev.id));
+            row.addEventListener('click', () => { openEvent(ev.id); closeDrawer(); });
             list.appendChild(row);
+            if (window.EvSprite) EvSprite.thumb(thumb, ev);
         }
+    }
+
+    function openDrawer() {
+        const d = $('eventDrawer');
+        const s = $('drawerScrim');
+        if (!d) return;
+        renderDrawer();
+        d.classList.add('open');
+        d.setAttribute('aria-hidden', 'false');
+        if (s) s.classList.remove('hidden');
+    }
+
+    function closeDrawer() {
+        const d = $('eventDrawer');
+        const s = $('drawerScrim');
+        if (d) { d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }
+        if (s) s.classList.add('hidden');
+    }
+
+    function drawerOpen() {
+        const d = $('eventDrawer');
+        return !!(d && d.classList.contains('open'));
     }
 
     function openEvent(id) {
         state.selEventId = id;
         state.selPage = 0;
         state.selCmd = -1;
-        const ev = currentEvent();
-        if (!ev) return;
+        if (!currentEvent()) return;
         if (window.MobileMap) MobileMap.setSelected(id);
-        UI.showScreen('screenEvent');
-        renderEventForm();
+        UI.resetScreens();
+        UI.showScreen('screenEvents');
+        renderEvents();
     }
 
-    function renderEventForm() {
-        const ev = currentEvent();
-        const box = $('eventForm');
+    function renderEvents() {
+        renderEventHead();
+        renderCmdList();
+        renderDrawer();
+    }
+
+    /** 小头里二级入口的当前值 */
+    function groupCells(ev, pg) {
+        return [
+            ['basic', '基本', '(' + ev.x + ',' + ev.y + ')'],
+            ['trigger', '触发', TRIGGER_NAMES[pg.Execute ?? 0] || ('方式 ' + pg.Execute)],
+            ['pass', '通行动画', (pg.Pass === 1 ? '可走' : '阻挡') + ' · ' + ((pg.run === 1 || pg.idle === 1) ? '动' : '静')],
+            ['move', '移动', MOVE_NAMES[pg.MoveType] || (pg.MoveType ? ('类型 ' + pg.MoveType) : '静止')],
+            ['look', '外观', '#' + (pg.HeadIndex ?? 0)]
+        ];
+    }
+
+    function renderEventHead() {
+        const box = $('evHead');
         if (!box) return;
         clear(box);
-        if (!ev) return;
-        $('eventTitle').textContent = ev.name || ('事件 ' + ev.id);
-
-        // 页签
-        const tabs = el('div', { class: 'page-tabs' });
-        for (let i = 0; i < ev.pages.length; i++) {
-            const t = el('button', { class: 'page-tab' + (i === state.selPage ? ' active' : ''), type: 'button', text: '页 ' + (i + 1) });
-            t.addEventListener('click', () => { state.selPage = i; renderEventForm(); });
-            tabs.appendChild(t);
+        const ev = currentEvent();
+        const count = $('evCount');
+        if (count) count.textContent = state.current ? (state.current.events.length + ' 个') : '—';
+        if (!ev) {
+            box.appendChild(el('div', { class: 'ev-empty', text: '点右上角「＋」从列表里挑事件，或新建一个。' }));
+            return;
         }
-        const add = el('button', { class: 'page-tab add', type: 'button', text: '+ 页' });
+        const nameBtn = el('button', { class: 'ev-name', type: 'button', text: ev.name || ('事件 ' + ev.id), title: '改名 / 坐标' });
+        nameBtn.addEventListener('click', () => openGroup('basic'));
+        box.appendChild(el('div', { class: 'ev-title' }, [
+            nameBtn,
+            el('span', { class: 'tag', text: '#' + ev.id }),
+            el('span', { class: 'ev-pos', text: '(' + ev.x + ',' + ev.y + ') · ' + ev.pages.length + ' 页' })
+        ]));
+
+        const tabs = el('div', { class: 'page-tabs' });
+        ev.pages.forEach((page, i) => {
+            const t = el('button', { class: 'page-tab' + (i === state.selPage ? ' active' : ''), type: 'button', text: '页 ' + (i + 1) });
+            t.addEventListener('click', () => { state.selPage = i; state.selCmd = -1; renderEvents(); });
+            tabs.appendChild(t);
+        });
+        const add = el('button', { class: 'page-tab add', type: 'button', text: '＋页' });
         add.addEventListener('click', () => {
             ev.pages.push(defaultPage());
             state.selPage = ev.pages.length - 1;
             markDirty();
-            renderEventForm();
+            renderEvents();
         });
         tabs.appendChild(add);
         if (ev.pages.length > 1) {
-            const del = el('button', { class: 'page-tab', type: 'button', text: '删页' });
-            del.addEventListener('click', () => {
+            const rm = el('button', { class: 'page-tab', type: 'button', text: '删页' });
+            rm.addEventListener('click', () => {
                 if (!confirm('删除第 ' + (state.selPage + 1) + ' 页？')) return;
                 ev.pages.splice(state.selPage, 1);
                 state.selPage = Math.max(0, Math.min(state.selPage, ev.pages.length - 1));
                 markDirty();
-                renderEventForm();
+                renderEvents();
             });
-            tabs.appendChild(del);
+            tabs.appendChild(rm);
         }
         box.appendChild(tabs);
 
         const pg = ev.pages[state.selPage];
         if (!pg) return;
+        const grid = el('div', { class: 'gbtns' });
+        for (const [key, label, value] of groupCells(ev, pg)) {
+            const b = el('button', { class: 'gbtn', type: 'button' }, [
+                el('b', { text: value }),
+                el('span', { text: label })
+            ]);
+            b.addEventListener('click', () => openGroup(key));
+            grid.appendChild(b);
+        }
+        box.appendChild(grid);
+    }
 
-        const body = el('div', { style: 'padding-top:4px' });
+    /* ---- 二级层：只放一组属性 ---- */
 
-        // 名称与坐标（事件级）
-        body.appendChild(UI.group('基本', true, [
-            UI.field('名字', UI.text(ev.name, (v) => { ev.name = v; markDirty(); renderEventList(); })),
-            el('div', { class: 'field' }, [
-                el('label', { text: '坐标' }),
-                el('div', { class: 'control', style: 'display:flex;gap:8px' }, [
-                    UI.num(ev.x, (v) => { ev.x = Math.max(0, Math.min(state.current.width - 1, v)); markDirty(); if (window.MobileMap) MobileMap.redraw(); }, { min: 0 }),
-                    UI.num(ev.y, (v) => { ev.y = Math.max(0, Math.min(state.current.height - 1, v)); markDirty(); if (window.MobileMap) MobileMap.redraw(); }, { min: 0 })
-                ])
-            ])
-        ]));
+    function openGroup(key) {
+        state.groupKey = key;
+        UI.showScreen('screenEvGroup');
+        renderEvGroup();
+    }
 
-        body.appendChild(UI.group('触发与条件', true, [
-            UI.field('触发方式', UI.select([
+    function renderEvGroup() {
+        const box = $('evGroupBody');
+        if (!box) return;
+        clear(box);
+        const ev = currentEvent();
+        const pg = currentPage();
+        if (!ev || !pg) { UI.backScreen(); return; }
+        const key = state.groupKey || 'trigger';
+        const title = GROUP_TITLES[key] || '属性';
+        $('evGroupTitle').textContent = title;
+
+        /** 改完就把小头和抽屉一起刷新，保证摘要是最新的 */
+        const touched = () => {
+            markDirty();
+            renderEventHead();
+            renderDrawer();
+        };
+
+        const nodes = [];
+        let lookCanvas = null;
+        if (key === 'basic') {
+            nodes.push(UI.field('名字', UI.text(ev.name, (v) => { ev.name = v; touched(); })));
+            nodes.push(UI.field('X', UI.num(ev.x, (v) => {
+                ev.x = Math.max(0, Math.min(state.current.width - 1, v));
+                touched();
+                if (window.MobileMap) MobileMap.redraw();
+            }, { min: 0 })));
+            nodes.push(UI.field('Y', UI.num(ev.y, (v) => {
+                ev.y = Math.max(0, Math.min(state.current.height - 1, v));
+                touched();
+                if (window.MobileMap) MobileMap.redraw();
+            }, { min: 0 })));
+        } else if (key === 'trigger') {
+            nodes.push(UI.field('触发方式', UI.select([
                 [0, '交互（按 A）'], [1, '接触'], [3, '并行'], [4, '自动']
-            ], pg.Execute ?? 0, (v) => { pg.Execute = Number(v); markDirty(); })),
-            UI.field('条件开关', switchSelect(pg.TriggerSwitch, (v) => { pg.TriggerSwitch = v; markDirty(); })),
-            UI.field('条件变量', varSelect(pg.TriggerVarate, (v) => { pg.TriggerVarate = v; markDirty(); })),
-            UI.field('阈值', UI.num(pg.Value ?? 0, (v) => { pg.Value = v; markDirty(); })),
-            UI.field('独立开关', UI.select([
+            ], pg.Execute ?? 0, (v) => { pg.Execute = Number(v); touched(); })));
+            nodes.push(UI.field('条件开关', switchSelect(pg.TriggerSwitch, (v) => { pg.TriggerSwitch = v; touched(); })));
+            nodes.push(UI.field('条件变量', varSelect(pg.TriggerVarate, (v) => { pg.TriggerVarate = v; touched(); })));
+            nodes.push(UI.field('阈值', UI.num(pg.Value ?? 0, (v) => { pg.Value = v; touched(); })));
+            nodes.push(UI.field('独立开关', UI.select([
                 [-1, '不启用'], [0, 'A'], [1, 'B'], [2, 'C'], [3, 'D']
-            ], pg.TriggerInward ?? -1, (v) => { pg.TriggerInward = Number(v); markDirty(); }))
-        ]));
+            ], pg.TriggerInward ?? -1, (v) => { pg.TriggerInward = Number(v); touched(); })));
+        } else if (key === 'pass' || key === 'anim') {
+            // 阻挡（通行）和自动动画合成一组：都是「这一格怎么站/怎么动」
+            state.groupKey = 'pass';
+            nodes.push(UI.field('可通过', UI.check(pg.Pass === 1, (v) => { pg.Pass = v ? 1 : 0; touched(); })));
+            nodes.push(UI.field('锁定朝向', UI.select(FREEZE_NAMES.map((n, i) => [i, n]), pg.FreezeDir ?? 0,
+                (v) => { pg.FreezeDir = Number(v); touched(); })));
+            nodes.push(UI.field('顶层显示', UI.check(pg.TopLayer === 1, (v) => { pg.TopLayer = v ? 1 : 0; touched(); })));
+            nodes.push(UI.field('移动动画', UI.check(pg.run === 1, (v) => { pg.run = v ? 1 : 0; touched(); })));
+            nodes.push(UI.field('待机动画', UI.check(pg.idle === 1, (v) => { pg.idle = v ? 1 : 0; touched(); })));
+        } else if (key === 'move') {
+            nodes.push(UI.field('类型', UI.select(MOVE_NAMES.map((n, i) => [i, i + ' ' + n]), Math.min(pg.MoveType ?? 0, 4),
+                (v) => { pg.MoveType = Number(v); touched(); })));
+            nodes.push(UI.field('速度', UI.num(pg.MoveSpeed ?? 2, (v) => { pg.MoveSpeed = v; touched(); }, { min: 0 })));
+            nodes.push(UI.field('频率', UI.num(pg.MoveFrequency ?? 2, (v) => { pg.MoveFrequency = v; touched(); }, { min: 0 })));
+        } else if (key === 'look') {
+            // 行走图预览：小画布先建好，等挂进页面再画（没连上时 EvSprite 不补画）
+            lookCanvas = el('canvas', { class: 'sprite-preview', width: 64, height: 64 });
+            const repaint = () => { if (window.EvSprite) EvSprite.thumb(lookCanvas, ev); };
+            nodes.push(el('div', { class: 'sprite-box', title: '事件第一页的行走图预览' }, [lookCanvas]));
+            nodes.push(UI.field('帧号', UI.num(pg.HeadIndex ?? 0, (v) => { pg.HeadIndex = v; repaint(); touched(); }, { min: 0 })));
+            nodes.push(UI.field('行走图', UI.text(pg.HeadPath, (v) => { pg.HeadPath = v; repaint(); touched(); }, 'image/character 下的文件名')));
+        }
+        // 二级层是「只装这一组」的整屏页，标题已经在返回条上，
+        // 不再套一层可折叠分组（否则唯一的正文还能被折叠起来）
+        if (nodes.length) box.appendChild(el('div', { class: 'sheet-fields' }, nodes));
 
-        body.appendChild(UI.group('通行与显示', true, [
-            UI.field('可通过', UI.check(pg.Pass === 1, (v) => { pg.Pass = v ? 1 : 0; markDirty(); })),
-            UI.field('锁定朝向', UI.select([[0, '不锁'], [1, '下'], [2, '左'], [3, '右'], [4, '上']], pg.FreezeDir ?? 0, (v) => { pg.FreezeDir = Number(v); markDirty(); })),
-            UI.field('顶层显示', UI.check(pg.TopLayer === 1, (v) => { pg.TopLayer = v ? 1 : 0; markDirty(); }))
-        ]));
+        // 画布要连上 DOM 之后再画（EvSprite 会跳过还没挂载的画布）
+        if (lookCanvas && window.EvSprite) EvSprite.thumb(lookCanvas, ev);
 
-        body.appendChild(UI.group('动画', false, [
-            UI.field('移动动画', UI.check(pg.run === 1, (v) => { pg.run = v ? 1 : 0; markDirty(); })),
-            UI.field('待机动画', UI.check(pg.idle === 1, (v) => { pg.idle = v ? 1 : 0; markDirty(); }))
-        ]));
-
-        body.appendChild(UI.group('自动移动', false, [
-            UI.field('类型', UI.num(pg.MoveType ?? 0, (v) => { pg.MoveType = v; markDirty(); })),
-            UI.field('速度', UI.num(pg.MoveSpeed ?? 2, (v) => { pg.MoveSpeed = v; markDirty(); })),
-            UI.field('频率', UI.num(pg.MoveFrequency ?? 2, (v) => { pg.MoveFrequency = v; markDirty(); }))
-        ]));
-
-        body.appendChild(UI.group('外观', false, [
-            UI.field('行走图编号', UI.num(pg.HeadIndex ?? 0, (v) => { pg.HeadIndex = v; markDirty(); })),
-            UI.field('行走图文件', UI.text(pg.HeadPath, (v) => { pg.HeadPath = v; markDirty(); }, 'image/character 下的文件名'))
-        ]));
-
-        const cmdBtn = el('button', { class: 'btn primary', type: 'button', style: 'width:100%;margin:4px 0 24px' },
-            ['编辑这一页的指令（' + ((pg.CommandList || []).length) + ' 条）']);
-        cmdBtn.addEventListener('click', () => {
-            state.selCmd = -1;
-            UI.showScreen('screenCmds');
-            renderCmdList();
-        });
-        body.appendChild(cmdBtn);
-
-        box.appendChild(body);
+        if (key === 'basic') {
+            const del = el('button', { class: 'btn block', type: 'button', style: 'margin-top:10px;color:#8a1f1f' }, ['删除这个事件']);
+            del.addEventListener('click', deleteEvent);
+            box.appendChild(del);
+            box.appendChild(el('div', { class: 'page-note', text: '改完直接返回即可，改动会随「保存」写回工程。' }));
+        }
     }
 
     function switchSelect(value, onChange) {
@@ -386,51 +525,55 @@
         return UI.select(opts, value ?? -1, (v) => onChange(Number(v)));
     }
 
-    /* ================= 指令 ================= */
+    /* ================= 指令（挂在事件板块下半） ================= */
 
     function renderCmdList() {
-        const list = $('cmdList');
-        const intro = $('cmdIntro');
+        const list = $('evCmds');
         if (!list) return;
         clear(list);
         const ev = currentEvent();
         const pg = currentPage();
         if (!ev || !pg) {
-            if (intro) {
-                intro.className = 'page-note';
-                intro.textContent = '先在「事件」里选中一个事件页，再回来编辑指令。';
-            }
-            if (window.__MOBILE_TEST__) return;
+            const box = $('cmdAddBox');
+            if (box) box.classList.add('hidden');
+            list.appendChild(el('div', { class: 'page-note', text: '先在右上角「＋」里选一个事件。' }));
             return;
-        }
-        if (intro) {
-            intro.className = 'page-note';
-            intro.textContent = ev.name + ' · 第 ' + (state.selPage + 1) + ' 页 · 共 ' + (pg.CommandList || []).length + ' 条';
         }
         const cmds = pg.CommandList || (pg.CommandList = []);
+
+        const head = el('div', { class: 'cmd-head' }, [
+            el('span', { class: 'cmd-head-title', text: '指令 · ' + (state.selPage + 1) + '/' + ev.pages.length + ' 页 · ' + cmds.length + ' 条' })
+        ]);
+        const addToggle = el('button', { class: 'btn', type: 'button', text: '＋ 指令' });
+        addToggle.addEventListener('click', toggleCmdAdd);
+        head.appendChild(addToggle);
+        list.appendChild(head);
+
         if (!cmds.length) {
-            list.appendChild(el('div', { class: 'page-note', text: '这一页还没有指令。点右上角「插入」。' }));
-            return;
-        }
-        for (let i = 0; i < cmds.length; i++) {
-            const cmd = cmds[i];
-            const def = window.CmdSchema && CmdSchema.get ? CmdSchema.get(cmd.type) : null;
-            const cn = def ? (def.cn || cmd.type) : cmd.type.replace(/Model$/, '');
-            const summary = (window.CmdSchema && CmdSchema.summary) ? (safeSummary(cmd) || '') : '';
-            const layer = cmd.layer || 0;
-            const isElse = cmd.type === 'ElseModel';
-            const row = el('button', {
-                class: 'cmd-row' + (def && def.block ? ' block' : '') + (isElse ? ' else' : ''),
-                type: 'button'
-            }, [
-                el('span', { class: 'bar' }, [layer ? el('span', { class: 'indent' }) : null, String(layer)]),
-                el('span', { class: 'txt' }, [
-                    el('span', { class: 'type', text: cn }),
-                    summary
-                ])
-            ]);
-            row.addEventListener('click', () => openCmd(i));
-            list.appendChild(row);
+            list.appendChild(el('div', { class: 'cmd-empty', text: '这一页还没有指令，点「＋ 指令」插入。' }));
+        } else {
+            const box2 = el('div', { class: 'cmd-list' });
+            for (let i = 0; i < cmds.length; i++) {
+                const cmd = cmds[i];
+                const def = window.CmdSchema && CmdSchema.get ? CmdSchema.get(cmd.type) : null;
+                const cn = def ? (def.cn || cmd.type) : cmd.type.replace(/Model$/, '');
+                const summary = (window.CmdSchema && CmdSchema.summary) ? (safeSummary(cmd) || '') : '';
+                const layer = cmd.layer || 0;
+                const isElse = cmd.type === 'ElseModel';
+                const row = el('button', {
+                    class: 'cmd-row' + (def && def.block ? ' block' : '') + (isElse ? ' else' : ''),
+                    type: 'button'
+                }, [
+                    el('span', { class: 'bar-lv', text: String(layer) }),
+                    el('span', { class: 'txt' }, [
+                        el('span', { class: 'type', text: cn }),
+                        el('span', { class: 'sum', text: summary || '（无参数）' })
+                    ])
+                ]);
+                row.addEventListener('click', () => openCmd(i));
+                box2.appendChild(row);
+            }
+            list.appendChild(box2);
         }
     }
 
@@ -914,11 +1057,19 @@
                 if (r.changed) files.push({ path: entry.path, text: r.text, backupText: entry.rawText });
             } catch (e) { /* 忽略单个库失败 */ }
         }
+        if (state.newMaps.length && state.mapinfosRaw) {
+            const raw = { ...state.mapinfosRaw, MapList: state.mapinfos };
+            files.push({
+                path: 'data/mapinfos.json',
+                text: JSON.stringify(raw, null, 2) + '\n',
+                backupText: state.mapinfosText
+            });
+        }
         return files;
     }
 
     async function saveNow() {
-        if (!state.current) { toast('还没有打开地图', true); return; }
+        if (!state.current && !state.newMaps.length) { toast('还没有打开地图', true); return; }
         const files = collectFiles();
         if (!files.length) { toast('没有需要保存的修改'); return; }
         try {
@@ -944,6 +1095,11 @@
 
     function afterSave(files) {
         for (const f of files) {
+            if (f.path === 'data/mapinfos.json') {
+                state.mapinfosText = f.text;
+                state.newMaps.length = 0;
+                continue;
+            }
             if (state.current && f.path === state.current.path) {
                 state.current.rawText = f.text;
                 try { state.current.raw = JSON.parse(f.text); } catch (e) { /* ignore */ }
@@ -961,15 +1117,314 @@
     }
 
     function updateSaveUi() {
-        const btn = $('btnSave');
-        if (btn) btn.disabled = !state.current;
+        syncSaveButtons();
     }
+
+    /* ================= 地图编辑：图层 / 工具 / 调色板 / 撤销 ================= */
+
+    const TOOL_NAMES = { pan: '平移', brush: '画笔', erase: '橡皮', rect: '矩形', fill: '填充' };
+    const PAL = 44;      // 调色板每格 CSS px
+    const PAL_PAD = 4;
+    const PAL_INNER = PAL - 12;
+
+    function currentTileset() {
+        const m = state.current;
+        return m ? (state.tsCache.get(m.tilesetId) || null) : null;
+    }
+
+    function setLayer(layer) {
+        state.layer = layer;
+        if (window.MobileMap) MobileMap.setLayer(layer);
+        renderEditBar();
+        setHint(layer === 'events' ? '事件层 E：点事件格打开，空格子可新建' : ('图层 ' + layer + ' · ' + (TOOL_NAMES[state.tool] || '')));
+    }
+
+    function setTool(tool) {
+        state.tool = tool;
+        if (window.MobileMap) MobileMap.setTool(tool);
+        renderEditBar();
+    }
+
+    function setBrush(id) {
+        state.brush = id;
+        if (window.MobileMap) MobileMap.setBrush(id);
+        if (state.tool !== 'brush' && state.tool !== 'rect' && state.tool !== 'fill') setTool('brush');
+        renderPalette();
+        renderEditBar();
+    }
+
+    function renderEditBar() {
+        const layer = state.layer;
+        for (const b of document.querySelectorAll('.layer-btn')) {
+            b.classList.toggle('active', String(b.dataset.layer) === String(layer));
+        }
+        const events = layer === 'events';
+        for (const b of document.querySelectorAll('[data-tool]')) {
+            b.classList.toggle('active', b.dataset.tool === state.tool && !events);
+            b.disabled = events && b.dataset.tool !== 'pan';
+        }
+        const und = $('btnUndo'), red = $('btnRedo');
+        if (und) und.disabled = !state.undo.length;
+        if (red) red.disabled = !state.redo.length;
+        const wrap = $('paletteWrap');
+        if (wrap) wrap.classList.toggle('hidden', events);
+    }
+
+    function paletteItems() {
+        const ts = currentTileset();
+        const items = [];
+        if (!ts) return items;
+        for (let i = 1; i < 9; i++) {
+            if (ts.autos && ts.autos[i]) items.push({ id: -1 - i, auto: i });
+        }
+        if (ts.img) {
+            const n = (ts.cols || 0) * (ts.rows || 0);
+            for (let i = 0; i < n; i++) items.push({ id: i });
+        }
+        return items;
+    }
+
+    /** 把图集里的一块画到 (x,y,size) */
+    function drawTileSwatch(ctx, ts, tileId, x, y, size) {
+        if (!ts.img) return;
+        const cols = ts.cols || 1;
+        const tw = ts.img.width / cols;
+        const th = ts.img.height / (ts.rows || 1);
+        const col = tileId % cols;
+        const row = Math.floor(tileId / cols);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(ts.img, col * tw, row * th, tw, th, x, y, size, size);
+    }
+
+    function renderPalette() {
+        const cv = $('paletteCanvas');
+        const wrap = $('paletteWrap');
+        if (!cv || !wrap) return;
+        const items = paletteItems();
+        const w = Math.max(wrap.clientWidth || 320, items.length * PAL);
+        const hgt = PAL;
+        const dpr = window.devicePixelRatio || 1;
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(hgt * dpr);
+        cv.style.width = w + 'px';
+        cv.style.height = hgt + 'px';
+        const ctx = cv.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, hgt);
+        const ts = currentTileset();
+        items.forEach((it, i) => {
+            const x = i * PAL + PAL_PAD;
+            const y = 6;
+            const sel = it.id === state.brush;
+            if (it.auto) {
+                if (ts && window.SeAutoTile) SeAutoTile.drawCover(ctx, ts.autos[it.auto], x, y, PAL_INNER);
+            } else {
+                drawTileSwatch(ctx, ts, it.id, x, y, PAL_INNER);
+            }
+            ctx.strokeStyle = sel ? '#111' : '#e3e3e3';
+            ctx.lineWidth = sel ? 2 : 1;
+            ctx.strokeRect(x + 0.5, y + 0.5, PAL_INNER - 1, PAL_INNER - 1);
+        });
+        cv.dataset.count = String(items.length);
+    }
+
+    function paletteTap(ev) {
+        const cv = $('paletteCanvas');
+        if (!cv) return;
+        const rect = cv.getBoundingClientRect();
+        const x = ev.clientX - rect.left;
+        const items = paletteItems();
+        const i = Math.floor(x / PAL);
+        if (i < 0 || i >= items.length) return;
+        setBrush(items[i].id);
+        toast(items[i].auto ? ('自动图块 A' + items[i].auto) : ('图块 #' + items[i].id));
+    }
+
+    /** 一笔画完：记进撤销栈 */
+    function pushUndo(changes) {
+        if (!changes || !changes.length) return;
+        state.undo.push(changes);
+        if (state.undo.length > 80) state.undo.shift();
+        state.redo.length = 0;
+        markDirty();
+        renderEditBar();
+    }
+
+    function replay(changes, useOld) {
+        const m = state.current;
+        if (!m) return;
+        for (const c of changes) {
+            const arr = m.layers[c.layer];
+            if (arr) arr[c.idx] = useOld ? c.old : c.nv;
+        }
+        if (window.MobileMap) MobileMap.redraw();
+    }
+
+    function undo() {
+        const cs = state.undo.pop();
+        if (!cs) return;
+        replay(cs, true);
+        state.redo.push(cs);
+        markDirty();
+        renderEditBar();
+    }
+
+    function redo() {
+        const cs = state.redo.pop();
+        if (!cs) return;
+        replay(cs, false);
+        state.undo.push(cs);
+        markDirty();
+        renderEditBar();
+    }
+
+    /* ================= 更多菜单 ================= */
+
+    function openMenu() {
+        UI.showScreen('screenMenu');
+    }
+
+    function renderNewMapForm() {
+        const box = $('newMapForm');
+        if (!box) return;
+        clear(box);
+        const info = state.current;
+        const fields = {
+            name: info ? (info.name || '') + ' 副本' : '新地图',
+            width: info ? info.width : 20,
+            height: info ? info.height : 15,
+            tilesetId: info ? info.tilesetId : (state.tilesets[0] && state.tilesets[0].id) || 0,
+            music: '',
+            env: '',
+            far: ''
+        };
+        state.newMapDraft = fields;
+        box.appendChild(UI.field('名称', UI.text(fields.name, (v) => { fields.name = v; })));
+        box.appendChild(UI.field('宽', UI.num(fields.width, (v) => { fields.width = v; }, { min: 1, max: 500 })));
+        box.appendChild(UI.field('高', UI.num(fields.height, (v) => { fields.height = v; }, { min: 1, max: 500 })));
+        const tsOpts = state.tilesets.map((t) => [String(t.id), t.name || ('图块组 ' + t.id)]);
+        box.appendChild(UI.field('图块组', UI.select(tsOpts, String(fields.tilesetId), (v) => { fields.tilesetId = Number(v); })));
+        box.appendChild(UI.field('背景音乐', UI.text(fields.music, (v) => { fields.music = v; }, 'audio/BGM 里的文件名')));
+        box.appendChild(UI.field('环境音', UI.text(fields.env, (v) => { fields.env = v; }, 'audio/ENV 里的文件名')));
+        box.appendChild(UI.field('远景', UI.text(fields.far, (v) => { fields.far = v; }, 'image/parallax 里的图片')));
+        box.appendChild(el('div', { class: 'field-hint', text: '创建后立即切到新地图，保存时写入 data/ 与 mapinfos.json。' }));
+    }
+
+    function nextMapId() {
+        let id = 1;
+        for (const m of state.mapinfos) id = Math.max(id, Number(m.MapID) + 1);
+        return id;
+    }
+
+    async function createMap() {
+        const f = state.newMapDraft;
+        if (!f || !state.mapinfosRaw) { toast('先打开工程', true); return; }
+        const id = nextMapId();
+        const path = 'data/map' + id + '.json';
+        const width = Math.max(1, Math.round(f.width));
+        const height = Math.max(1, Math.round(f.height));
+        const total = width * height;
+        const map = {
+            MapID: id,
+            Width: width,
+            Height: height,
+            TileID: f.tilesetId,
+            md: [new Int32Array(total).fill(-1), new Int32Array(total).fill(-1), new Int32Array(total).fill(-1)],
+            MapEventList: [],
+            path
+        };
+        if (f.music) map.music = f.music;
+        if (f.env) map.env = f.env;
+        if (f.far) map.FarImg = f.far;
+
+        state.mapinfos.push({ MapID: id, MapName: f.name || ('地图 ' + id), MapPath: 'map' + id + '.json' });
+        state.newMaps.push(map);
+        fillMapSelect();
+        await loadMap(id, false);
+        markDirty();
+        toast('新地图 #' + id + ' 已加入，保存时写盘');
+    }
+
+    function renderMapInfoForm() {
+        const box = $('mapInfoForm');
+        const m = state.current;
+        if (!box) return;
+        clear(box);
+        if (!m) { box.appendChild(el('div', { class: 'field-hint', text: '先打开地图' })); return; }
+        const raw = m.raw || {};
+        const tsOpts = state.tilesets.map((t) => [String(t.id), t.name || ('图块组 ' + t.id)]);
+        box.appendChild(UI.field('名称', UI.text(m.name, (v) => { m.name = v; const info = state.mapinfos.find((x) => x.MapID === m.id); if (info) info.MapName = v; markDirty(); })));
+        box.appendChild(UI.field('尺寸', el('span', { class: 'kv-val mono', text: m.width + ' × ' + m.height })));
+        box.appendChild(UI.field('图块组', UI.select(tsOpts, String(m.tilesetId), async (v) => {
+            m.tilesetId = Number(v);
+            raw.TileID = m.tilesetId;
+            const ts = await getTileset(m.tilesetId);
+            if (window.MobileMap) MobileMap.setTileset(ts);
+            state.brush = 0;
+            if (window.MobileMap) MobileMap.setBrush(0);
+            renderPalette();
+            markDirty();
+        })));
+        box.appendChild(UI.field('背景音乐', UI.text(raw.music || '', (v) => { raw.music = v; markDirty(); }, 'audio/BGM 里的文件名')));
+        box.appendChild(UI.field('环境音', UI.text(raw.env || '', (v) => { raw.env = v; markDirty(); }, 'audio/ENV 里的文件名')));
+        box.appendChild(UI.field('远景', UI.text(raw.FarImg || '', async (v) => {
+            raw.FarImg = v;
+            markDirty();
+            const far = await loadFar(v);
+            if (window.MobileMap) MobileMap.setFar(far);
+        }, 'image/parallax 里的图片')));
+        box.appendChild(el('div', { class: 'field-hint', text: '改动会随「保存」写回地图文件。' }));
+    }
+
+    /* ================= 试玩桥（editor/js/play.js 用） ================= */
+
+    function pickStartCell(m) {
+        const chosen = m.events.find((e) => e.id === state.selEventId);
+        if (chosen) return { x: chosen.x, y: chosen.y, event: chosen };
+        const startId = state.system && state.system.StartEventID;
+        if (startId) {
+            const ev = m.events.find((e) => e.id === startId);
+            if (ev) return { x: ev.x, y: ev.y, event: ev };
+        }
+        return { x: Math.floor(m.width / 2), y: Math.floor(m.height / 2), event: null };
+    }
+
+    window.EditorBridge = {
+        getPlayContext() {
+            const m = state.current;
+            if (!m) return null;
+            const cell = pickStartCell(m);
+            // SeMap.loadData 吃的是编辑器内存里的地图对象（小写字段 + Int32Array 图层）
+            const farImage = (m.raw && m.raw.FarImg) || '';
+            return {
+                map: {
+                    id: m.id,
+                    name: m.name,
+                    width: m.width,
+                    height: m.height,
+                    tilesetId: m.tilesetId,
+                    farImage: farImage,
+                    layers: m.layers,
+                    events: m.events,
+                    raw: m.raw
+                },
+                x: cell.x,
+                y: cell.y,
+                mapName: m.name
+            };
+        },
+        isDirty: () => state.dirty
+    };
 
     /* ================= 绑定 / 启动 ================= */
 
     function bind() {
         $('btnOpen') && $('btnOpen').addEventListener('click', openProject);
         $('btnSave') && $('btnSave').addEventListener('click', saveNow);
+        for (const id of ['btnEvSave', 'btnDbItemSave', 'btnCmdSave']) {
+            const b = $(id);
+            if (b) b.addEventListener('click', saveNow);
+        }
         $('mapSelect') && $('mapSelect').addEventListener('change', (e) => {
             const id = Number(e.target.value);
             if (state.dirty && !confirm('当前地图有未保存的修改，切换会丢失。继续？')) {
@@ -988,9 +1443,12 @@
         for (const b of document.querySelectorAll('[data-back]')) {
             b.addEventListener('click', () => UI.backScreen());
         }
+        $('btnEventList') && $('btnEventList').addEventListener('click', () => {
+            if (drawerOpen()) closeDrawer(); else openDrawer();
+        });
+        $('btnDrawerClose') && $('btnDrawerClose').addEventListener('click', closeDrawer);
+        $('drawerScrim') && $('drawerScrim').addEventListener('click', closeDrawer);
         $('btnEventAdd') && $('btnEventAdd').addEventListener('click', addEvent);
-        $('btnEventDel') && $('btnEventDel').addEventListener('click', deleteEvent);
-        $('btnCmdAddToggle') && $('btnCmdAddToggle').addEventListener('click', toggleCmdAdd);
         $('btnCmdInsert') && $('btnCmdInsert').addEventListener('click', insertCommand);
         $('btnCmdDel') && $('btnCmdDel').addEventListener('click', deleteCommand);
         $('btnCmdUp') && $('btnCmdUp').addEventListener('click', () => moveCommand(-1));
@@ -998,28 +1456,70 @@
         $('btnDbAdd') && $('btnDbAdd').addEventListener('click', addDbItem);
         $('btnDbDel') && $('btnDbDel').addEventListener('click', deleteDbItem);
 
+        /* 地图编辑 */
+        for (const b of document.querySelectorAll('.layer-btn')) {
+            b.addEventListener('click', () => setLayer(b.dataset.layer === 'events' ? 'events' : Number(b.dataset.layer)));
+        }
+        for (const b of document.querySelectorAll('[data-tool]')) {
+            b.addEventListener('click', () => setTool(b.dataset.tool));
+        }
+        $('btnUndo') && $('btnUndo').addEventListener('click', undo);
+        $('btnRedo') && $('btnRedo').addEventListener('click', redo);
+        const pal = $('paletteCanvas');
+        if (pal) {
+            pal.addEventListener('pointerdown', paletteTap);
+        }
+        window.addEventListener('resize', () => {
+            if (state.layer !== 'events') renderPalette();
+        });
+
+        /* 更多菜单 */
+        $('btnMenu') && $('btnMenu').addEventListener('click', openMenu);
+        $('btnNewMap') && $('btnNewMap').addEventListener('click', () => { UI.backScreen(); UI.showScreen('screenNewMap'); renderNewMapForm(); });
+        $('btnMapInfo') && $('btnMapInfo').addEventListener('click', () => { UI.backScreen(); UI.showScreen('screenMapInfo'); renderMapInfoForm(); });
+        $('btnExport') && $('btnExport').addEventListener('click', () => {
+            UI.backScreen();
+            const files = collectFiles();
+            if (!files.length) { toast('没有需要导出的改动'); return; }
+            try {
+                Save.downloadFiles(files, 'seweb-export');
+                toast('已导出 ' + files.length + ' 个文件');
+            } catch (e) {
+                toast('导出失败：' + e.message, true);
+            }
+        });
+        $('btnNewMapCreate') && $('btnNewMapCreate').addEventListener('click', createMap);
+        $('btnMapInfoSave') && $('btnMapInfoSave').addEventListener('click', () => { toast('改动已记下，点右上「保存」写盘'); });
+
+        /* 试玩：由 editor/js/play.js 自己绑 #btnPlay */
+
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') UI.backScreen();
         });
     }
 
-    function addEvent() {
+    function addEvent(x, y) {
         const m = state.current;
         if (!m) { toast('先打开地图', true); return; }
         let id = 1;
         for (const ev of m.events) id = Math.max(id, ev.id + 1);
+        const cell = state.selCell;
+        const cx = Number.isInteger(x) ? x : (cell ? cell.x : Math.floor(m.width / 2));
+        const cy = Number.isInteger(y) ? y : (cell ? cell.y : Math.floor(m.height / 2));
         const ev = {
             id,
             name: '新事件' + id,
-            x: Math.floor(m.width / 2),
-            y: Math.floor(m.height / 2),
+            x: cx,
+            y: cy,
             pages: [defaultPage()]
         };
         m.events.push(ev);
         markDirty();
-        if (window.MobileMap) MobileMap.redraw();
+        if (window.MobileMap) { MobileMap.setLayer('events'); MobileMap.redraw(); }
+        state.layer = 'events';
+        renderEditBar();
+        closeDrawer();
         openEvent(id);
-        renderEventList();
     }
 
     function deleteEvent() {
@@ -1032,8 +1532,8 @@
         markDirty();
         if (window.MobileMap) { MobileMap.setSelected(null); MobileMap.redraw(); }
         UI.resetScreens();
-        UI.showScreen('screenEvents');
-        renderEventList();
+        setLayer('events');
+        setHint('已删除事件');
     }
 
     function init() {
@@ -1042,18 +1542,25 @@
             MobileMap.init($('mapCanvas'), {
                 onTap: ({ cell, event }) => {
                     const m = state.current;
-                    if (!m) return;
+                    if (!m || !cell) return;
+                    if (state.layer !== 'events') return;
                     if (event) {
                         openEvent(event.id);
-                        setHint('已选中事件 #' + event.id + ' ' + event.name);
+                        setHint('事件 #' + event.id + ' ' + event.name);
                     } else {
                         state.selEventId = null;
-                        if (window.MobileMap) MobileMap.setSelected(null);
-                        setHint(cell ? ('格子 (' + cell.x + ', ' + cell.y + ')') : (m.name || '地图'));
+                        state.selCell = { x: cell.x, y: cell.y };
+                        MobileMap.setSelected(null);
+                        setHint('空格子 (' + cell.x + ', ' + cell.y + ') · 点右上 ＋ 新建');
                     }
-                }
+                },
+                onPaint: () => { markDirty(); },
+                onStrokeStart: () => {},
+                onStrokeEnd: (changes) => { pushUndo(changes); }
             });
         }
+        renderEditBar();
+        renderPalette();
         updateSaveUi();
     }
 
@@ -1061,7 +1568,11 @@
         init, openProject, loadMap, saveNow, addEvent, deleteEvent,
         addCommand: insertCommand, moveCommand, deleteCommand,
         openEvent, goTab, state,
-        renderEventList, renderEventForm, renderCmdList, renderDbTypes
+        setLayer, setTool, setBrush, undo, redo, renderEditBar, renderPalette,
+        openMenu, renderNewMapForm, createMap, renderMapInfoForm,
+        renderEvents, renderEventHead, renderDrawer, renderCmdList, renderDbTypes,
+        openDrawer, closeDrawer, closeCmdAdd: () => { const b = $('cmdAddBox'); if (b) b.classList.add('hidden'); },
+        openGroup, renderEvGroup
     };
 
     if (!window.__MOBILE_TEST__) {
