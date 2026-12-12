@@ -28,6 +28,7 @@ const T = require('./core/command-tree.js');   // window.SeCore.tree
    - 前一个块是 `OptionModel` → 选项分支，`content` 是选项文字；
    - 前一个块是 `DecideModel` → 否则分支，`content` 是标签；
 4. `MoveModel` 没有结束标记，`moveList` 是内联子数组（`MoveItemModel` / `AddModel`）；
+   - **镜像行**：原版存盘会在 `MoveModel` 后面平铺同 `code` 的 `MoveItemModel` / `JumpItemModel`（`layer` = 父层 +1，与 `moveList` 步骤 1:1），只为在事件列表里缩进显示每一步。**建树时把它挂在所属 `MoveModel` 的显示子项**（不产生独立节点），**拍平/存盘时原样输出**，否则往返不逐字节相等。详见 [spec/MODELS.md §移动](../spec/MODELS.md)；
 5. 无主的 `JudgeEndModel` / `ElseModel` 当普通叶子保留——保证 100% 往返。
 
 ## 拍平规则（`flatten`）

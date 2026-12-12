@@ -1,0 +1,69 @@
+# Rolelist.json
+
+角色库（可操作人物的初始数据）。文件位置 `data/rolelist.json`，顶层结构：
+
+```json
+{ "roleList": [ … ] }
+```
+
+> 来源工程：`theFlowor`（繁星花店），2 条，2026-12 实测。
+
+## 条目字段
+
+键序（实测）：`descript, path, careerid, slevel, elevel, equips, id, name`。
+
+| 键 | 类型 | 说明 | 对应控件（`UI_RolePanel`） |
+|---|---|---|---|
+| `id` | int | 唯一编号，0 基 | `m_list` 列表项 |
+| `name` | string | 名字 | `m_name` |
+| `descript` | string | 说明文字 | `m_descript`（多行输入） |
+| `path` | string | 行走图文件名，取自 `image/character/`；空串 = 用默认 | `m_loader`（GLoader 预览） |
+| `careerid` | int | 职业 id，指向 `careers.json` | `m_career`（下拉） |
+| `slevel` | int | 起始等级 | `m_startLevel`（滑条） |
+| `elevel` | int | 最高等级 | `m_maxLevel`（滑条） |
+| `equips` | array[5] | 初始装备，5 个槽，见下 | `m_equilist`（GList） |
+
+控件名本身就是语义（`m_career` / `m_startLevel` / `m_maxLevel`），字段与控件的对应没有歧义；但**滑条的取值范围与上限**（例如最高等级能否超过职业的 99 级）未验证。
+
+## equips：5 个固定槽
+
+元素**只有两个键**：`{ "freeze": 0|1, "id": 装备 id }`，没有 `type`——**槽位下标即装备类型**。
+
+| 槽 | 推测类型 | 依据 |
+|---|---|---|
+| `equips[0]` | 武器（`weapons.json`） | 参考工程两条角色该槽分别是 `0`（剑）与 `1`（枪），与 `weapons.json` 的 id 0/1 完全对上 |
+| `equips[1..4]` | 头 / 身 / 足 / 饰（`armors.json`，`part=1..4`） | 槽位只有 5 个，与 `careers.equis` 的 5 种 type 一一对应；具体顺序**待确认** |
+
+`id = -1` = 该槽空。`freeze = 1` = 锁定（玩家不能卸下），参考工程全是 `0`。
+
+> 注意：`careers.json` 的「可装备」界面显示顺序是 头部 / 饰品 / 足部 / 身体 / 武器，而 `rolelist.equips` 的第 0 槽是武器——两者**不是同一个顺序**，不要互套（[Q7](../spec/OPEN_QUESTIONS.md)）。
+
+## 参考工程 2 条
+
+```json
+{"descript":"这是主角","path":"","careerid":0,"slevel":1,"elevel":32,
+ "equips":[{"freeze":0,"id":0},{"freeze":0,"id":-1},{"freeze":0,"id":-1},
+           {"freeze":0,"id":-1},{"freeze":0,"id":-1}],"id":0,"name":"啊啊"}
+```
+
+```json
+{"descript":"这是副角","path":"行走-夏晴-1.png","careerid":1,"slevel":1,"elevel":8,
+ "equips":[{"freeze":0,"id":1},{"freeze":0,"id":-1},{"freeze":0,"id":-1},
+           {"freeze":0,"id":-1},{"freeze":0,"id":-1}],"id":1,"name":"小黑"}
+```
+
+- 「啊啊」：职业 0（勇士）、1–32 级、无自定义行走图、初始武器剑；
+- 「小黑」：职业 1（猎人）、1–8 级、行走图 `行走-夏晴-1.png`、初始武器枪。
+
+角色只在 `system.json` 的 `role`（初始队伍 5 槽）和存档里被引用，参考工程的 `role = [1, 2, -1, -1, -1]`——注意它引用的 id 1、2 与 `rolelist` 的 id 0、1 **对不上**，说明 `system.role` 的下标基准或含义另有说法（[Q8](../spec/OPEN_QUESTIONS.md)）。
+
+## 待确认
+
+- `equips[1..4]` 与 头/身/足/饰 的精确顺序（Q7）；
+- `path` 为空串时用什么行走图（职业默认？固定占位图？）；
+- 装备 `id` 与武器/防具 id 共用同一个数字空间但没有 type 字段，跨表校验只能靠槽位（Q7）。
+
+## 探针记录（2026-12）
+
+- 只读真实工程：2 条角色全部字段读取；`equips[0]` = 武器已由两条样本交叉确认。
+- 未做写入探针：`path` 空串行为、`freeze` 勾选后导出值，都还要原版编辑器验一次。

@@ -14,7 +14,26 @@
 | [spec/MODELS.md](spec/MODELS.md) | 指令模型字段说明与引擎实现状态 |
 | [spec/PARSER.md](spec/PARSER.md) | 解析器三层分层与验收条件 |
 | [spec/WIKI_PROBES.md](spec/WIKI_PROBES.md) | wiki 待补字段的探针设计 |
-| [wiki/](wiki/) | 逐个数据库文件的实测结论（Weapons / Armors / Items / Careers） |
+| [spec/PROBE_RUNBOOK.md](spec/PROBE_RUNBOOK.md) | **实机探针执行手册**：照做就能出结果（批 A 截图 / B 哨兵值 / C 职业经验 / D 自动图块） |
+| [spec/OPEN_QUESTIONS.md](spec/OPEN_QUESTIONS.md) | 待确认清单（Q1–Q15）：没实测证据的字段语义 + 确认方法 + 对应探针编号 |
+
+## 数据库字段 wiki
+
+逐个 `data/*.json` 的实测结论，每页都注明「已确认（含来源）/ 待确认（含确认方法）」：
+
+| 文件 | wiki |
+|---|---|
+| `data/system.json` | [System.json](wiki/System.json.md) |
+| `data/rolelist.json` | [Rolelist.json](wiki/Rolelist.json.md) |
+| `data/careers.json` | [Careers.json](wiki/Careers.json.md) |
+| `data/weapons.json` | [Weapons.json](wiki/Weapons.json.md) |
+| `data/armors.json` | [Armors.json](wiki/Armors.json.md) |
+| `data/items.json` | [Items.json](wiki/Items.json.md) |
+| `data/animations.json` | [Animations.json](wiki/Animations.json.md) |
+| `data/bullets.json` | [Bullets.json](wiki/Bullets.json.md) |
+| `data/tilesets.json` | [Tilesets.json](wiki/Tilesets.json.md) |
+| `data/commonevent.json` | [Commonevent.json](wiki/Commonevent.json.md) |
+| `data/stuffs.json` | [Stuffs.json](wiki/Stuffs.json.md) |
 
 ## 模块实现说明
 
@@ -52,4 +71,5 @@
 
 - 全部 27 个 `data/*.json` 经 core 往返**字节一致**；
 - 2319 条真实指令树往返 100%；
-- 原有 30 套 editor + 2 套 mobile 测试全绿。
+- 原有 30 套 editor + 2 套 mobile 测试全绿；
+- 11 个 `data/*.json` 已有字段级 wiki（见上表），**没有实测证据的语义**集中登记在 [OPEN_QUESTIONS](spec/OPEN_QUESTIONS.md)（Q1–Q15），实现方按需查阅，不要把「待确认」当结论用。

@@ -130,10 +130,14 @@
 - `[2]`：目标格子 Pos = `y * 地图宽 + x`，取值 0–137，与地图格子数吻合。
 - 其余槽（模式位、X/Y 原始值、跳转对象）分布 `?`。
 
-**JumpItemModel** `{ parm: [类型, 参数], code: 32 }`
+**JumpItemModel** `{ code, parm: [x, y] }`
 
-- 与选项分支落点配合的标记，`code` 恒为 32。
-- `parm[0]` 见过 2 / 4 / 5 / 8 / 9 / 10 / 11 / 12 / 13 / 30 / 100，语义 `?`。
+- 就是「移动」调色板里的**4 个坐标格**（见 [§移动](#移动--movemodel--moveitemmodel)）：`code` 29 跳 / 32 移动至 / 35 跳至 / 38 等待帧；点格子后弹窗填 x、y，落 `parm[0]`=`x`、`parm[1]`=`y`。
+- 和 `MoveItemModel` 一样只能待在 `MoveModel.moveList` 里，且同样有 `layer+1` 的镜像行。
+- 键集恒为 `{code, layer, parm, type}`（本工程 52 条 = 26 真实 + 26 镜像）。
+- `code` 38 时 `parm[1]` 不采用（`y` 恒 0），`parm[0]` = 等待帧数。
+- `parm` 含义：`code` 29 = **相对偏移**（跳几格）；`code` 32 / 35 = **地图绝对坐标**（作者确认，2026-12-13）。
+- 三个空号（30/31、33/34、36/37）是原版源码自己跳过的，不是未知变体。
 
 ## 商店
 
@@ -173,15 +177,63 @@ wiki 三种模式：买卖 / 买 / 卖（买卖模式下商品既能买也能卖
 
 ## 移动 —— MoveModel / MoveItemModel
 
-**MoveModel** `{ targetID, loop, wait, must, moveList }`（块）
+**MoveModel** `{ targetID, loop, wait, must, moveList }`（块，没有结束标记）
 
-- `targetID`：移动对象（0 = 主角）
+- `targetID`：移动对象（0 = 主角，其余 = 事件 ID）
 - `loop`：循环走这条路线
 - `wait`：等移动执行完再继续
 - `must`：强制（无视受阻）
-- `moveList`：步骤数组，里面可能混着 `AddModel` 空行
+- `moveList`：**真实步骤数据**，数组元素 = 一步操作，中间夹的 `AddModel` 是空行占位
 
-**MoveItemModel** `{ code }`：单步动作，`code` 见过 0–23，具体编号含义 `?`。
+**MoveItemModel** `{ code }`：单个移动动作。
+
+- `code`：动作编号，来自编辑器「移动」的 **5×5 方格调色板**——点一个格子，就把该格子对应的动作**插入到当前选中项的前面**；部分格子点完会再弹一层窗口填数值，填的值落 `parm`（作者口述，2026-12-13）。
+- **不能单独出现**：只能作为 `MoveModel.moveList` 的元素，不能当普通指令插到别处（作者口述）。
+- `parm`：调色板 **19 个普通动作格**（code 0–18）和**速度/频率格**（19–28）写的都是 `MoveItemModel`，**不带 `parm`**（本工程 280 条键集恒为 `{code, layer, type}`，零例外）；**4 个带坐标的格子**会变成 `JumpItemModel` 并多一个 `parm: [x, y]`（见下）。
+
+### 调色板 25 格 → code 全表（作者口述，2026-12-13，原版编辑器）
+
+**格子构成**：19 个动作格（code 0–18）+ 1 个速度格（弹窗五选一 → 19–23）+ 1 个频率格（弹窗五选一 → 24–28）+ 4 个坐标格（type 变 `JumpItemModel`，code 29 / 32 / 35 / 38）= **25 格**。
+
+| code | 格子 | 落盘 | 备注 |
+|---|---|---|---|
+| 0 | 向下走一步 | `code:0` | |
+| 1 | 向左走一步 | `code:1` | 本工程 28 条 |
+| 2 | 向右走一步 | `code:2` | 本工程 30 条（最多） |
+| 3 | 向上走一步 | `code:3` | 本工程 22 条 |
+| 4 | 转向下 | `code:4` | 本工程 11 条 |
+| 5 | 转向左 | `code:5` | 本工程 7 条 |
+| 6 | 转向右 | `code:6` | 本工程 4 条 |
+| 7 | 转向上 | `code:7` | 本工程 16 条 |
+| 8 | 左转 90° | `code:8` | |
+| 9 | 右转 90° | `code:9` | |
+| 10 | 转 180° | `code:10` | |
+| 11 | 随机转 | `code:11` | |
+| 12 | 靠近主角 | `code:12` | 本工程 1 条 |
+| 13 | 远离主角 | `code:13` | 本工程无样本 |
+| 14 | 朝向主角 | `code:14` | 本工程无样本 |
+| 15 | 背向主角 | `code:15` | 本工程无样本 |
+| 16 | 前进一步 | `code:16` | 本工程无样本 |
+| 17 | 后退一步 | `code:17` | 本工程 3 条 |
+| 18 | 随机移动 | `code:18` | 本工程无样本 |
+| 19–23 | 速度五档（最慢 → 最快） | 一个格子，弹窗五选一 → `code:19…23` | 19 最慢、23 最快（已确认） |
+| 24–28 | 频率五档（最低 → 最高） | 一个格子，弹窗五选一 → `code:24…28` | 本工程无样本 |
+| 29 | 跳 (x, y) | `type:JumpItemModel`，`parm:[x,y]` | **相对偏移**（样本 `[0,-2] [-2,0] [2,0] [0,2]`，作者确认） |
+| 32 | 移动至 (x, y) | 同上 | **绝对坐标**（样本 `[12,3] [9,5] [4,4]`，作者确认） |
+| 35 | 跳至 (x, y) | 同上 | **绝对坐标**（作者确认；本工程无样本） |
+| 38 | 等待 x 帧 | 同上 | `parm[1]` 不采用（样本 y 恒 0），`parm[0]` = 帧数（30 / 100 / 10 / 8 / 5） |
+
+> 编号间隔：4 个坐标格占 29 / 32 / 35 / 38，30-31、33-34、36-37 空着。作者说明这些空号是**原版源码里就跳过了**（类似公共事件触发器开关的跳号），不是有未知变体，不必再追。
+
+### 双写规则（重要，往返一致性）
+
+原版存盘时，`moveList` 里的每一步还会在 `MoveModel` **后面平铺一条镜像行**：同样只有 `code`，`layer` = 父层 +1，数量与 `moveList` 内的步骤**一一对应**（本工程 `MoveItemModel` 140 : 140；`JumpItemModel` 步骤也照此镜像，26 : 26）。
+
+作者口述：`moveList` 才是真实操作、读取时只读它；镜像行纯粹是为了在事件列表里把「移动」下面每一步**缩进显示**出来，作用和 `AddModel` 空行一样，是原编辑器存盘格式的固有产物（原版规定，改不了）。
+
+- **解释 / 试玩**：只认 `moveList`，跳过同 `code` 的镜像行；
+- **存盘 / 往返**：必须原样保留镜像行，否则与原版导出不逐字节相等（`core/test/command-tree.mjs` 的往返会挂）；
+- **编辑器显示**：镜像行应折叠在「移动」块内部，不要当成两条独立指令（否则会出现「一步」重复显示）。
 
 ## 系统 —— SysEveModel
 
@@ -223,6 +275,8 @@ wiki 三种模式：买卖 / 买 / 卖（买卖模式下商品既能买也能卖
 
 DialogModel 677、PhotoModel 611、AddModel 200、MoreModel 170、VariableModel 169、MoveItemModel 131、MoveModel 86、JudgeEndModel 61、PictureModel 54、DecideModel 51、JumpModel 35、ElseModel 23、JumpItemModel 22、SysEveModel 17、OptionModel 9、AttrModel 1、LoopModel 1、AudioModel 1。
 
+> 2026-12 重统计（全 `data/*.json` 递归，`enemies.json` 为空文件）：**MoveItemModel 280**（`moveList` 真实步骤 140 + 顶层镜像行 140）、**MoveModel 233**。旧表数字口径不明（疑为只统计顶层或旧快照），两者不符处**以重统计为准**。
+
 ## 附：data 目录 15 种 JSON（wiki「data」页）
 
 `animations` 动画、`armors` 防具、`bullets` 子弹、`careers` 职业、`commonevent` 公共事件、`enemies` 敌人、`items` 物品、`mapX` 地图本体（每张地图一个文件）、`mapinfos` 地图总览（名称 / ID / 宽高）、`rolelist` 角色、`stuffs` 模板事件、`system` 系统、`tilesets` 图块、`version` 版本、`weapons` 武器。
@@ -235,8 +289,8 @@ DialogModel 677、PhotoModel 611、AddModel 200、MoreModel 170、VariableModel 
 2. `VariableModel[1]=3/4/5`（乘 / 除 / 取余）是否成立
 3. `PictureModel[0]=0/1/2/4/5/6` 的槽位（跟随 / 特写 / 切换 / 闪烁 / 震动 / 天气）
 4. `AudioModel.optiontype` 的模式枚举（引擎按 0 背景 / 1 环境 / 2 音效 实现，未实测）；「继续播放」落在哪个字段
-5. `JumpModel` 的模式位与 X/Y 槽；`JumpItemModel.parm[0]` 的取值表
-6. `MoveItemModel.code` 0–23 的动作表
+5. `JumpModel` 的模式位与 X/Y 槽（`JumpItemModel.parm` 已确认 = `[x, y]`，见 §跳转）
+6. ~~`MoveItemModel.code` 的动作表~~ —— **2026-12-13 已由作者口述补齐**（25 格全表见 [§移动](#移动--movemodel--moveitemmodel)）；只剩一项待实机：`code` 35「跳至」本工程无样本，只知是绝对坐标
 7. `MoreModel[0]=1/2/5` 的槽位（公共事件 / 动画 / 暂态代理）
 8. `SysEveModel.operate` 4、9 的含义
 9. `AttrModel` 除 6 以外的属性类型
@@ -251,7 +305,8 @@ DialogModel 677、PhotoModel 611、AddModel 200、MoreModel 170、VariableModel 
 |---|---|---|
 | 变量 / 开关 / 独立开关 | ✅ | `js/SeInterpreter.js` `runVariable` |
 | 变量比较条件 + 否则 | ✅ | `testDecide` + `DecideModel` 分支 |
-| 选项 / 跳转标记 / 循环（含安全上限） | ✅ | `OptionModel` / `JumpItemModel` / `LoopModel` |
+| 选项 / 循环（含安全上限） | ✅ | `OptionModel` / `LoopModel` |
+| 移动：`moveList` 步骤（含 `JumpItemModel` 四格） | ⛔ 未做（语义已于 2026-12-13 补齐，可实现） | `js/SeInterpreter.js` 目前只记日志跳过 |
 | 更多：等待 0 / 公共事件 1 / 中断 3 / 输入数值 4 / 输入点击 6 / 跳出 7 | ✅ | `MoreModel` |
 | 更多：动画 2 / 暂态代理 5 | ⛔ 未做 | 缺槽位定义 |
 | 跳转位置（主角，同图换图 / Pos→x,y） | ✅ | `doJump` |
