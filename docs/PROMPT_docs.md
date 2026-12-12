@@ -4,7 +4,7 @@
 
 ## 先读，再动手
 
-1. `docs/CONVENTIONS.md` —— 三个对话（文档 / core / UI）的目录边界与交接规则
+1. `docs/CONVENTIONS.md` —— 四个对话（文档 / core / UI-桌面 / UI-移动）的目录边界与交接规则
 2. `docs/README.md` —— 文档索引与分层
 3. `PROJECT_NOTES.md` 的「文档索引」与最近进展
 
