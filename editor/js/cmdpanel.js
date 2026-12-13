@@ -33,6 +33,7 @@
         if (!sel || !sel.cmd) {
             form.classList.add('hidden');
             empty.classList.remove('hidden');
+            if (window.MovePalette) window.MovePalette.render(null);
             return;
         }
         form.classList.remove('hidden');
@@ -60,6 +61,8 @@
             case 'PictureModel': buildTint(cmd); break;
             default: buildSchema(cmd); break;
         }
+
+        if (window.MovePalette) window.MovePalette.render(sel);
 
         form.appendChild(mk('div', { class: 'row mt8' }, [
             mk('span', { class: 'muted tiny', text: '修改会立即生效（内存），刷新页面会丢失' })

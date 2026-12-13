@@ -95,6 +95,8 @@
 
     function resetCmdSelection() {
         selCmdIndex = null;
+        reorderFrom = null;
+        closeCmdMenu();
         if (ctx && ctx.onCommandSelect) ctx.onCommandSelect(null);
     }
 
@@ -111,7 +113,30 @@
         moveCommand,
         insertCommand,
         hasElseFor,
-        toggleElse
+        toggleElse,
+        /** 选中某条指令（行菜单「编辑」走这里；测试也用它跳过浮层） */
+        selectCommand: (index) => selectCmd(index),
+        /** 在指定行之后插入一条指令（行菜单「插入」走这里） */
+        insertCommandAt,
+        /** 用另一种指令替换整块 / 单条（行菜单「替换」走这里） */
+        replaceCommandAt,
+        /** 打开某一行的操作浮层（删除 / 替换 / 编辑 / 插入） */
+        openCmdMenu: (index, li) => openCmdMenu(index, li),
+        /** 进入顺序模式：点目标行落位（长按行触发） */
+        enterReorder: (index) => enterReorder(index),
+        /** 顺序模式下落位到目标行（after=true 落在那行之后）；返回是否真的移动了 */
+        reorderTo: (targetIndex, after) => landReorder(targetIndex, after),
+        /** 指针 y 换算成「插在第几行之前」的槽位（0..行数） */
+        slotFromRects,
+        /** 按槽位放下（槽位 = 行数表示放到末尾） */
+        reorderToSlot: (slot) => landReorderSlot(slot),
+        /** 当前事件页的扁平指令列表（调色板改 moveList 后重同步镜像行用） */
+        getCommands: () => {
+            const pg = currentPage();
+            return pg ? (pg.CommandList || []) : null;
+        },
+        /** 结构变了以后重画指令列表（不重选、不触发 onChange） */
+        refresh: () => { renderCommands(); }
     };
 
     /* ---------------- 工具 ---------------- */
@@ -391,6 +416,18 @@
     /** 折叠的块起始指令下标（切事件/切页时清空） */
     const collapsedCmds = new Set();
 
+    /* 行交互状态：单击弹操作浮层，长按进顺序模式（见「行操作菜单 / 顺序模式」） */
+    const PRESS_MS = 420;
+    let reorderFrom = null;      // 顺序模式下被移动的块起始下标
+    let suppressClick = 0;       // 到点后这段时间内的 click 一律忽略（时间戳）
+    let pressTimer = 0;
+    let dragActive = false;      // 长按后是否真的开始拖了
+    let dragSlot = -1;           // 当前拖到第几个槽位（-1 = 未计算）
+    let rowMenu = null;          // 行操作浮层（懒建，挂 body，position: fixed）
+    let rowMenuRow = null;       // 当前浮层对应的 li（定位用）
+    let menuBound = false;       // document 级监听只绑一次
+    let lastRows = [];           // 上次重画后的可见行 [{index, depth}]，顺序模式找落点用
+
     const TYPE_SUMMARY = {
         DialogModel: (c) => stripTags(c.content || '').slice(0, 28),
         OptionModel: (c) => (c.optionlist || []).join(' / ').slice(0, 32),
@@ -437,6 +474,7 @@
 
     /** 一条指令（或其所属整块）的起止下标；终止标记返回 null */
     function unitRange(list, i) {
+        if (!list || !list[i]) return null;
         const t = list[i].type;
         if (t === 'JudgeEndModel' || t === 'ElseModel') return null;
         if (BLOCK_START[t]) return [i, blockEnd(list, i)];
@@ -593,6 +631,15 @@
         if (selCmdIndex == null || !list[selCmdIndex]) {
             at = list.length;
             layer = 0;
+        } else if (list[selCmdIndex].type === 'MoveModel') {
+            // 移动块后面紧跟镜像行：插到整块之后，别插进块里把镜像拆散
+            const L = list[selCmdIndex].layer || 0;
+            let k = selCmdIndex + 1;
+            while (k < list.length
+                && (list[k].layer || 0) === L + 1
+                && (list[k].type === 'MoveItemModel' || list[k].type === 'JumpItemModel')) k++;
+            at = k;
+            layer = L;
         } else if (BLOCK_START[list[selCmdIndex].type]) {
             at = selCmdIndex + 1;
             layer = (list[selCmdIndex].layer || 0) + 1;
@@ -755,6 +802,24 @@
             }
         }
 
+        // 移动块：紧跟其后的镜像行折叠进块内，按步骤标签显示（docs/ui/move-palette.md）
+        const moveSteps = new Map();   // MoveModel index -> 镜像行列表
+        for (let i = 0; i < list.length; i++) {
+            if (skip.has(i) || list[i].type !== 'MoveModel') continue;
+            const L = list[i].layer || 0;
+            const steps = [];
+            for (let k = i + 1; k < list.length; k++) {
+                const row = list[k];
+                if ((row.layer || 0) <= L) break;
+                if ((row.layer || 0) === L + 1
+                    && (row.type === 'MoveItemModel' || row.type === 'JumpItemModel')) {
+                    skip.add(k);
+                    steps.push(row);
+                }
+            }
+            moveSteps.set(i, steps);
+        }
+
         const rows = [];
         for (let i = 0; i < list.length; i++) {
             if (skip.has(i)) continue;
@@ -765,7 +830,8 @@
                 chain: mergedAt.get(i) || null,
                 elseOf: head >= 0 && list[head].type === 'DecideModel' ? head : null,
                 branch: branchOf.get(i) || '',
-                depth: depthOf.has(i) ? depthOf.get(i) : (list[i].layer || 0)
+                depth: depthOf.has(i) ? depthOf.get(i) : (list[i].layer || 0),
+                steps: moveSteps.get(i) || null
             });
         }
         return rows;
@@ -777,9 +843,28 @@
         return c.parm ? JSON.stringify(c.parm) : '';
     }
 
+    /** 移动步骤的标签：动作看 SeCore.move.def，坐标步骤带上参数 */
+    function moveStepLabel(s) {
+        const M = window.SeCore && window.SeCore.move;
+        if (!M) return s.type === 'JumpItemModel' ? '跳 ' + JSON.stringify(s.parm || []) : '动作 ' + s.code;
+        if (M.isCoord && M.isCoord(s.code)) {
+            const p = Array.isArray(s.parm) ? s.parm : [];
+            const x = p[0] === undefined ? 0 : p[0];
+            const y = p[1] === undefined ? 0 : p[1];
+            if (s.code === 29) return `跳 (${x}, ${y})`;
+            if (s.code === 32) return `移动至 (${x}, ${y})`;
+            if (s.code === 35) return `跳至 (${x}, ${y})`;
+            if (s.code === 38) return `等待 ${x} 帧`;
+            return `(${x}, ${y})`;
+        }
+        const d = M.def(s.code);
+        return d ? d.label : ('动作 #' + s.code);
+    }
+
     function selectCmd(index) {
         const pg = currentPage();
         const list = pg ? (pg.CommandList || []) : [];
+        closeCmdMenu();
         selCmdIndex = index;
         renderCommands();
         if (ctx.onCommandSelect) {
@@ -801,9 +886,13 @@
             return;
         }
         const list = pg.CommandList || [];
-        $('cmdCount').textContent = `(${list.length})`;
+        $('cmdCount').textContent = reorderFrom === null
+            ? `(${list.length})`
+            : (dragActive ? '排序模式：松手落位' : '排序模式：拖动，或点一条落位');
+        ul.classList.toggle('reorder-mode', reorderFrom !== null);
 
         let hiddenDepth = null;   // inside a folded block: everything deeper is hidden
+        const visibleRows = [];
         buildRows(list).forEach((row) => {
             const index = row.index;
             const c = row.cmd;
@@ -812,6 +901,8 @@
                 if (depth > hiddenDepth) return;
                 hiddenDepth = null;
             }
+            const visRow = { index, depth, el: null };
+            visibleRows.push(visRow);
 
             const isBlock = !!BLOCK_START[c.type];
             const folded = isBlock && collapsedCmds.has(index);
@@ -845,11 +936,20 @@
                 kids.push(mk('span', { class: 'c-sum', text: summaryOf(c) }));
             }
 
+            if (row.steps && row.steps.length) {
+                const wrap = mk('span', { class: 'c-move' });
+                row.steps.forEach((s) => {
+                    wrap.appendChild(mk('span', { class: 'c-move-step', text: moveStepLabel(s) }));
+                });
+                kids.push(wrap);
+            }
+
             let cls = isBlock ? 'block' : '';
             if (row.elseOf !== null && row.elseOf !== undefined) cls += ' block c-else';
             if (row.branch === 'if') cls += ' b-if';
             else if (row.branch === 'else') cls += ' b-else';
             const li = mk('li', { class: cls }, kids);
+            visRow.el = li;
             li.style.paddingLeft = `${22 + depth * 16}px`;
 
             if (depth > 0) {
@@ -875,11 +975,385 @@
             if (index === selCmdIndex || (row.chain && row.chain.indexOf(selCmdIndex) >= 0)) {
                 li.classList.add('active');
             }
-            li.addEventListener('click', () => selectCmd(index));
+            if (index === reorderFrom) li.classList.add('reorder-src');
+            li.title = '单击：操作菜单 · 长按：调整顺序';
+            li.addEventListener('click', (e) => onRowClick(e, index, li));
+            li.addEventListener('mousedown', (e) => startPress(index, e));
+            li.addEventListener('mouseup', endPress);
+            li.addEventListener('mouseleave', endPress);
+            li.addEventListener('touchstart', (e) => startPress(index, e));
+            li.addEventListener('touchend', endPress);
 
             ul.appendChild(li);
             if (isBlock && folded) hiddenDepth = depth;
         });
+        lastRows = visibleRows;
+    }
+
+    /* ---------------- 行操作菜单 / 顺序模式 ---------------- */
+
+    /** 菜单项顺序与用户约定一致：删除 / 替换 / 编辑 / 插入 */
+    const CMD_MENU = [
+        ['delete', '删除'],
+        ['replace', '替换'],
+        ['edit', '编辑'],
+        ['insert', '插入']
+    ];
+
+    function onRowClick(e, index, li) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (Date.now() < suppressClick) return;
+        if (reorderFrom !== null) { landReorder(index, isLowerHalf(e, li)); return; }
+        openCmdMenu(index, li);
+    }
+
+    /** 点在行的下半部分 = 落在这行之后（桌面端拖拽指示线的直觉） */
+    function isLowerHalf(e, li) {
+        if (!e || typeof e.clientY !== 'number') return false;
+        if (!li || typeof li.getBoundingClientRect !== 'function') return false;
+        const r = li.getBoundingClientRect();
+        return e.clientY > (r.top + r.bottom) / 2;
+    }
+
+    /** 按下开始计时；到点进入顺序模式并吞掉随后的 click */
+    function startPress(index, e) {
+        // 折叠按钮等行内控件不参与长按
+        if (e && e.target && String(e.target.tagName).toUpperCase() === 'BUTTON') return;
+        // 已经在顺序模式里：按住任何一行都不再重新计时，直接由 drag 逻辑接管
+        if (reorderFrom !== null) return;
+        endPress();
+        suppressClick = 0;
+        pressTimer = setTimeout(() => {
+            pressTimer = 0;
+            suppressClick = Date.now() + 400;
+            enterReorder(index);
+        }, PRESS_MS);
+    }
+
+    function endPress() {
+        if (pressTimer) {
+            clearTimeout(pressTimer);
+            pressTimer = 0;
+        }
+    }
+
+    function menuRoot() {
+        if (rowMenu) return rowMenu;
+        rowMenu = mk('div', { class: 'c-cmdmenu hidden' });
+        rowMenu.addEventListener('click', (e) => {
+            if (e && e.stopPropagation) e.stopPropagation();
+        });
+        if (document.body) document.body.appendChild(rowMenu);
+        return rowMenu;
+    }
+
+    function closeCmdMenu() {
+        if (rowMenu) {
+            rowMenu.classList.add('hidden');
+            rowMenu.innerHTML = '';
+        }
+    }
+
+    /** 点空白或按 Esc 收起浮层；Esc 同时退出顺序模式 */
+    function bindMenuEvents() {
+        if (menuBound || !document.addEventListener) return;
+        menuBound = true;
+        document.addEventListener('click', () => { closeCmdMenu(); });
+        document.addEventListener('keydown', (e) => {
+            if (!e || (e.key !== 'Escape' && e.key !== 'Esc')) return;
+            closeCmdMenu();
+            cancelReorder();
+        });
+        // 长按后按住不放 = 拖动排序：移动时画落点线，松手落位
+        document.addEventListener('mousemove', onDragMove);
+        document.addEventListener('mouseup', onDragUp);
+        if (document.addEventListener) {
+            document.addEventListener('touchmove', onDragMove, { passive: false });
+            document.addEventListener('touchend', onDragUp);
+        }
+    }
+
+    /** 浮层贴着被点的那一行出现（宽度固定，靠右时向左收） */
+    function positionMenu(m, li) {
+        if (!m || !li || typeof li.getBoundingClientRect !== 'function') return;
+        const r = li.getBoundingClientRect();
+        const width = 132;
+        const vw = window.innerWidth || 0;
+        let left = (r.left || 0) + 26;
+        if (vw && left + width > vw) left = Math.max(8, vw - width - 8);
+        m.style.left = `${Math.round(left)}px`;
+        m.style.top = `${Math.round((r.bottom || 0) + 2)}px`;
+    }
+
+    function openCmdMenu(index, li) {
+        const list = currentCommands();
+        if (!list || !list[index]) return false;
+        rowMenuRow = li || null;
+        bindMenuEvents();
+        const m = menuRoot();
+        m.innerHTML = '';
+        m.classList.remove('hidden');
+        const terminator = unitRange(list, index) === null;   // 块结束 / 否则标记
+        CMD_MENU.forEach(([key, label]) => {
+            const b = mk('button', { class: 'c-cmdmenu-item', type: 'button', text: label });
+            if (terminator && (key === 'delete' || key === 'replace')) {
+                b.disabled = true;
+                b.title = '块结束标记不能单独删除或替换';
+            }
+            b.addEventListener('click', (e) => {
+                if (e && e.stopPropagation) e.stopPropagation();
+                if (b.disabled) return;
+                if (key === 'edit') { closeCmdMenu(); selectCmd(index); return; }
+                if (key === 'delete') { closeCmdMenu(); deleteCommandAt(index); return; }
+                openTypeMenu(index, key);
+            });
+            m.appendChild(b);
+        });
+        positionMenu(m, li);
+        return true;
+    }
+
+    /** 二级菜单：给「替换 / 插入」选指令类型 */
+    function openTypeMenu(index, mode) {
+        const m = menuRoot();
+        if (!m) return;
+        m.innerHTML = '';
+        const back = mk('button', { class: 'c-cmdmenu-item c-cmdmenu-back', type: 'button', text: '← 返回' });
+        back.addEventListener('click', (e) => {
+            if (e && e.stopPropagation) e.stopPropagation();
+            openCmdMenu(index, rowMenuRow);
+        });
+        m.appendChild(back);
+        CMD_LABELS.forEach(([type, label]) => {
+            if (type === 'AddModel') return;   // 空行只在移动块里才有意义
+            const b = mk('button', { class: 'c-cmdmenu-item', type: 'button', text: label });
+            b.addEventListener('click', (e) => {
+                if (e && e.stopPropagation) e.stopPropagation();
+                closeCmdMenu();
+                if (mode === 'insert') insertCommandAt(index, type);
+                else replaceCommandAt(index, type);
+            });
+            m.appendChild(b);
+        });
+        positionMenu(m, rowMenuRow);
+    }
+
+    /** 菜单里的删除：先定位到这条再走原有确认逻辑 */
+    function deleteCommandAt(index) {
+        const list = currentCommands();
+        if (!list || !list[index]) return false;
+        if (unitRange(list, index) === null) return false;
+        selCmdIndex = index;
+        renderCommands();
+        const before = list.length;
+        deleteCommand();
+        return list.length < before;
+    }
+
+    /** 在这一行（整块之后）插入一条同层指令 */
+    function insertCommandAt(index, type) {
+        const list = currentCommands();
+        if (!list || !list[index]) return null;
+        if (type === 'JudgeEndModel' || type === 'ElseModel') return null;
+        const r = unitRange(list, index);
+        if (!r) return null;
+        const at = r[1] + 1;
+        const layer = list[r[0]].layer || 0;
+        const cmd = makeCommand(type, layer);
+        list.splice(at, 0, cmd);
+        if (BLOCK_START[type]) list.splice(at + 1, 0, { type: 'JudgeEndModel', layer });
+        selCmdIndex = at;
+        touch();
+        renderCommands();
+        if (ctx.onStructureChange) ctx.onStructureChange();
+        if (ctx.onCommandSelect) {
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: at, cmd });
+        }
+        return cmd;
+    }
+
+    /** 用另一种指令替换整块（保留层级；块类型自动补结束标记） */
+    function replaceCommandAt(index, type) {
+        const list = currentCommands();
+        if (!list || !list[index]) return null;
+        if (type === 'JudgeEndModel' || type === 'ElseModel') return null;
+        const r = unitRange(list, index);
+        if (!r) return null;
+        const [a, b] = r;
+        const layer = list[a].layer || 0;
+        const cmd = makeCommand(type, layer);
+        const repl = [cmd];
+        if (BLOCK_START[type]) repl.push({ type: 'JudgeEndModel', layer });
+        list.splice(a, b - a + 1, ...repl);
+        selCmdIndex = a;
+        touch();
+        renderCommands();
+        if (ctx.onStructureChange) ctx.onStructureChange();
+        if (ctx.onCommandSelect) {
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: a, cmd });
+        }
+        return cmd;
+    }
+
+    function enterReorder(index) {
+        const list = currentCommands();
+        if (!list || !list[index]) return false;
+        if (unitRange(list, index) === null) { setHint('块结束标记不能参与排序'); return false; }
+        reorderFrom = index;
+        dragActive = false;
+        dragSlot = -1;
+        closeCmdMenu();
+        bindMenuEvents();
+        renderCommands();
+        return true;
+    }
+
+    function cancelReorder() {
+        if (reorderFrom === null) return false;
+        reorderFrom = null;
+        dragActive = false;
+        dragSlot = -1;
+        clearDragMarks();
+        renderCommands();
+        return true;
+    }
+
+    /** 顺序模式：把被长按的整块移到目标行前（或 after 为真时移到那行之后） */
+    function landReorder(targetIndex, after) {
+        if (reorderFrom === null) return false;
+        dragActive = false;
+        dragSlot = -1;
+        clearDragMarks();
+        const list = currentCommands();
+        const from = reorderFrom;
+        const range = list ? unitRange(list, from) : null;
+        reorderFrom = null;
+        if (!list || !range) { renderCommands(); return false; }
+        const [a, b] = range;
+        const dest = nearestRowAtLayer(list, a, targetIndex);
+        if (dest === null || (dest >= a && dest <= b)) { renderCommands(); return false; }
+        const destRange = unitRange(list, dest) || [dest, dest];
+        const insertBefore = after ? destRange[1] + 1 : destRange[0];
+        const block = list.splice(a, b - a + 1);
+        const at = insertBefore > b ? insertBefore - block.length : insertBefore;
+        list.splice(at, 0, ...block);
+        selCmdIndex = at;
+        touch();
+        renderCommands();
+        if (ctx.onStructureChange) ctx.onStructureChange();
+        if (ctx.onCommandSelect) {
+            // 排序只是挪位置，不要顺手把「指令」面板弹出来
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: at, cmd: block[0] }, { focus: false });
+        }
+        return true;
+    }
+
+    /** 落点：离点击行最近的同层可见行（距离相同优先下方的行） */
+    function nearestRowAtLayer(list, fromIndex, targetIndex) {
+        const L = list[fromIndex].layer || 0;
+        const rows = lastRows.length
+            ? lastRows
+            : list.map((c, i) => ({ index: i, depth: c.layer || 0 }));
+        let best = null;
+        let bestD = Infinity;
+        rows.forEach((r) => {
+            if ((r.depth || 0) !== L) return;
+            const d = Math.abs(r.index - targetIndex);
+            if (d < bestD || (d === bestD && best !== null && r.index > best)) {
+                bestD = d;
+                best = r.index;
+            }
+        });
+        return best;
+    }
+
+    /** 纯函数：指针 y 在哪些行之间 → 槽位。每行按中线分上下半格，返回 0..rects.length */
+    function slotFromRects(y, rects) {
+        for (let i = 0; i < rects.length; i++) {
+            const r = rects[i];
+            if (!r) continue;
+            if (y < (r.top + r.bottom) / 2) return i;
+        }
+        return rects.length;
+    }
+
+    function visibleRects() {
+        const rects = lastRows.map((r) => {
+            if (r.el && typeof r.el.getBoundingClientRect === 'function') return r.el.getBoundingClientRect();
+            return null;
+        });
+        return rects;
+    }
+
+    function markDragTarget(slot) {
+        const ul = $('cmdList');
+        if (!ul) return;
+        ul.classList.add('dragging');
+        lastRows.forEach((r, i) => {
+            if (!r.el || !r.el.classList) return;
+            r.el.classList.toggle('drop-line', slot >= 0 && slot < lastRows.length && i === slot);
+            r.el.classList.toggle('drop-line-end', slot === lastRows.length && i === lastRows.length - 1);
+        });
+    }
+
+    function clearDragMarks() {
+        const ul = $('cmdList');
+        if (ul) ul.classList.remove('dragging');
+        lastRows.forEach((r) => {
+            if (r.el && r.el.classList) {
+                r.el.classList.remove('drop-line');
+                r.el.classList.remove('drop-line-end');
+            }
+        });
+    }
+
+    function onDragMove(e) {
+        if (reorderFrom === null) return;
+        let y = null;
+        if (e && typeof e.clientY === 'number') y = e.clientY;
+        else if (e && e.touches && e.touches[0]) y = e.touches[0].clientY;
+        if (y === null) return;
+        const rects = visibleRects();
+        if (!rects.length || rects.some((r) => !r)) return;
+        // 落点在源块内部（含结束标记）时不给提示，避免看起来能拆块
+        const range = unitRange(currentCommands() || [], reorderFrom);
+        dragSlot = slotFromRects(y, rects);
+        if (range && dragSlot > 0 && dragSlot < lastRows.length) {
+            const at = lastRows[dragSlot].index;
+            if (at > range[0] && at <= range[1]) dragSlot = -2;   // -2 = 拖在块里，松手不落
+        }
+        dragActive = true;
+        markDragTarget(dragSlot);
+        // 拖到面板上下边缘时自动滚
+        const sc = document.querySelector ? document.querySelector('.pane-scroll') : null;
+        if (sc && typeof sc.scrollTop === 'number' && typeof sc.getBoundingClientRect === 'function') {
+            const r = sc.getBoundingClientRect();
+            if (y < r.top + 30) sc.scrollTop -= 18;
+            else if (y > r.bottom - 30) sc.scrollTop += 18;
+        }
+        if (e && e.cancelable && e.preventDefault) e.preventDefault();
+    }
+
+    function onDragUp() {
+        if (reorderFrom === null) return;
+        const slot = dragSlot;
+        const dropped = dragActive && slot >= 0;
+        dragActive = false;
+        dragSlot = -1;
+        clearDragMarks();
+        if (!dropped) return;      // 只是长按没拖：留在顺序模式，交给 click 落位
+        suppressClick = Date.now() + 400;
+        landReorderSlot(slot);
+    }
+
+    /** 按槽位落位：槽位 k = 放到第 k 行之前；k = 行数 = 放到末尾 */
+    function landReorderSlot(slot) {
+        if (reorderFrom === null || slot < 0) return false;
+        const rows = lastRows.length ? lastRows : [];
+        if (!rows.length) { reorderFrom = null; renderCommands(); return false; }
+        const k = Math.min(slot, rows.length);
+        const target = k < rows.length ? rows[k].index : rows[rows.length - 1].index;
+        return landReorder(target, k >= rows.length);
     }
 
     /* ---------------- 增删 ---------------- */

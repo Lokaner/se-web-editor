@@ -1135,7 +1135,7 @@
             renderMapInfo(state.current);
             pushEventHistory('事件列表');
         },
-        onCommandSelect: (sel) => selectCommand(sel),
+        onCommandSelect: (sel, opt) => selectCommand(sel, opt),
         onSelectEvent: (id) => {
             // 列表里选事件 → 地图同步高亮（不反过来弹窗）
             if (!id) return;
@@ -1163,6 +1163,8 @@
         onChange: () => {
             markDirty();
             pushEventHistory('指令参数');
+            // 目标 ID 之类的参数改了，调色板抬头跟着刷新（步骤选择会清空，可接受）
+            if (window.MovePalette) window.MovePalette.render(CmdPanel.getSelected());
         },
         refreshPreview: () => refreshPreview(),
         onDeleteCommand: () => EventPanel.deleteCommand(),
@@ -1170,6 +1172,19 @@
         onMoveUp: () => EventPanel.moveCommand(-1),
         onMoveDown: () => EventPanel.moveCommand(1)
     });
+
+    /* ---------------- 移动调色板 ---------------- */
+
+    if (window.MovePalette) {
+        MovePalette.init({
+            getList: () => (window.EventPanel ? EventPanel.getCommands() : null),
+            onChange: () => {
+                markDirty();
+                if (window.EventPanel) EventPanel.refresh();
+                pushEventHistory('移动步骤');
+            }
+        });
+    }
 
     /* ---------------- 数据库面板 ---------------- */
 
@@ -1284,18 +1299,21 @@
         state.previewImage = null;
         MapView.setPreview(null);
         if (window.CmdPanel) CmdPanel.clear();
+        if (window.MovePalette) MovePalette.render(null);
     }
 
-    async function selectCommand(sel) {
+    async function selectCommand(sel, opt) {
         state.selCmd = sel;
         CmdPanel.render(sel);
+        // 调色板跟着当前指令类型走：选到非移动指令就收起，避免串台
+        if (window.MovePalette) MovePalette.render(sel);
 
         if (!sel || !sel.cmd) {
             MapView.setPreview(null);
             return;
         }
 
-        switchTab('cmd');
+        if (!opt || opt.focus !== false) switchTab('cmd');
 
         const previewable = sel.cmd.type === 'PhotoModel' || sel.cmd.type === 'PictureModel';
         if (previewable) {
@@ -1535,7 +1553,49 @@
     }
 
     /** 保存：优先直接写回工程，不支持就退回下载 */
+    /**
+     * 保存前校验移动块：步骤坏了、镜像行和 moveList 对不上都别写盘。
+     * 返回第一条问题描述（带事件名 / 页号 / 条号），全部正常返回 null。
+     */
+    function firstMoveBlockError() {
+        const move = window.SeCore && window.SeCore.move;
+        const map = state.current;
+        if (!move || !map) return null;
+        for (const ev of map.events || []) {
+            const pages = ev.pages || [];
+            for (let pi = 0; pi < pages.length; pi++) {
+                const list = (pages[pi] && pages[pi].CommandList) || [];
+                const where = `事件「${ev.name || ev.id}」第 ${pi + 1} 页`;
+                for (let i = 0; i < list.length; i++) {
+                    const block = list[i];
+                    if (!block || block.type !== move.T.MOVE) continue;
+                    const r = move.validate(block);
+                    if (r && !r.ok) {
+                        const first = (r.errors && r.errors[0]) || { message: '未知问题' };
+                        return `${where} · 第 ${i + 1} 条移动块：${first.message}`;
+                    }
+                    const want = move.mirror(block);
+                    const L = block.layer || 0;
+                    let have = 0;
+                    for (let k = i + 1; k < list.length && (list[k].layer || 0) > L; k++) {
+                        if ((list[k].layer || 0) !== L + 1) continue;
+                        if (list[k].type === move.T.ITEM || list[k].type === move.T.JUMP) have++;
+                    }
+                    if (have !== want.length) {
+                        return `${where} · 第 ${i + 1} 条移动块：镜像行 ${have} 行，步骤 ${want.length} 行`;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     async function saveCurrent() {
+        const moveErr = firstMoveBlockError();
+        if (moveErr) {
+            setStatus('保存已阻止：' + moveErr, true);
+            return;
+        }
         let files;
         try {
             files = collectSaveFiles();
@@ -1583,6 +1643,11 @@
 
     /** 导出：不动原工程，始终走下载（当前地图 + 改动过的数据库 + 新建文件） */
     function exportCurrent() {
+        const moveErr = firstMoveBlockError();
+        if (moveErr) {
+            setStatus('导出已阻止：' + moveErr, true);
+            return;
+        }
         try {
             const files = collectSaveFiles();
             if (!files.length) {

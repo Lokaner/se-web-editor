@@ -1268,6 +1268,101 @@ select {
     color: var(--text-2);
 }
 
+/* 移动块里的步骤标签（镜像行折叠后显示在块内） */
+.c-move {
+    flex: 0 1 auto;
+    display: flex;
+    gap: 3px;
+    min-width: 0;
+    max-width: 52%;
+    overflow: hidden;
+    padding-right: 4px;
+}
+
+.c-move-step {
+    flex: 0 0 auto;
+    padding: 0 4px;
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    background: var(--sunken);
+    font-size: 10px;
+    line-height: 15px;
+    color: var(--text-2);
+    white-space: nowrap;
+}
+
+/* 指令行操作浮层：单击行弹出「删除 / 替换 / 编辑 / 插入」 */
+.c-cmdmenu {
+    position: fixed;
+    z-index: 90;
+    min-width: 118px;
+    padding: 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: 3px;
+    background: var(--panel, #ffffff);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .12);
+}
+
+.c-cmdmenu-item {
+    display: block;
+    width: 100%;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 2px;
+    background: none;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    line-height: 18px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.c-cmdmenu-item:hover {
+    background: var(--sunken);
+    color: var(--ink);
+}
+
+.c-cmdmenu-item:disabled {
+    background: none;
+    color: #bdbdbd;
+    cursor: default;
+}
+
+.c-cmdmenu-back {
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--line-soft);
+    border-radius: 0;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+/* 顺序模式：长按的块高亮；按住拖 = 画落点线，点一条 = 直接落位 */
+.cmd-list.reorder-mode li {
+    cursor: pointer;
+}
+
+.cmd-list.reorder-mode {
+    user-select: none;
+}
+
+.cmd-list li.reorder-src {
+    background: #fff6cc;
+    box-shadow: inset 0 0 0 1px #c9a227;
+}
+
+.cmd-list.reorder-mode.dragging li.reorder-src {
+    opacity: 0.45;
+}
+
+.cmd-list li.drop-line {
+    box-shadow: inset 0 2px 0 0 #c9a227;
+}
+
+.cmd-list li.drop-line-end {
+    box-shadow: inset 0 -2px 0 0 #c9a227;
+}
+
 .c-cond {
     flex: 0 1 auto;
     max-width: 12em;
@@ -2270,4 +2365,208 @@ select {
         gap: 8px;
         padding: 0 10px;
     }
+}
+
+/* ==========================================================================
+   移动调色板（docs/ui/move-palette.md）
+   ========================================================================== */
+
+.move-palette {
+    position: relative;
+    margin-top: 8px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+.move-palette.disabled {
+    background: var(--sunken);
+}
+
+.mp-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.mp-title {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mp-hint {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.mp-body {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.mp-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 56px);
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.mp-cell {
+    height: 56px;
+    padding: 2px 4px;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: center;
+    cursor: pointer;
+}
+
+.mp-cell:hover {
+    border-color: var(--ink);
+}
+
+.mp-cell.mp-speed,
+.mp-cell.mp-freq,
+.mp-cell.mp-coord {
+    background: #fff8e1;
+}
+
+.move-palette.disabled .mp-cell {
+    opacity: .45;
+    background: var(--sunken);
+    cursor: not-allowed;
+}
+
+.mp-side {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.mp-subtitle {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 6px;
+}
+
+.mp-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 210px;
+    overflow: auto;
+}
+
+.mp-step {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.mp-step:hover {
+    background: var(--hover);
+}
+
+.mp-step.sel {
+    background: #eef0f4;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.mp-step.mp-placeholder {
+    color: var(--muted);
+    cursor: default;
+}
+
+.mp-idx {
+    width: 18px;
+    text-align: right;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+}
+
+.mp-label {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mp-actions {
+    display: flex;
+    gap: 2px;
+    opacity: 0;
+}
+
+.mp-step:hover .mp-actions,
+.mp-step.sel .mp-actions {
+    opacity: 1;
+}
+
+.mp-btn {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background: #fff;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.mp-btn.danger {
+    color: var(--danger);
+}
+
+.mp-empty {
+    padding: 4px 6px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.mp-pop {
+    position: absolute;
+    z-index: 50;
+    min-width: 168px;
+    padding: 8px;
+    background: #fff;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    box-shadow: var(--shadow-2);
+}
+
+.mp-pop.hidden {
+    display: none;
+}
+
+.mp-pop-title {
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mp-pop-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mp-pop-in {
+    display: flex;
+    gap: 6px;
+    margin: 6px 0;
+}
+
+.mp-pop-in .num {
+    width: 68px;
 }

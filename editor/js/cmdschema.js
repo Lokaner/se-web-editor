@@ -169,11 +169,12 @@
             { key: 'targetID', label: '目标', kind: 'num', min: -1 },
             { key: 'loop', label: '循环', kind: 'bool' },
             { key: 'wait', label: '等待完成', kind: 'bool' },
-            { key: 'must', label: '强制', kind: 'bool' },
-            { key: 'moveList', label: '移动步骤', kind: 'list' }
+            { key: 'must', label: '强制', kind: 'bool' }
         ],
         make: () => ({ targetID: 0, loop: 0, wait: 0, must: 0, moveList: [] }),
-        summary: (c) => '目标' + (c.targetID ?? 0) + ' · ' + ((c.moveList || []).length) + ' 步'
+        // 末尾的 AddModel 是占位空行，不算一步
+        summary: (c) => '目标' + (c.targetID ?? 0) + ' · '
+            + ((c.moveList || []).filter((s) => s && s.type !== 'AddModel').length) + ' 步'
     });
 
     def({

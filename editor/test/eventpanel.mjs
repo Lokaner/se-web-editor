@@ -91,6 +91,9 @@ EventPanel.init({
 /* ---------------- 断言 ---------------- */
 const checks = [];
 const $ = (id) => document.getElementById(id);
+/** 行操作浮层（懒建、挂在 body 上） */
+const menuEl = () => document.body.children.find(
+  (c) => String(c.className).indexOf('c-cmdmenu') >= 0) || null;
 
 /** 按字段标签找 .control 里的第一个控件 */
 function ctlByLabel(root, text) {
@@ -231,9 +234,9 @@ const cmds = map.events[0].pages[0].CommandList;
 
 checks.push(['初始 4 条指令', cmds.length === 4]);
 
-// 选中 Decide 块并删除 → 整块（含 JudgeEnd）一起消失
+// 单击 Decide 块 → 菜单「删除」→ 整块（含 JudgeEnd）一起消失
 $('cmdList').children[1]._h.click();
-EventPanel.deleteCommand();
+menuEl().children[0]._h.click();
 checks.push(['删除块后剩 1 条', cmds.length === 1 && cmds[0].type === 'DialogModel']);
 
 // 插入一条图片指令（追加到末尾，layer 0）
@@ -254,9 +257,145 @@ checks.push(['插入块自动补结束标记',
 
 // 删除该块：只删除块本身，其余保留
 $('cmdList').children[1]._h.click();
-EventPanel.deleteCommand();
+menuEl().children[0]._h.click();
 checks.push(['删除新块后其余保留',
     cmds.length === 2 && cmds[0].type === 'PhotoModel' && cmds[1].type === 'DialogModel']);
+
+/* ---------------- 行操作菜单 / 顺序模式 ---------------- */
+const rulePage = (cmds) => ({
+  Execute: 0, TriggerSwitch: -1, TriggerVarate: -1, Value: 0, TriggerInward: -1,
+  Pass: 0, FreezeDir: 0, TopLayer: 0, run: 0, idle: 0,
+  MoveType: 0, MoveSpeed: 3, MoveFrequency: 0,
+  HeadIndex: 0, HeadPath: '',
+  CommandList: cmds
+});
+const ruleMap = (cmds) => ({
+  width: 6, height: 6,
+  events: [{ id: 1, name: '规则', x: 0, y: 0, pages: [rulePage(cmds)] }]
+});
+const photoCmd = (path) => ({
+  type: 'PhotoModel', layer: 0, parm: [0, 0, 0, 0, 100, 100, 0, 1, 0, 0, 0, 0, 0], path
+});
+const dialogCmd = (content) => ({
+  type: 'DialogModel', layer: 0, place: 3, content, targetID: 0, showBg: 0, speed: 2
+});
+
+// 单击不再「点哪条跳哪条」，而是弹四项菜单
+const menuMap = ruleMap([dialogCmd('A'), photoCmd('a.png'), photoCmd('b.png')]);
+const menuList = menuMap.events[0].pages[0].CommandList;
+EventPanel.render(menuMap);
+EventPanel.selectById(1);
+$('cmdList').children[0]._h.click();
+checks.push(['单击行不再直接选中', !$('cmdList').children[0].classList.contains('active')]);
+checks.push(['单击行弹出操作菜单', !!menuEl() && !menuEl().classList.contains('hidden')]);
+checks.push(['菜单项：删除/替换/编辑/插入',
+    menuEl().children.map((b) => b.textContent).join('/') === '删除/替换/编辑/插入']);
+
+// 编辑 → 和原来一样选中该行
+menuEl().children[2]._h.click();
+checks.push(['菜单编辑：选中该行', $('cmdList').children[0].classList.contains('active')]);
+checks.push(['菜单编辑后收起浮层', menuEl().classList.contains('hidden') && menuEl().children.length === 0]);
+
+// 替换：第 2 行图片 → 变量（保留 layer），类型菜单里没有「空行」
+$('cmdList').children[1]._h.click();
+menuEl().children[1]._h.click();
+checks.push(['替换：展开类型菜单', menuEl().children.length === 11]);
+checks.push(['替换：类型菜单无空行',
+    !menuEl().children.some((b) => b.textContent === '空行') && menuEl().children[0].textContent === '← 返回']);
+menuEl().children.find((b) => b.textContent === '变量')._h.click();
+checks.push(['替换：换成变量并保留 layer',
+    menuList.length === 3 && menuList[1].type === 'VariableModel' && menuList[1].layer === 0]);
+
+// 插入：第 1 行之后补一条图片
+$('cmdList').children[0]._h.click();
+menuEl().children[3]._h.click();
+menuEl().children.find((b) => b.textContent === '图片')._h.click();
+checks.push(['插入：新行在第 1 行之后',
+    menuList.length === 4 && menuList[0].type === 'DialogModel' && menuList[1].type === 'PhotoModel']);
+
+// 块结束标记：删除 / 替换置灰（点了不生效）
+const termMap = ruleMap([
+  { type: 'DecideModel', layer: 0, parm: [0, 0, 0, 0, 0, 0] },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const termList = termMap.events[0].pages[0].CommandList;
+EventPanel.render(termMap);
+EventPanel.selectById(1);
+$('cmdList').children[1]._h.click();
+checks.push(['块结束标记：删除置灰', menuEl().children[0].disabled === true]);
+checks.push(['块结束标记：替换置灰', menuEl().children[1].disabled === true]);
+menuEl().children[0]._h.click();
+checks.push(['块结束标记：置灰项点了不删', termList.length === 2]);
+
+// 长按 → 顺序模式 → 点目标行落位
+const ordMap = ruleMap([dialogCmd('A'), photoCmd('a.png'), photoCmd('b.png')]);
+const ordList = ordMap.events[0].pages[0].CommandList;
+EventPanel.render(ordMap);
+EventPanel.selectById(1);
+checks.push(['长按前：计数是条数', $('cmdCount').textContent === '(3)']);
+EventPanel.enterReorder(0);
+checks.push(['长按：进入排序模式', String($('cmdCount').textContent).indexOf('排序模式') === 0]);
+checks.push(['长按：源行高亮', $('cmdList').children[0].classList.contains('reorder-src')]);
+checks.push(['长按：列表带排序标记', $('cmdList').classList.contains('reorder-mode')]);
+EventPanel.reorderTo(2);
+checks.push(['排序：整块移到目标行之前',
+    ordList.map((c) => c.type).join(',') === 'PhotoModel,DialogModel,PhotoModel']);
+checks.push(['排序：退出后恢复计数', $('cmdCount').textContent === '(3)']);
+checks.push(['排序：退出后去掉高亮',
+    !$('cmdList').children.some((li) => li.classList.contains('reorder-src'))
+    && !$('cmdList').classList.contains('reorder-mode')]);
+checks.push(['排序：移动后选中新位置', $('cmdList').children[1].classList.contains('active')]);
+
+// 排序模式点自己 = 取消，不动数据
+EventPanel.enterReorder(0);
+EventPanel.reorderTo(0);
+checks.push(['排序：点自己取消且不动数据',
+    ordList.map((c) => c.type).join(',') === 'PhotoModel,DialogModel,PhotoModel'
+    && $('cmdCount').textContent === '(3)']);
+
+// 块整体搬：条件块连 JudgeEnd 一起移动，层级不变
+const blkMap = ruleMap([
+  dialogCmd('A'),
+  { type: 'DecideModel', layer: 0, parm: [0, 0, 0, 0, 0, 0] },
+  { type: 'JudgeEndModel', layer: 0 },
+  photoCmd('c.png')
+]);
+const blkList = blkMap.events[0].pages[0].CommandList;
+EventPanel.render(blkMap);
+EventPanel.selectById(1);
+EventPanel.enterReorder(1);
+EventPanel.reorderTo(3, true);   // 落在最后一行之后 = 搬到末尾
+checks.push(['排序：整块（含结束标记）搬到最后',
+    blkList.map((c) => c.type).join(',') === 'DialogModel,PhotoModel,DecideModel,JudgeEndModel']);
+checks.push(['排序：块内层级保持 0', blkList[2].layer === 0 && blkList[3].layer === 0]);
+
+// 拖动：指针 y → 槽位（每行按中线切上下半）
+const rects = [{ top: 0, bottom: 30 }, { top: 30, bottom: 60 }, { top: 60, bottom: 90 }];
+checks.push(['拖动：上半格 = 该行之前', EventPanel.slotFromRects(8, rects) === 0]);
+checks.push(['拖动：下半格 = 下一行之前', EventPanel.slotFromRects(25, rects) === 1]);
+checks.push(['拖动：最后一行下半 = 末尾槽', EventPanel.slotFromRects(85, rects) === 3]);
+checks.push(['拖动：中线以下算下半', EventPanel.slotFromRects(16, rects) === 1]);
+
+// 拖动落位：把 A 拖到「Decide 之前」的槽位
+const dragMap = ruleMap([dialogCmd('A'), photoCmd('a.png'), photoCmd('b.png')]);
+const dragList = dragMap.events[0].pages[0].CommandList;
+EventPanel.render(dragMap);
+EventPanel.selectById(1);
+EventPanel.enterReorder(0);
+EventPanel.reorderToSlot(2);   // 槽位 2 = 第 2 行之前（Photo b 之前）
+checks.push(['拖动落位：A 到第 2 行前',
+    dragList.map((c) => c.type).join(',') === 'PhotoModel,DialogModel,PhotoModel']);
+checks.push(['拖动落位后退出排序模式', $('cmdCount').textContent === '(3)']);
+
+// 槽位 = 行数 = 放到末尾
+const dragMap2 = ruleMap([dialogCmd('A'), photoCmd('a.png'), photoCmd('b.png')]);
+const dragList2 = dragMap2.events[0].pages[0].CommandList;
+EventPanel.render(dragMap2);
+EventPanel.selectById(1);
+EventPanel.enterReorder(0);
+EventPanel.reorderToSlot(3);
+checks.push(['拖动落位：槽位=行数即搬到末尾',
+    dragList2.map((c) => c.type).join(',') === 'PhotoModel,PhotoModel,DialogModel']);
 
 /* ---------------- nested condition merge (strict) ---------------- */
 const nestedPage = {
