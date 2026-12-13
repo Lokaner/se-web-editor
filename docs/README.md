@@ -42,6 +42,7 @@
 | core | [serialize](core/serialize.md) | JS 对象 → Se 风格 JSON 文本 |
 | core | [command-tree](core/command-tree.md) | 扁平指令数组 ↔ 指令树 |
 | core | [separse](core/separse.md) | data/*.json ↔ 规范化文档模型 |
+| core | [move](core/move.md) | 移动指令（MoveModel / MoveItemModel / JumpItemModel） |
 | ui | [editor-shell](ui/editor-shell.md) | 编辑器外壳：停靠栏、浮窗、主题 |
 | ui | [map-editor](ui/map-editor.md) | 地图、图块、自动图块、绘制 |
 | ui | [event-editor](ui/event-editor.md) | 事件表单、指令编辑、变量选择 |
