@@ -46,6 +46,7 @@
 | ui | [editor-shell](ui/editor-shell.md) | 编辑器外壳：停靠栏、浮窗、主题 |
 | ui | [map-editor](ui/map-editor.md) | 地图、图块、自动图块、绘制 |
 | ui | [event-editor](ui/event-editor.md) | 事件表单、指令编辑、变量选择 |
+| ui | [move-palette](ui/move-palette.md) | 移动指令的 5×5 调色板（core 给出的 UI 契约） |
 | ui | [database](ui/database.md) | 数据库面板与各组件 |
 | ui | [playtest](ui/playtest.md) | 试玩、调试面板、执行器 |
 | dev | [testing](dev/testing.md) | 测试套件与常用命令 |
