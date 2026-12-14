@@ -95,6 +95,47 @@ const $ = (id) => document.getElementById(id);
 const menuEl = () => document.body.children.find(
   (c) => String(c.className).indexOf('c-cmdmenu') >= 0) || null;
 
+/** 指令类型选择弹窗（与「选择变量」同一个 Picker） */
+const pickerOverlay = () => document.body.children.find(
+  (c) => String(c.className).indexOf('picker-overlay') >= 0) || null;
+const pickerOpen = () => {
+  const ov = pickerOverlay();
+  return !!ov && ov.style.display === 'flex';
+};
+function pickerItems() {
+  const out = [];
+  const walk = (n) => {
+    for (const c of n.children || []) {
+      if (String(c.className).indexOf('picker-item') >= 0) out.push(c);
+      else walk(c);
+    }
+  };
+  if (pickerOverlay()) walk(pickerOverlay());
+  return out;
+}
+/** 按名称点弹窗里的一项 */
+const pickerListEl = () => {
+  const ov = pickerOverlay();
+  if (!ov) return null;
+  let found = null;
+  const walk = (n) => {
+    for (const c of n.children || []) {
+      if (found) return;
+      if (String(c.className).indexOf('picker-list') >= 0) found = c;
+      else walk(c);
+    }
+  };
+  walk(ov);
+  return found;
+};
+function pickInline(label, pickerList) {
+  const list = pickerList || pickerItems();
+  const it = list.find((el) => el.children.some((c) => c.className === 'pi-name' && c.textContent === label));
+  if (!it) throw new Error('弹窗里没有：' + label);
+  it._h.click();
+  return it;
+}
+
 /** 按字段标签找 .control 里的第一个控件 */
 function ctlByLabel(root, text) {
   const walk = (n) => {
@@ -296,22 +337,64 @@ menuEl().children[2]._h.click();
 checks.push(['菜单编辑：选中该行', $('cmdList').children[0].classList.contains('active')]);
 checks.push(['菜单编辑后收起浮层', menuEl().classList.contains('hidden') && menuEl().children.length === 0]);
 
-// 替换：第 2 行图片 → 变量（保留 layer），类型菜单里没有「空行」
+// 替换：第 2 行图片 → 变量（保留 layer），弹窗里没有「空行」
 $('cmdList').children[1]._h.click();
 menuEl().children[1]._h.click();
-checks.push(['替换：展开类型菜单', menuEl().children.length === 11]);
-checks.push(['替换：类型菜单无空行',
-    !menuEl().children.some((b) => b.textContent === '空行') && menuEl().children[0].textContent === '← 返回']);
-menuEl().children.find((b) => b.textContent === '变量')._h.click();
+checks.push(['替换：弹出选择弹窗', pickerOpen() && pickerItems().length === 14]);
+checks.push(['替换：弹窗是 14 个类别（类别 + 简述）', pickerItems()
+    .map((el) => el.children.find((c) => c.className === 'pi-idx').textContent + ':' + el.children.find((c) => c.className === 'pi-name').textContent).join('|')
+    === '文字:显示一些文字|变量:进行一些运算|图片:展示一些图片|声音:播放一些声音|跳转:切换一些地图|画面:增加一些特效|商店:买卖一些东西|选项:做出一些选择|分歧:判断一些条件|循环:循环一些脚本|移动:行走一些路线|系统:操控一些UI|属性:更改一些属性|更多:更多脚本']);
+checks.push(['替换：弹窗无空行/分支标记/移动步骤',
+    !pickerItems().some((el) => el.children.some((c) => ['空行', '分支结束', '选项分支', '跳转标记', '移动一步']
+        .indexOf(c.textContent) >= 0))]);
+checks.push(['替换：尚未支持的商店置灰',
+    pickerItems().some((el) => el.children.some((c) => c.textContent === '商店') && el.disabled)]);
+pickInline('进行一些运算');
 checks.push(['替换：换成变量并保留 layer',
     menuList.length === 3 && menuList[1].type === 'VariableModel' && menuList[1].layer === 0]);
+checks.push(['替换：选完收起弹窗', !pickerOpen()]);
 
 // 插入：第 1 行之后补一条图片
 $('cmdList').children[0]._h.click();
 menuEl().children[3]._h.click();
-menuEl().children.find((b) => b.textContent === '图片')._h.click();
+checks.push(['插入：也走选择弹窗', pickerOpen() && pickerItems().length === 14]);
+checks.push(['插入：弹窗两列通栏', !!pickerListEl()
+    && String(pickerListEl().className).includes('cols-2')
+    && pickerItems().every((el) => el.children.some((c) => c.className === 'pi-name'))]);
+pickInline('展示一些图片');
 checks.push(['插入：新行在第 1 行之后',
     menuList.length === 4 && menuList[0].type === 'DialogModel' && menuList[1].type === 'PhotoModel']);
+
+// 「+」空行：渲染成 +、在它上方插指令
+const blankMap = ruleMap([dialogCmd('A'), { type: 'AddModel', layer: 0 }]);
+const blankList = blankMap.events[0].pages[0].CommandList;
+EventPanel.render(blankMap);
+EventPanel.selectById(1);
+checks.push(['空行：画成「+」', String($('cmdList').children[1].className).indexOf('c-blank') >= 0
+    && $('cmdList').children[1].children.some((c) => c.textContent === '+')]);
+checks.push(['空行：带「插入指令」提示',
+    $('cmdList').children[1].children.some((c) => c.textContent === '插入指令')]);
+$('cmdList').children[1]._h.click();
+checks.push(['空行：点击开选择弹窗（不弹行菜单）',
+    pickerOpen() && pickerItems().length === 14 && menuEl().children.length === 0]);
+pickInline('展示一些图片');
+checks.push(['空行：插在空行上方，空行仍在最后',
+    blankList.length === 3 && blankList[1].type === 'PhotoModel' && blankList[2].type === 'AddModel']);
+
+// 归位：内容被挪到空行下面时，空行自动回到层末
+const tidyList = [dialogCmd('A'), { type: 'AddModel', layer: 0 }, photoCmd('x.png')];
+checks.push(['空行：tidyBlanks 把空行挪回层末',
+    EventPanel.tidyBlanks(tidyList) === true
+    && tidyList.map((c) => c.type).join(',') === 'DialogModel,PhotoModel,AddModel']);
+
+// 空行不参与移动 / 排序
+EventPanel.selectCommand(blankList.length - 1);
+EventPanel.moveCommand(-1);
+checks.push(['空行：上下移不动',
+    blankList.map((c) => c.type).join(',') === 'DialogModel,PhotoModel,AddModel']);
+checks.push(['空行：长按不进入排序模式',
+    EventPanel.enterReorder(blankList.length - 1) === false
+    && $('cmdCount').textContent === '(3)']);
 
 // 块结束标记：删除 / 替换置灰（点了不生效）
 const termMap = ruleMap([

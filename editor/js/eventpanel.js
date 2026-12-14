@@ -33,28 +33,14 @@
         $('btnAddPage').addEventListener('click', addPage);
         $('btnDelPage').addEventListener('click', delPage);
 
-        // 插入指令
-        const typeSel = $('cmdAddType');
-        for (const [val, label] of CMD_LABELS) {
-            typeSel.appendChild(mk('option', { value: val, text: label }));
-        }
-        // 有 CmdSchema 时列出全部指令类型（按分组），否则退回上面的短列表
-        if (window.CmdSchema) {
-            typeSel.innerHTML = '';
-            const groups = new Map();
-            for (const t of CmdSchema.list()) {
-                // 结束/分支标记是块结构的一部分，不单独列出
-                if (t.type === 'JudgeEndModel' || t.type === 'ElseModel') continue;
-                if (!groups.has(t.group)) groups.set(t.group, []);
-                groups.get(t.group).push(t);
-            }
-            for (const [g, arr] of groups) {
-                const og = mk('optgroup', { label: g });
-                for (const t of arr) og.appendChild(mk('option', { value: t.type, text: t.cn }));
-                typeSel.appendChild(og);
-            }
-        }
-        $('btnAddCmd').addEventListener('click', () => insertCommand(typeSel.value));
+        // 插入指令：统一走和「选择变量」同款的弹窗
+        $('btnAddCmd').addEventListener('click', () => {
+            pickType({
+                title: '插入指令',
+                hint: '插到选中项之后；没选中就加到末尾（「+」空行永远在层末）',
+                onPick: (type) => insertCommand(type)
+            });
+        });
         $('btnDelCmd').addEventListener('click', deleteCommand);
         $('btnUpCmd').addEventListener('click', () => moveCommand(-1));
         $('btnDownCmd').addEventListener('click', () => moveCommand(1));
@@ -118,6 +104,10 @@
         selectCommand: (index) => selectCmd(index),
         /** 在指定行之后插入一条指令（行菜单「插入」走这里） */
         insertCommandAt,
+        /** 在指定行上方插入一条同层指令（点「+」空行走这里） */
+        insertBeforeRow,
+        /** 「+」空行归位：让每层的空行重新压到层末（主要给测试与外部调用） */
+        tidyBlanks,
         /** 用另一种指令替换整块 / 单条（行菜单「替换」走这里） */
         replaceCommandAt,
         /** 打开某一行的操作浮层（删除 / 替换 / 编辑 / 插入） */
@@ -517,6 +507,7 @@
         const [a, b] = r;
         const L = list[a].layer || 0;
         const cmd = list[a];
+        if (cmd.type === 'AddModel') { setHint('「+」空行固定在层末，不参与移动'); return; }
 
         if (dir < 0) {
             const p = prevSiblingStart(list, a, L);
@@ -528,6 +519,7 @@
             if (!n) return;
             swapRanges(list, a, b, n[0], n[1]);
         }
+        tidyBlanks(list);
 
         selCmdIndex = list.indexOf(cmd);
         touch();
@@ -577,6 +569,34 @@
         const M = list.slice(b1 + 1, a2);
         const B = list.slice(a2, b2 + 1);
         list.splice(a1, b2 - a1 + 1, ...B, ...M, ...A);
+    }
+
+    /**
+     * 「+」空行（AddModel）永远压在所在层的末尾：
+     * 有任何同层指令跑到它下面，就把它挪到最后一条同层指令之后、
+     * 块结束标记 / 更浅一层之前。返回是否有移动。
+     */
+    function tidyBlanks(list) {
+        let moved = false;
+        for (let i = list.length - 1; i >= 0; i--) {
+            const c = list[i];
+            if (!c || c.type !== 'AddModel') continue;
+            const L = c.layer || 0;
+            let last = i;
+            for (let k = i + 1; k < list.length; k++) {
+                const row = list[k];
+                const l = row.layer || 0;
+                if (l < L) break;
+                if (l === L && (row.type === 'JudgeEndModel' || row.type === 'ElseModel')) break;
+                if (l === L) last = k;
+            }
+            if (last !== i) {
+                list.splice(i, 1);
+                list.splice(last, 0, c);
+                moved = true;
+            }
+        }
+        return moved;
     }
 
     const CMD_LABELS = [
@@ -653,12 +673,13 @@
         if (BLOCK_START[type]) {
             list.splice(at + 1, 0, { type: 'JudgeEndModel', layer });
         }
+        tidyBlanks(list);
 
-        selCmdIndex = at;
+        selCmdIndex = list.indexOf(cmd);
         touch();
         renderCommands();
         if (ctx.onCommandSelect) {
-            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: at, cmd });
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: selCmdIndex, cmd });
         }
         if (ctx.onStructureChange) ctx.onStructureChange();
     }
@@ -905,10 +926,14 @@
             visibleRows.push(visRow);
 
             const isBlock = !!BLOCK_START[c.type];
+            const isBlank = c.type === 'AddModel';
             const folded = isBlock && collapsedCmds.has(index);
             const kids = [];
 
-            if (row.chain) {
+            if (isBlank) {
+                kids.push(mk('span', { class: 'c-type c-blank-type', text: '+' }));
+                kids.push(mk('span', { class: 'c-sum c-blank-hint', text: '插入指令' }));
+            } else if (row.chain) {
                 kids.push(mk('span', { class: 'c-type', text: '条件' }));
                 row.chain.forEach((ci, k) => {
                     if (k > 0) kids.push(mk('span', { class: 'c-and', text: '且' }));
@@ -948,6 +973,7 @@
             if (row.elseOf !== null && row.elseOf !== undefined) cls += ' block c-else';
             if (row.branch === 'if') cls += ' b-if';
             else if (row.branch === 'else') cls += ' b-else';
+            if (isBlank) cls += ' c-blank';
             const li = mk('li', { class: cls }, kids);
             visRow.el = li;
             li.style.paddingLeft = `${22 + depth * 16}px`;
@@ -976,13 +1002,15 @@
                 li.classList.add('active');
             }
             if (index === reorderFrom) li.classList.add('reorder-src');
-            li.title = '单击：操作菜单 · 长按：调整顺序';
-            li.addEventListener('click', (e) => onRowClick(e, index, li));
-            li.addEventListener('mousedown', (e) => startPress(index, e));
-            li.addEventListener('mouseup', endPress);
-            li.addEventListener('mouseleave', endPress);
-            li.addEventListener('touchstart', (e) => startPress(index, e));
-            li.addEventListener('touchend', endPress);
+            li.title = isBlank ? '点击：在这一行上方插入指令' : '单击：操作菜单 · 长按：调整顺序';
+            li.addEventListener('click', (e) => onRowClick(e, index, li, isBlank));
+            if (!isBlank) {
+                li.addEventListener('mousedown', (e) => startPress(index, e));
+                li.addEventListener('mouseup', endPress);
+                li.addEventListener('mouseleave', endPress);
+                li.addEventListener('touchstart', (e) => startPress(index, e));
+                li.addEventListener('touchend', endPress);
+            }
 
             ul.appendChild(li);
             if (isBlock && folded) hiddenDepth = depth;
@@ -1000,10 +1028,16 @@
         ['insert', '插入']
     ];
 
-    function onRowClick(e, index, li) {
+    function onRowClick(e, index, li, isBlank) {
         if (e && e.stopPropagation) e.stopPropagation();
         if (Date.now() < suppressClick) return;
-        if (reorderFrom !== null) { landReorder(index, isLowerHalf(e, li)); return; }
+        if (reorderFrom !== null) {
+            // 空行不是落点：排序时点它等于放弃
+            if (isBlank) { cancelReorder(); return; }
+            landReorder(index, isLowerHalf(e, li));
+            return;
+        }
+        if (isBlank) { openInsertPicker(index); return; }
         openCmdMenu(index, li);
     }
 
@@ -1113,29 +1147,113 @@
         return true;
     }
 
-    /** 二级菜单：给「替换 / 插入」选指令类型 */
+    /** 给「替换 / 插入」选指令类型：和选变量同款弹窗（Picker） */
     function openTypeMenu(index, mode) {
-        const m = menuRoot();
-        if (!m) return;
-        m.innerHTML = '';
-        const back = mk('button', { class: 'c-cmdmenu-item c-cmdmenu-back', type: 'button', text: '← 返回' });
-        back.addEventListener('click', (e) => {
-            if (e && e.stopPropagation) e.stopPropagation();
-            openCmdMenu(index, rowMenuRow);
+        closeCmdMenu();
+        const list = currentCommands();
+        if (!list || !list[index]) return;
+        pickType({
+            title: mode === 'insert' ? '插入指令' : '替换为',
+            hint: mode === 'insert'
+                ? '插在这一整块之后、本层空行之前'
+                : '用新指令替换这一整块（层级不变）',
+            onPick: (type) => {
+                if (mode === 'insert') insertCommandAt(index, type);
+                else replaceCommandAt(index, type);
+            }
         });
-        m.appendChild(back);
-        CMD_LABELS.forEach(([type, label]) => {
-            if (type === 'AddModel') return;   // 空行只在移动块里才有意义
-            const b = mk('button', { class: 'c-cmdmenu-item', type: 'button', text: label });
+    }
+
+    /**
+     * 插入/替换弹窗的指令类别：按 wiki 的 14 个大分类，「类别 + 简述」。
+     * 只列能单独插入的指令：块结束/分支标记/空行由块自动补；跳转标记与移动一步
+     * 是 MoveModel.moveList 的步骤（由移动调色板插入），不在这里单独列出。
+     */
+    const PICK_CATS = [
+        ['DialogModel', '文字', '显示一些文字'],
+        ['VariableModel', '变量', '进行一些运算'],
+        ['PhotoModel', '图片', '展示一些图片'],
+        ['AudioModel', '声音', '播放一些声音'],
+        ['JumpModel', '跳转', '切换一些地图'],
+        ['PictureModel', '画面', '增加一些特效'],
+        ['ShopModel', '商店', '买卖一些东西'],
+        ['OptionModel', '选项', '做出一些选择'],
+        ['DecideModel', '分歧', '判断一些条件'],
+        ['LoopModel', '循环', '循环一些脚本'],
+        ['MoveModel', '移动', '行走一些路线'],
+        ['SysEveModel', '系统', '操控一些UI'],
+        ['AttrModel', '属性', '更改一些属性'],
+        ['MoreModel', '更多', '更多脚本']
+    ];
+
+    /** 弹窗里的指令类别项：note=类别，label=简述；CmdSchema 还不支持的（商店）置灰 */
+    function typeItems() {
+        return PICK_CATS.map(([type, cat, desc]) => {
+            const ok = !window.CmdSchema || !!window.CmdSchema.get(type);
+            return {
+                value: type,
+                label: desc,
+                note: cat,
+                disabled: !ok,
+                hint: ok ? '' : '引擎尚未实现这类指令（缺少 ' + type + '）'
+            };
+        });
+    }
+
+    /** 指令类型选择：优先用 Picker 弹窗，没加载 picker.js 时退回行内二级菜单 */
+    function pickType(cfg) {
+        const items = typeItems();
+        if (window.Picker) {
+            window.Picker.open({ title: cfg.title, hint: cfg.hint || '', items, cols: 2, onPick: cfg.onPick });
+            return true;
+        }
+        const m = menuRoot();
+        if (!m) return false;
+        m.innerHTML = '';
+        items.forEach((it) => {
+            const b = mk('button', { class: 'c-cmdmenu-item', type: 'button', text: it.label });
             b.addEventListener('click', (e) => {
                 if (e && e.stopPropagation) e.stopPropagation();
                 closeCmdMenu();
-                if (mode === 'insert') insertCommandAt(index, type);
-                else replaceCommandAt(index, type);
+                cfg.onPick(it.value);
             });
             m.appendChild(b);
         });
         positionMenu(m, rowMenuRow);
+        return true;
+    }
+
+    /** 点「+」空行：往它上方插一条同层指令 */
+    function openInsertPicker(index) {
+        const list = currentCommands();
+        if (!list || !list[index]) return false;
+        pickType({
+            title: '插入指令',
+            hint: '插在这一行上方；本层末尾的「+」留在最后',
+            onPick: (type) => insertBeforeRow(index, type)
+        });
+        return true;
+    }
+
+    /** 在指定行上方插一条同层指令（空行点击专用） */
+    function insertBeforeRow(index, type) {
+        const list = currentCommands();
+        if (!list || !list[index]) return null;
+        if (type === 'JudgeEndModel' || type === 'ElseModel') return null;
+        const layer = list[index].layer || 0;
+        const at = index;
+        const cmd = makeCommand(type, layer);
+        list.splice(at, 0, cmd);
+        if (BLOCK_START[type]) list.splice(at + 1, 0, { type: 'JudgeEndModel', layer });
+        tidyBlanks(list);
+        selCmdIndex = list.indexOf(cmd);
+        touch();
+        renderCommands();
+        if (ctx.onStructureChange) ctx.onStructureChange();
+        if (ctx.onCommandSelect) {
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: selCmdIndex, cmd });
+        }
+        return cmd;
     }
 
     /** 菜单里的删除：先定位到这条再走原有确认逻辑 */
@@ -1162,12 +1280,13 @@
         const cmd = makeCommand(type, layer);
         list.splice(at, 0, cmd);
         if (BLOCK_START[type]) list.splice(at + 1, 0, { type: 'JudgeEndModel', layer });
-        selCmdIndex = at;
+        tidyBlanks(list);
+        selCmdIndex = list.indexOf(cmd);
         touch();
         renderCommands();
         if (ctx.onStructureChange) ctx.onStructureChange();
         if (ctx.onCommandSelect) {
-            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: at, cmd });
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: selCmdIndex, cmd });
         }
         return cmd;
     }
@@ -1185,12 +1304,13 @@
         const repl = [cmd];
         if (BLOCK_START[type]) repl.push({ type: 'JudgeEndModel', layer });
         list.splice(a, b - a + 1, ...repl);
-        selCmdIndex = a;
+        tidyBlanks(list);
+        selCmdIndex = list.indexOf(cmd);
         touch();
         renderCommands();
         if (ctx.onStructureChange) ctx.onStructureChange();
         if (ctx.onCommandSelect) {
-            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: a, cmd });
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: selCmdIndex, cmd });
         }
         return cmd;
     }
@@ -1199,6 +1319,7 @@
         const list = currentCommands();
         if (!list || !list[index]) return false;
         if (unitRange(list, index) === null) { setHint('块结束标记不能参与排序'); return false; }
+        if (list[index].type === 'AddModel') { setHint('「+」空行固定在层末，不参与排序'); return false; }
         reorderFrom = index;
         dragActive = false;
         dragSlot = -1;
@@ -1230,6 +1351,7 @@
         reorderFrom = null;
         if (!list || !range) { renderCommands(); return false; }
         const [a, b] = range;
+        if (list[a].type === 'AddModel') { renderCommands(); return false; }
         const dest = nearestRowAtLayer(list, a, targetIndex);
         if (dest === null || (dest >= a && dest <= b)) { renderCommands(); return false; }
         const destRange = unitRange(list, dest) || [dest, dest];
@@ -1237,13 +1359,14 @@
         const block = list.splice(a, b - a + 1);
         const at = insertBefore > b ? insertBefore - block.length : insertBefore;
         list.splice(at, 0, ...block);
-        selCmdIndex = at;
+        tidyBlanks(list);   // 挪过「+」也会被拉回层末 = 相当于跳过空行
+        selCmdIndex = list.indexOf(block[0]);
         touch();
         renderCommands();
         if (ctx.onStructureChange) ctx.onStructureChange();
         if (ctx.onCommandSelect) {
             // 排序只是挪位置，不要顺手把「指令」面板弹出来
-            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: at, cmd: block[0] }, { focus: false });
+            ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: selCmdIndex, cmd: block[0] }, { focus: false });
         }
         return true;
     }
