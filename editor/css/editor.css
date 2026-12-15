@@ -963,17 +963,86 @@ select {
 .checks {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px 12px;
+    gap: 6px 6px;
     padding: 2px 0;
 }
 
 .check {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    justify-content: center;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-family: inherit;
     font-size: 11.5px;
     color: var(--text-2);
+    line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background .12s, border-color .12s, color .12s;
+}
+
+.check:hover {
+    background: var(--hover);
+    border-color: var(--accent-line);
+    color: var(--ink);
+}
+
+.check.on {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+}
+
+.check.on:hover {
+    background: #fbeec2;
+    border-color: #d7a722;
+}
+
+/* 一行里的紧凑字段（自动移动的类型/速度/频率） */
+.inline-fields {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 4px 0;
+    min-width: 0;
+}
+
+.inline-field {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.inline-field>label {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.inline-field>.control {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.inline-field>.control>select,
+.inline-field>.control>input:not(.num) {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.inline-field>.control>input.num {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
 }
 
 /* ---------- 键值 ---------- */
@@ -1175,6 +1244,7 @@ select {
     min-height: 24px;
     padding: 3px 8px;
     border-bottom: 1px solid #f8f8f8;
+    background: #fff;
     color: var(--text-2);
     cursor: pointer;
 }
@@ -1190,19 +1260,21 @@ select {
 .cmd-list li.active {
     background: var(--accent-soft);
     color: var(--ink);
-    box-shadow: inset 2px 0 0 var(--accent);
 }
 
-/* 缩进辅助线：宽度由 JS 内联给出，这里只画竖线 */
-.cmd-list .c-guides {
+/* 每行一条层级左边框，位置由 JS 通过 --indent 给出；边框本身用来强化 layer */
+.cmd-list li::before {
+    content: "";
     position: absolute;
+    left: var(--indent, 0px);
     top: 0;
     bottom: 0;
-    pointer-events: none;
-    background-image: repeating-linear-gradient(90deg,
-            var(--line-strong) 0 1px,
-            transparent 1px 16px);
-    opacity: .55;
+    width: 2px;
+    background: var(--line-strong);
+}
+
+.cmd-list li.active::before {
+    background: var(--accent);
 }
 
 .c-fold {
@@ -1225,24 +1297,6 @@ select {
     color: var(--ink);
 }
 
-.cmd-list li.block::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: #d8d8d8;
-}
-
-.cmd-list li.block.b-if::before {
-    background: var(--accent);
-}
-
-.cmd-list li.block.b-else::before {
-    background: #9b9b9b;
-}
-
 .c-type {
     flex: 0 0 auto;
     padding: 0 4px;
@@ -1257,12 +1311,30 @@ select {
 .c-type.c-if-type {
     color: var(--ink);
     border-color: #cccccc;
-    background: #f5f5f5;
+    background: #fff;
 }
 
 .c-type.c-else-type {
     color: var(--text-2);
-    background: #f2f2f2;
+    background: #fff;
+}
+
+.c-type.c-option-head,
+.c-type.c-option-type {
+    color: var(--text-2);
+    border-color: var(--line);
+    background: #fff;
+}
+
+/* 选项分支：同层从左侧层级边框伸出一小段横线，表示挂在选项头下面的分支 */
+.cmd-list li.c-option-branch::after {
+    content: "";
+    position: absolute;
+    left: var(--indent, 0px);
+    top: 50%;
+    width: 12px;
+    height: 1px;
+    background: var(--line-strong);
 }
 
 .c-sum {
@@ -1276,12 +1348,20 @@ select {
 
 /* 「+」空行：每层末尾的插入位，点它在上面插指令 */
 .cmd-list li.c-blank {
-    background: #fdfaf0;
+    background: linear-gradient(to right,
+            #fff 0,
+            #fff calc(var(--indent, 0px) + 2px),
+            #fdfaf0 calc(var(--indent, 0px) + 2px),
+            #fdfaf0 100%);
     border-bottom-color: #f2ead0;
 }
 
 .cmd-list li.c-blank:hover {
-    background: #fbf2d5;
+    background: linear-gradient(to right,
+            #fff 0,
+            #fff calc(var(--indent, 0px) + 2px),
+            #fbf2d5 calc(var(--indent, 0px) + 2px),
+            #fbf2d5 100%);
 }
 
 .cmd-list li.c-blank .c-blank-type {
@@ -1299,8 +1379,15 @@ select {
 }
 
 .cmd-list li.c-blank.active {
-    background: #fbf2d5;
-    box-shadow: inset 2px 0 0 var(--accent);
+    background: linear-gradient(to right,
+            #fff 0,
+            #fff calc(var(--indent, 0px) + 2px),
+            #fbf2d5 calc(var(--indent, 0px) + 2px),
+            #fbf2d5 100%);
+}
+
+.cmd-list li.c-blank.active::before {
+    background: var(--accent);
 }
 
 /* 移动块里的步骤标签（镜像行折叠后显示在块内） */
@@ -1463,7 +1550,7 @@ select {
 .var-btn {
     height: 24px;
     padding: 0 8px;
-    border: 1px dashed var(--line-strong);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius);
     background: var(--surface);
     font-family: var(--mono);

@@ -41,17 +41,9 @@
 
         const cmd = sel.cmd;
 
-        const upBtn = mk('button', { class: 'btn tiny', text: '↑', title: '上移' });
-        upBtn.addEventListener('click', () => ctx.onMoveUp && ctx.onMoveUp());
-        const downBtn = mk('button', { class: 'btn tiny', text: '↓', title: '下移' });
-        downBtn.addEventListener('click', () => ctx.onMoveDown && ctx.onMoveDown());
-        const delBtn = mk('button', { class: 'btn tiny danger', text: '删除' });
-        delBtn.addEventListener('click', () => ctx.onDeleteCommand && ctx.onDeleteCommand());
-
         form.appendChild(mk('div', { class: 'cmd-head' }, [
             mk('span', { class: 'cmd-type', text: cmd.type }),
-            mk('span', { class: 'muted tiny', text: `第 ${sel.index + 1} 条 · layer ${cmd.layer ?? 0}` }),
-            mk('span', { class: 'cmd-actions' }, [upBtn, downBtn, delBtn])
+            mk('span', { class: 'muted tiny', text: `第 ${sel.index + 1} 条 · layer ${cmd.layer ?? 0}` })
         ]));
 
         switch (cmd.type) {
@@ -493,8 +485,18 @@
                     set
                 });
             }
-            case 'list':
-                return listEditor(cur, set);
+            case 'list': {
+                const ed = listEditor(cur, (v) => {
+                    set(v);
+                    if (cmd.type === 'OptionModel' && window.EventPanel && EventPanel.syncOptionBranches) {
+                        EventPanel.syncOptionBranches(cmd);
+                    }
+                });
+                if (cmd.type === 'OptionModel') {
+                    ed.title = '每行一个选项；选项分支会自动同步（减少选项会删除对应分支里的指令）';
+                }
+                return ed;
+            }
             case 'text':
             default:
                 return textInput(cur == null ? '' : cur, set);

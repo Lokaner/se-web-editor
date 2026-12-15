@@ -129,8 +129,9 @@ checks.push(['改 X 写入 parm[2]', photo.parm[2] === 200]);
 CmdPanel.syncPos(321, 45);
 checks.push(['syncPos 更新 X 输入框', posInputs[0].value === '321']);
 checks.push(['syncPos 更新 Y 输入框', posInputs[1].value === '45']);
-checks.push(['位置字段有「来自变量」复选框', findAll(posCtl, 'INPUT').some((e) => e.attrs.type === 'checkbox')]);
-checks.push(['位置行默认显示两个变量按钮（隐藏）', btnsIn(posCtl).length === 2 && btnsIn(posCtl).every((b) => b.classList.contains('hidden'))]);
+checks.push(['位置字段有「来自变量」开关按钮', findAll(posCtl, 'BUTTON').some((e) => e.textContent === '来自变量' && String(e.className).includes('check'))]);
+const posVarBtns = btnsIn(posCtl).filter((b) => String(b.className).includes('var-btn'));
+checks.push(['位置行默认显示两个变量按钮（隐藏）', posVarBtns.length === 2 && posVarBtns.every((b) => b.classList.contains('hidden'))]);
 
 // 锚点 0–8 九宫格、转动 0–359
 const anchorSel = ctlByLabel(form, '锚点');
@@ -193,18 +194,16 @@ checks.push(['对话模式没有显示位置', fieldByLabel($('cmdForm'), '显�
 checks.push(['对话模式没有显示背景', fieldByLabel($('cmdForm'), '显示背景') === null]);
 
 // 取消暂停 -> place +4
-const pauseBox = findAll(fieldByLabel($('cmdForm'), '是否暂停'), 'INPUT').find((e) => e.attrs.type === 'checkbox');
-pauseBox.checked = false;
-pauseBox._h.change();
+const pauseBox = findAll(fieldByLabel($('cmdForm'), '是否暂停'), 'BUTTON').find((e) => e.textContent === '文字显示完等玩家按确认');
+pauseBox._h.click();
 checks.push(['不暂停写入 place=4', dlg.place === 4]);
 
 /* ---------------- 条件：否则分支 ---------------- */
 const decide = { type: 'DecideModel', layer: 0, parm: [0, 2, 1, 5, 0, 0] };
 CmdPanel.render({ eventId: 1, pageIndex: 0, index: 4, cmd: decide });
 checks.push(['条件表单有否则分支', fieldByLabel($('cmdForm'), '否则分支') !== null]);
-const elseBox = findAll(fieldByLabel($('cmdForm'), '否则分支'), 'INPUT').find((e) => e.attrs.type === 'checkbox');
-elseBox.checked = true;
-elseBox._h.change();
+const elseBox = findAll(fieldByLabel($('cmdForm'), '否则分支'), 'BUTTON')[0];
+elseBox._h.click();
 checks.push(['勾选否则交给结构操作', elseToggles.length === 1 && elseToggles[0] === decide]);
 checks.push(['勾选否则不直接写 parm[5]', decide.parm[5] === 0]);
 
@@ -221,7 +220,7 @@ checks.push(['变量定位时 X 输入框禁用', pvInputs[0].disabled === true]
 checks.push(['变量定位时 Y 输入框禁用', pvInputs[1].disabled === true]);
 checks.push(['变量定位时 parm 未被改动', photoVar.parm[2] === 3 && photoVar.parm[3] === 4]);
 
-const pvBtns = btnsIn(pvCtl);
+const pvBtns = btnsIn(pvCtl).filter((b) => String(b.className).includes('var-btn'));
 checks.push(['变量定位时变量按钮出现', pvBtns.length === 2 && pvBtns.every((b) => !b.classList.contains('hidden'))]);
 
 // 打开变量选择弹窗
@@ -239,9 +238,8 @@ checks.push(['选完弹窗关闭', overlay.style.display === 'none']);
 checks.push(['选变量触发 onChange', changes > changesBefore]);
 
 // 取消「来自变量」→ 输入框恢复
-const pvChk = findAll(pvCtl, 'INPUT').find((e) => e.attrs.type === 'checkbox');
-pvChk.checked = false;
-pvChk._h.change();
+const pvChk = findAll(pvCtl, 'BUTTON').find((e) => e.textContent === '来自变量');
+pvChk._h.click();
 checks.push(['取消来自变量后恢复输入框', photoVar.parm[9] === 0 && pvInputs[0].disabled === false]);
 
 // 缩放 / 旋转 / 编号来自变量时同样切换为变量按钮
@@ -252,7 +250,7 @@ const photoVar2 = {
 CmdPanel.render({ eventId: 1, pageIndex: 0, index: 4, cmd: photoVar2 });
 const f2 = $('cmdForm');
 checks.push(['缩放来自变量时禁用缩放输入', inputsIn(fieldByLabel(f2, '缩放 X / Y'))[0].disabled === true]);
-checks.push(['缩放来自变量时显示两个变量按钮', btnsIn(fieldByLabel(f2, '缩放 X / Y')).length === 2]);
+checks.push(['缩放来自变量时显示两个变量按钮', btnsIn(fieldByLabel(f2, '缩放 X / Y')).filter((b) => String(b.className).includes('var-btn')).length === 2]);
 checks.push(['旋转来自变量时禁用旋转输入', inputsIn(fieldByLabel(f2, '转动 (°)'))[0].disabled === true]);
 checks.push(['编号来自变量时禁用编号输入', inputsIn(fieldByLabel(f2, '编号'))[0].disabled === true]);
 
@@ -269,6 +267,19 @@ grayInp.value = '50';
 grayInp._h.change();
 checks.push(['改灰度写入 parm[4]', tint.parm[4] === 50]);
 checks.push(['改灰度触发预览', previews > pvBefore]);
+
+/* ---------------- 选项头编辑：optionlist 改动同步选项分支 ---------------- */
+const optCmd = { type: 'OptionModel', layer: 0, optionlist: ['是', '否'] };
+const syncedOpts = [];
+globalThis.EventPanel = { syncOptionBranches: (cmd) => { syncedOpts.push(cmd); } };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 8, cmd: optCmd });
+const optTa = findAll($('cmdForm'), 'TEXTAREA').find((e) => String(e.title).indexOf('选项分支') >= 0);
+checks.push(['选项列表编辑框带同步提示', !!optTa]);
+optTa.value = '甲\n乙\n丙';
+optTa._h.change();
+checks.push(['改选项列表写回 optionlist', optCmd.optionlist.join(',') === '甲,乙,丙']);
+checks.push(['改选项列表调用同步分支', syncedOpts.length === 1 && syncedOpts[0] === optCmd]);
+delete globalThis.EventPanel;
 
 /* ---------------- 兜底 ---------------- */
 CmdPanel.render({ eventId: 1, pageIndex: 0, index: 9, cmd: { type: 'ZzUnknownModel', layer: 0, parm: [0, 1, 2, 3, 0, 0] } });

@@ -82,10 +82,12 @@ const map = {
 };
 
 let changes = 0;
+let lastSelect = null;
 EventPanel.init({
   getSwitches: () => ['S1', 'S2'],
   getVariables: () => ['V1', 'V2'],
-  onChange: () => { changes++; }
+  onChange: () => { changes++; },
+  onCommandSelect: (sel, opt) => { lastSelect = { sel, opt }; }
 });
 
 /* ---------------- 断言 ---------------- */
@@ -232,12 +234,14 @@ function foldBtnOf(li) {
 const foldBtn = foldBtnOf($('cmdList').children[1]);
 checks.push(['块指令有折叠按钮', !!foldBtn && foldBtn.textContent === '▾']);
 foldBtn._h.click();
-checks.push(['折叠后子指令隐藏', $('cmdList').children.length === 3]);
+checks.push(['折叠后子指令与结束标记隐藏', $('cmdList').children.length === 2]);
+checks.push(['折叠后不显示结束标记行',
+    $('cmdList').children.every((li) => !li.children.some((c) => c.textContent === '结束'))]);
 checks.push(['折叠图标翻转', foldBtnOf($('cmdList').children[1]).textContent === '▸']);
 foldBtnOf($('cmdList').children[1])._h.click();
 checks.push(['再次点击展开', $('cmdList').children.length === 4]);
 checks.push(['折叠按钮不挤占正文', $('cmdList').children[1].style.paddingLeft === '22px']);
-checks.push(['子指令有缩进引导线', !!$('cmdList').children[2].children.find((c) => c.className === 'c-guides')]);
+checks.push(['子指令有层级左边框缩进', $('cmdList').children[2].style['--indent'] === '16px']);
 
 // 选中第 2 个（两个页）
 EventPanel.render(map);
@@ -288,13 +292,15 @@ checks.push(['插入图片指令', cmds.length === 2 && cmds[1].type === 'PhotoM
 EventPanel.moveCommand(-1);
 checks.push(['上移生效', cmds[0].type === 'PhotoModel' && cmds[1].type === 'DialogModel']);
 
-// 插入块指令会自动补 JudgeEndModel（插在选中项之后）
+// 插入块指令会自动补 JudgeEndModel + 块内空行（插在选中项之后）
 EventPanel.insertCommand('DecideModel');
 checks.push(['插入块自动补结束标记',
-    cmds.length === 4 &&
+    cmds.length === 5 &&
     cmds[1].type === 'DecideModel' &&
-    cmds[2].type === 'JudgeEndModel' &&
-    cmds[2].layer === cmds[1].layer]);
+    cmds[2].type === 'AddModel' &&
+    cmds[2].layer === 1 &&
+    cmds[3].type === 'JudgeEndModel' &&
+    cmds[3].layer === cmds[1].layer]);
 
 // 删除该块：只删除块本身，其余保留
 $('cmdList').children[1]._h.click();
@@ -577,7 +583,9 @@ const tlist = togglePage.CommandList;
 const cond = tlist[0];
 checks.push(['初始没有否则', EventPanel.hasElseFor(cond) === false]);
 EventPanel.toggleElse(cond);
-checks.push(['勾选后插入 ElseModel', tlist.length === 4 && tlist[2].type === 'ElseModel' && tlist[3].type === 'JudgeEndModel']);
+checks.push(['勾选后插入 ElseModel + 分支空行',
+    tlist.length === 5 && tlist[2].type === 'ElseModel' && tlist[3].type === 'AddModel'
+    && tlist[3].layer === 1 && tlist[4].type === 'JudgeEndModel']);
 checks.push(['插入的否则属于这条条件', EventPanel.hasElseFor(cond) === true]);
 checks.push(['勾选写回 parm[5]=1', cond.parm[5] === 1]);
 checks.push(['面板出现「否则」行', $('cmdList').children.some((li) => li.children.some((c) => c.textContent === '否则'))]);
@@ -585,8 +593,283 @@ checks.push(['条件行改成「如果」', $('cmdList').children.some((li) => l
 checks.push(['真分支有配对色', $('cmdList').children.some((li) => String(li.className).includes('b-if'))]);
 checks.push(['否则分支有配对色', $('cmdList').children.some((li) => String(li.className).includes('b-else'))]);
 EventPanel.toggleElse(cond);
-checks.push(['取消后移除 ElseModel', tlist.length === 3 && tlist[2].type === 'JudgeEndModel']);
+checks.push(['取消后移除 ElseModel，空行保留',
+    tlist.length === 4 && tlist[2].type === 'AddModel' && tlist[3].type === 'JudgeEndModel']);
 checks.push(['取消写回 parm[5]=0', cond.parm[5] === 0]);
+
+/* ---------------- 新建嵌套块：自带空行 ---------------- */
+const loopMap = ruleMap([dialogCmd('A')]);
+const loopList = loopMap.events[0].pages[0].CommandList;
+EventPanel.render(loopMap);
+EventPanel.selectById(1);
+EventPanel.insertCommand('LoopModel');
+checks.push(['新建循环：内部自带空行',
+    loopList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'DialogModel:0,LoopModel:0,AddModel:1,JudgeEndModel:0']);
+
+const optMap = ruleMap([dialogCmd('A')]);
+const optList = optMap.events[0].pages[0].CommandList;
+EventPanel.render(optMap);
+EventPanel.selectById(1);
+EventPanel.insertBeforeRow(0, 'OptionModel');
+checks.push(['新建选项：每个选项分支都带空行',
+    optList.filter((c) => c.type === 'ElseModel' && c.layer === 0).length === 2
+    && optList.filter((c) => c.type === 'AddModel' && c.layer === 1).length === 2
+    && optList.filter((c) => c.type === 'JudgeEndModel' && c.layer === 0).length === 1]);
+
+const repMap = ruleMap([dialogCmd('A'), photoCmd('p.png')]);
+const repList = repMap.events[0].pages[0].CommandList;
+EventPanel.render(repMap);
+EventPanel.selectById(1);
+EventPanel.replaceCommandAt(0, 'DecideModel');
+checks.push(['替换成条件：内部自带空行',
+    repList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'DecideModel:0,AddModel:1,JudgeEndModel:0,PhotoModel:0']);
+
+const mvPickMap = ruleMap([dialogCmd('A')]);
+const mvPickList = mvPickMap.events[0].pages[0].CommandList;
+EventPanel.render(mvPickMap);
+EventPanel.selectById(1);
+EventPanel.insertCommand('MoveModel');
+checks.push(['新建移动块：不补结束标记也不塞空行',
+    !mvPickList.some((c) => c.type === 'JudgeEndModel')
+    && mvPickList.filter((c) => c.type === 'AddModel').length === 0]);
+
+/* ---------------- 移动进出嵌套层：自动改 layer ---------------- */
+const mvInMap = ruleMap([
+  photoCmd('top.png'),
+  { type: 'DecideModel', layer: 0, parm: [0, 0, 0, 0, 0, 0] },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const mvInList = mvInMap.events[0].pages[0].CommandList;
+EventPanel.render(mvInMap);
+EventPanel.selectById(1);
+EventPanel.enterReorder(0);
+EventPanel.reorderTo(1, true);
+checks.push(['移动：进嵌套层自动改 layer',
+    mvInList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'DecideModel:0,PhotoModel:1,AddModel:1,JudgeEndModel:0']);
+
+const mvBlockMap = ruleMap([
+  { type: 'DecideModel', layer: 0, parm: [0, 0, 0, 0, 0, 0] },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 },
+  { type: 'DecideModel', layer: 0, parm: [0, 0, 0, 0, 0, 0] },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const mvBlockList = mvBlockMap.events[0].pages[0].CommandList;
+EventPanel.render(mvBlockMap);
+EventPanel.selectById(1);
+EventPanel.enterReorder(3);
+EventPanel.reorderTo(0, true);
+checks.push(['移动：整块进嵌套层，内部一起 +1',
+    mvBlockList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'DecideModel:0,DecideModel:1,AddModel:2,JudgeEndModel:1,AddModel:1,JudgeEndModel:0']);
+EventPanel.enterReorder(1);
+EventPanel.reorderTo(5, true);
+checks.push(['移动：整块移出嵌套层，内部一起 -1',
+    mvBlockList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'DecideModel:0,AddModel:1,JudgeEndModel:0,DecideModel:0,AddModel:1,JudgeEndModel:0']);
+
+const mvOutMap = ruleMap([
+  { type: 'DecideModel', layer: 0, parm: [0, 0, 0, 0, 0, 0] },
+  photoCmd('inner.png'),
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 },
+  dialogCmd('B')
+]);
+const mvOutList = mvOutMap.events[0].pages[0].CommandList;
+mvOutList[1].layer = 1;
+EventPanel.render(mvOutMap);
+EventPanel.selectById(1);
+EventPanel.enterReorder(1);
+EventPanel.reorderTo(4, true);
+checks.push(['移动：单条出嵌套层回到顶层',
+    mvOutList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'DecideModel:0,AddModel:1,JudgeEndModel:0,DialogModel:0,PhotoModel:0']);
+
+const mvElseMap = ruleMap([
+  { type: 'DecideModel', layer: 0, parm: [0, 0, 0, 0, 0, 0] },
+  { type: 'AddModel', layer: 1 },
+  { type: 'ElseModel', layer: 0, content: '否则' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 },
+  dialogCmd('top')
+]);
+const mvElseList = mvElseMap.events[0].pages[0].CommandList;
+EventPanel.render(mvElseMap);
+EventPanel.selectById(1);
+EventPanel.enterReorder(5);
+EventPanel.reorderTo(2, true);
+checks.push(['移动：落到否则分支体内 layer+1',
+    mvElseList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'DecideModel:0,AddModel:1,ElseModel:0,DialogModel:1,AddModel:1,JudgeEndModel:0']);
+
+/* ---------------- 选项块：头支联动 / 禁插 / 禁编辑 / 折叠 ---------------- */
+const optViewMap = ruleMap([
+  { type: 'OptionModel', layer: 0, optionlist: ['是', '否'] },
+  { type: 'ElseModel', layer: 0, content: '是' },
+  { ...dialogCmd('A'), layer: 1 },
+  { type: 'ElseModel', layer: 0, content: '否' },
+  { ...photoCmd('b.png'), layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const optViewList = optViewMap.events[0].pages[0].CommandList;
+EventPanel.render(optViewMap);
+EventPanel.selectById(1);
+checks.push(['选项块行数齐全', $('cmdList').children.length === 6]);
+checks.push(['选项分支显示为「选项 1 / 选项 2」',
+    $('cmdList').children[1].children.some((c) => c.textContent === '选项 1')
+    && $('cmdList').children[3].children.some((c) => c.textContent === '选项 2')]);
+checks.push(['选项头带配对色与选项头徽标',
+    $('cmdList').children[0].children.some((c) => String(c.className).includes('c-option-head'))
+    && String($('cmdList').children[0].className).includes('b-if')]);
+checks.push(['选项分支带分支样式',
+    String($('cmdList').children[1].className).includes('c-option-branch')
+    && String($('cmdList').children[1].className).includes('b-else')]);
+checks.push(['选项头 / 分支同层，分支体缩进一级',
+    $('cmdList').children[0].style.paddingLeft === '22px'
+    && $('cmdList').children[1].style.paddingLeft === '22px'
+    && $('cmdList').children[2].style.paddingLeft === '38px']);
+
+// 选项分支的「编辑」菜单项禁用；无可编辑参数的循环块同样禁用
+EventPanel.openCmdMenu(1, $('cmdList').children[1]);
+const branchEdit = menuEl().children[2];
+checks.push(['选项分支菜单：编辑按钮禁用',
+    branchEdit.textContent === '编辑' && branchEdit.disabled === true]);
+EventPanel.openCmdMenu(0, $('cmdList').children[0]);
+checks.push(['选项头菜单：编辑按钮可用', !menuEl().children[2].disabled]);
+
+// 折叠选项块：所有分支、分支体和结束标记一起收起
+const optFoldBtn = $('cmdList').children[0].children.find((c) => c.textContent === '▾');
+optFoldBtn._h.click();
+checks.push(['折叠选项块：全部分支收起', $('cmdList').children.length === 1]);
+foldBtnOf($('cmdList').children[0])._h.click();
+checks.push(['展开选项块恢复所有行', $('cmdList').children.length === 6]);
+
+// 选中选项头插入 → 进第一个分支体，不许插在头与分支之间
+const guardMap = ruleMap([
+  { type: 'OptionModel', layer: 0, optionlist: ['甲', '乙'] },
+  { type: 'ElseModel', layer: 0, content: '甲' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'ElseModel', layer: 0, content: '乙' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const guardList = guardMap.events[0].pages[0].CommandList;
+EventPanel.render(guardMap);
+EventPanel.selectById(1);
+EventPanel.selectCommand(0);
+EventPanel.insertCommand('DialogModel');
+checks.push(['选项头插入：落进第一个分支体',
+    guardList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'OptionModel:0,ElseModel:0,DialogModel:1,AddModel:1,ElseModel:0,AddModel:1,JudgeEndModel:0']);
+
+// 在分支行上插入 → 落进该分支体内开头
+const guardMap2 = ruleMap([
+  { type: 'OptionModel', layer: 0, optionlist: ['甲', '乙'] },
+  { type: 'ElseModel', layer: 0, content: '甲' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'ElseModel', layer: 0, content: '乙' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const guardList2 = guardMap2.events[0].pages[0].CommandList;
+EventPanel.render(guardMap2);
+EventPanel.selectById(1);
+EventPanel.insertBeforeRow(1, 'DialogModel');
+checks.push(['分支行前插入：落进该分支体内',
+    guardList2.map((c) => c.type + ':' + c.layer).join(',') ===
+    'OptionModel:0,ElseModel:0,DialogModel:1,AddModel:1,ElseModel:0,AddModel:1,JudgeEndModel:0']);
+
+// 拖动落到选项头下半 → 进第一个分支体；落到第一分支上半 → 不能插在头支之间
+const dragOptMap = ruleMap([
+  dialogCmd('top'),
+  { type: 'OptionModel', layer: 0, optionlist: ['甲', '乙'] },
+  { type: 'ElseModel', layer: 0, content: '甲' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'ElseModel', layer: 0, content: '乙' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const dragOptList = dragOptMap.events[0].pages[0].CommandList;
+EventPanel.render(dragOptMap);
+EventPanel.selectById(1);
+EventPanel.enterReorder(0);
+EventPanel.reorderTo(1, true);
+checks.push(['拖动到选项头下半：进第一个分支体',
+    dragOptList.map((c) => c.type + ':' + c.layer).join(',') ===
+    'OptionModel:0,ElseModel:0,DialogModel:1,AddModel:1,ElseModel:0,AddModel:1,JudgeEndModel:0']);
+const dragOptMap2 = ruleMap([
+  dialogCmd('top'),
+  { type: 'OptionModel', layer: 0, optionlist: ['甲', '乙'] },
+  { type: 'ElseModel', layer: 0, content: '甲' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'ElseModel', layer: 0, content: '乙' },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const dragOptList2 = dragOptMap2.events[0].pages[0].CommandList;
+EventPanel.render(dragOptMap2);
+EventPanel.selectById(1);
+EventPanel.enterReorder(0);
+EventPanel.reorderTo(2, false);
+checks.push(['拖动到第一分支上半：落进第一分支体开头',
+    dragOptList2.map((c) => c.type + ':' + c.layer).join(',') ===
+    'OptionModel:0,ElseModel:0,DialogModel:1,AddModel:1,ElseModel:0,AddModel:1,JudgeEndModel:0']);
+
+// 通过头块编辑选项：分支同步增删改名
+const syncMap = ruleMap([
+  { type: 'OptionModel', layer: 0, optionlist: ['甲', '乙'] },
+  { type: 'ElseModel', layer: 0, content: '甲' },
+  { ...dialogCmd('A1'), layer: 1 },
+  { type: 'AddModel', layer: 1 },
+  { type: 'ElseModel', layer: 0, content: '乙' },
+  { ...photoCmd('b.png'), layer: 1 },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+const syncList = syncMap.events[0].pages[0].CommandList;
+EventPanel.render(syncMap);
+EventPanel.selectById(1);
+const syncOpt = syncList[0];
+syncOpt.optionlist = ['甲', '乙', '丙'];
+const syncChanged = EventPanel.syncOptionBranches(syncOpt);
+checks.push(['选项同步：新增分支带分支体与空行',
+    syncChanged === true
+    && syncList.map((c) => c.type + ':' + (c.layer || 0)).join(',') ===
+    'OptionModel:0,ElseModel:0,DialogModel:1,AddModel:1,ElseModel:0,PhotoModel:1,AddModel:1,ElseModel:0,AddModel:1,JudgeEndModel:0'
+    && syncList.filter((c) => c.type === 'ElseModel').map((c) => c.content).join(',') === '甲,乙,丙']);
+syncOpt.optionlist = ['甲', '丙'];
+EventPanel.syncOptionBranches(syncOpt);
+checks.push(['选项同步：减少选项删掉末尾分支',
+    syncList.map((c) => c.type + ':' + (c.layer || 0)).join(',') ===
+    'OptionModel:0,ElseModel:0,DialogModel:1,AddModel:1,ElseModel:0,PhotoModel:1,AddModel:1,JudgeEndModel:0'
+    && syncList.filter((c) => c.type === 'ElseModel').length === 2
+    && syncList.filter((c) => c.type === 'ElseModel').map((c) => c.content).join(',') === '甲,丙'
+    && syncList[syncList.length - 1].type === 'JudgeEndModel']);
+checks.push(['选项同步：无变化返回 false', EventPanel.syncOptionBranches(syncOpt) === false]);
+
+// 循环块：编辑禁用；创建时不跳到指令页
+const loopMenuMap = ruleMap([
+  { type: 'LoopModel', layer: 0 },
+  { type: 'AddModel', layer: 1 },
+  { type: 'JudgeEndModel', layer: 0 }
+]);
+EventPanel.render(loopMenuMap);
+EventPanel.selectById(1);
+EventPanel.openCmdMenu(0, $('cmdList').children[0]);
+checks.push(['循环块菜单：编辑按钮禁用', menuEl().children[2].disabled === true]);
+const focusMap = ruleMap([dialogCmd('A')]);
+EventPanel.render(focusMap);
+EventPanel.selectById(1);
+lastSelect = null;
+EventPanel.insertCommand('LoopModel');
+checks.push(['新建循环：不跳转到编辑页',
+    !!lastSelect && lastSelect.sel && lastSelect.sel.cmd.type === 'LoopModel'
+    && !!lastSelect.opt && lastSelect.opt.focus === false]);
 
 let ok = true;
 for (const [label, pass] of checks) {

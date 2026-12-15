@@ -69,10 +69,22 @@
     }
 
     function check(label, checked, onChange) {
-        const inp = mk('input', { type: 'checkbox' });
-        inp.checked = !!checked;
-        inp.addEventListener('change', () => onChange(inp.checked));
-        return mk('label', { class: 'check' }, [inp, mk('span', { text: label })]);
+        // 开关按钮：和普通按钮同款外观，开启时高亮（不再用复选框）
+        let on = !!checked;
+        const btn = mk('button', { type: 'button', class: 'check' });
+        const paint = () => {
+            btn.className = 'check' + (on ? ' on' : '');
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (label) btn.textContent = label;
+            else btn.textContent = on ? '开' : '关';
+        };
+        paint();
+        btn.addEventListener('click', () => {
+            on = !on;
+            paint();
+            onChange(on);
+        });
+        return btn;
     }
 
     window.UI = { mk, field, selectEl, numInput, textInput, textArea, check };
