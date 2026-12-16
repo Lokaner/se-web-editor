@@ -376,7 +376,7 @@
         ev.jumpFromX = ev.x; ev.jumpFromY = ev.y;
         ev.jumpToX = tx; ev.jumpToY = ty;
         ev.jumpFrame = 0;
-        ev.jumpFrames = 6;   // 跳一步的时长固定（6 帧 ≈ 0.2s @30FPS）
+        ev.jumpFrames = 12;  // 跳一步的时长固定（12 帧 ≈ 0.4s @30FPS）
         ev.jumpActive = true;
         ev.moving = true;
         ev.moveProgress = 0;

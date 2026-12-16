@@ -208,7 +208,7 @@
         jumpFromX = x; jumpFromY = y;
         jumpToX = tx; jumpToY = ty;
         jumpFrame = 0;
-        jumpFrames = 6;   // 跳一步的时长固定（6 帧 ≈ 0.2s @30FPS）
+        jumpFrames = 12;  // 跳一步的时长固定（12 帧 ≈ 0.4s @30FPS）
         jumpActive = true;
         moving = true;
         moveProgress = 0;
