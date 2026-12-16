@@ -376,7 +376,7 @@
         ev.jumpFromX = ev.x; ev.jumpFromY = ev.y;
         ev.jumpToX = tx; ev.jumpToY = ty;
         ev.jumpFrame = 0;
-        ev.jumpFrames = Math.max(2, Math.round(dist / (SPEED_LEVELS[lvl] || SPEED_LEVELS[3])));
+        ev.jumpFrames = Math.max(4, Math.min(18, Math.round(4 + dist * 1.5)));
         ev.jumpActive = true;
         ev.moving = true;
         ev.moveProgress = 0;
@@ -435,7 +435,7 @@
         const t = ev.moveProgress;
         if (ev.jumpActive) {
             const dist = Math.abs(ev.jumpToX - ev.jumpFromX) + Math.abs(ev.jumpToY - ev.jumpFromY);
-            const height = Math.min(TILE_SIZE * 2, 12 + dist * 4);
+            const height = Math.min(TILE_SIZE * 3, TILE_SIZE + dist * 6);
             return {
                 px: (ev.jumpFromX + (ev.jumpToX - ev.jumpFromX) * t) * TILE_SIZE,
                 py: (ev.jumpFromY + (ev.jumpToY - ev.jumpFromY) * t) * TILE_SIZE - Math.sin(Math.PI * t) * height,

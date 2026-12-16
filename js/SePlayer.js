@@ -208,7 +208,7 @@
         jumpFromX = x; jumpFromY = y;
         jumpToX = tx; jumpToY = ty;
         jumpFrame = 0;
-        jumpFrames = Math.max(2, Math.round(dist / (speed || SPEED_LEVELS[DEFAULT_SPEED_LEVEL])));
+        jumpFrames = Math.max(4, Math.min(18, Math.round(4 + dist * 1.5)));
         jumpActive = true;
         moving = true;
         moveProgress = 0;
@@ -302,7 +302,7 @@
         const t = moveProgress;
         if (jumpActive) {
             const dist = Math.abs(jumpToX - jumpFromX) + Math.abs(jumpToY - jumpFromY);
-            const height = Math.min(TILE_SIZE * 2, 12 + dist * 4);
+            const height = Math.min(TILE_SIZE * 3, TILE_SIZE + dist * 6);
             return {
                 px: (jumpFromX + (jumpToX - jumpFromX) * t) * TILE_SIZE,
                 py: (jumpFromY + (jumpToY - jumpFromY) * t) * TILE_SIZE - Math.sin(Math.PI * t) * height
