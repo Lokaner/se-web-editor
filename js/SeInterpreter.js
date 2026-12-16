@@ -58,6 +58,18 @@
     // 特殊控制流（用异常做栈展开）
     const ABORT = { __se: 'abort' };   // 事件中断（MoreModel 模式 3）
     const BREAK = { __se: 'break' };   // 跳出循环（MoreModel 模式 7）
+    // 移动方向工具（不依赖 core/move.js，播放器根目录 index.html 不加载 core）
+    const MOVE_DIRS = ['down', 'left', 'right', 'up'];
+    const MOVE_VEC = {
+        up: { dx: 0, dy: -1 }, down: { dx: 0, dy: 1 },
+        left: { dx: -1, dy: 0 }, right: { dx: 1, dy: 0 }
+    };
+    const TURN_LEFT = { down: 'right', right: 'up', up: 'left', left: 'down' };
+    const TURN_RIGHT = { down: 'left', left: 'up', up: 'right', right: 'down' };
+    const OPPOSITE = { up: 'down', down: 'up', left: 'right', right: 'left' };
+    const moveQueues = new Map();
+    let playerMoveDepth = 0;
+    let playerMoveLocked = false;
 
     function setCommonEvents(list) {
         commonEvents = Array.isArray(list) ? list : [];
@@ -124,7 +136,8 @@
         const id = parm[2];
 
         if (kind === 2) {
-            const ev = ctx && ctx.event;
+            // 「本事件」= 当前脚本执行者；暂态代理会改写 ctx.selfEvent
+            const ev = getSelfEvent(ctx);
             if (window.SeEvent && ev) {
                 SeEvent.setISwitch(ev, id | 0, (op | 0) ? 1 : 0);
             } else {
@@ -430,6 +443,250 @@
 
 
 
+    /* ---------------- 移动指令（MoveModel） ---------------- */
+
+    /** 当前「本事件」：默认 ctx.event，暂态代理后可换成 ctx.selfEvent */
+    function getSelfEvent(ctx) {
+        return (ctx && ctx.selfEvent) || (ctx && ctx.event) || null;
+    }
+
+    /**
+     * targetID：0 = 玩家；-1 = 本事件（暂态代理后的执行者）；1.. = 地图事件 ID。
+     * 返回 { kind:'player'|'event', key, ev? }
+     */
+    function resolveMoveTarget(targetID, ctx) {
+        const id = Number(targetID) || 0;
+        if (id === 0) return { kind: 'player', key: 'player' };
+        if (id === -1) {
+            const ev = getSelfEvent(ctx);
+            return ev ? { kind: 'event', ev: ev, key: 'ev:' + ev.id } : null;
+        }
+        const ev = (window.SeEvent && typeof SeEvent.getById === 'function') ? SeEvent.getById(id) : null;
+        return ev ? { kind: 'event', ev: ev, key: 'ev:' + ev.id } : null;
+    }
+
+    function targetPos(t) {
+        if (t.kind === 'player') return SePlayer.getPosition();
+        return { x: t.ev.x, y: t.ev.y };
+    }
+
+    function targetDir(t) {
+        if (t.kind === 'player') return SePlayer.getDirection();
+        return (SeEvent.getDirection && SeEvent.getDirection(t.ev)) || 'down';
+    }
+
+    function targetMoving(t) {
+        if (t.kind === 'player') return !!(SePlayer.isMoving && SePlayer.isMoving());
+        return !!(SeEvent.isMoving && SeEvent.isMoving(t.ev));
+    }
+
+    function targetSetDir(t, dir) {
+        if (!dir) return;
+        if (t.kind === 'player') { if (SePlayer.setDirection) SePlayer.setDirection(dir); }
+        else if (SeEvent.setDirection) SeEvent.setDirection(t.ev, dir);
+    }
+
+    function targetSetPos(t, nx, ny, dir) {
+        if (t.kind === 'player') {
+            if (SePlayer.setPosition) SePlayer.setPosition(nx, ny, dir);
+        } else if (SeEvent.setPosition) {
+            SeEvent.setPosition(t.ev, nx, ny, dir);
+        }
+    }
+
+    function targetStartStep(t, dir, opts) {
+        if (t.kind === 'player') {
+            return typeof SePlayer.startStep === 'function' ? SePlayer.startStep(dir, opts) : false;
+        }
+        return SeEvent.startStep ? SeEvent.startStep(t.ev, dir, opts) : false;
+    }
+
+    function lockPlayerMove(on) {
+        playerMoveDepth = Math.max(0, playerMoveDepth + (on ? 1 : -1));
+        const want = playerMoveDepth > 0;
+        if (want === playerMoveLocked) return;
+        playerMoveLocked = want;
+        if (window.SePlayer && typeof SePlayer.setScriptLock === 'function') {
+            SePlayer.setScriptLock(want);
+        }
+    }
+
+    function enqueueMove(key, fn) {
+        const prev = moveQueues.get(key) || Promise.resolve();
+        const next = prev.then(fn, fn);
+        const tail = next.catch(() => {});
+        moveQueues.set(key, tail);
+        tail.finally(() => { if (moveQueues.get(key) === tail) moveQueues.delete(key); });
+        return next;
+    }
+
+    async function waitTargetIdle(t, my) {
+        while (my === token) {
+            if (!targetMoving(t)) return true;
+            await nextFrame();
+        }
+        return false;
+    }
+
+    function dirToward(from, to) {
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        if (dx === 0 && dy === 0) return null;
+        if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'right' : 'left';
+        if (Math.abs(dy) > Math.abs(dx)) return dy > 0 ? 'down' : 'up';
+        return dx > 0 ? 'right' : 'left';
+    }
+
+    function mapSize() {
+        const w = (window.SeMap && SeMap.getWidth) ? SeMap.getWidth() : 0;
+        const h = (window.SeMap && SeMap.getHeight) ? SeMap.getHeight() : 0;
+        return { w: w, h: h };
+    }
+
+    async function tryWalkStep(t, dir, keepDir, must, my) {
+        while (my === token) {
+            if (!(await waitTargetIdle(t, my))) return 'aborted';
+            const started = targetStartStep(t, dir, keepDir ? { keepDir: true } : null);
+            if (started) {
+                const done = await waitTargetIdle(t, my);
+                return done ? 'ok' : 'aborted';
+            }
+            if (!must) return 'blocked';
+            await nextFrame();
+        }
+        return 'aborted';
+    }
+
+    async function execMoveStep(t, step, must, ctx, my) {
+        if (!step || step.type === 'AddModel') return 'ok';
+        const code = step.code;
+        const parm = step.parm || [];
+        const pos = targetPos(t);
+        const curDir = targetDir(t) || 'down';
+        const playerPos = (window.SePlayer && SePlayer.getPosition) ? SePlayer.getPosition() : pos;
+
+        // 0–3 走一步 / 4–7 转向
+        if (code >= 0 && code <= 3) {
+            return tryWalkStep(t, MOVE_DIRS[code], false, must, my);
+        }
+        if (code >= 4 && code <= 7) {
+            targetSetDir(t, MOVE_DIRS[code - 4]);
+            return 'ok';
+        }
+        if (code === 8) { targetSetDir(t, TURN_LEFT[curDir] || curDir); return 'ok'; }
+        if (code === 9) { targetSetDir(t, TURN_RIGHT[curDir] || curDir); return 'ok'; }
+        if (code === 10) { targetSetDir(t, OPPOSITE[curDir] || curDir); return 'ok'; }
+        if (code === 11) {
+            targetSetDir(t, MOVE_DIRS[Math.floor(Math.random() * 4)]);
+            return 'ok';
+        }
+        if (code === 12 || code === 13) {
+            const d = dirToward(pos, playerPos);
+            if (!d) return (code === 12 && !must) ? 'blocked' : 'ok';
+            const mv = code === 12 ? d : (OPPOSITE[d] || d);
+            return tryWalkStep(t, mv, false, must, my);
+        }
+        if (code === 14 || code === 15) {
+            const d = dirToward(pos, playerPos);
+            if (d) targetSetDir(t, code === 14 ? d : (OPPOSITE[d] || d));
+            return 'ok';
+        }
+        if (code === 16) return tryWalkStep(t, curDir, false, must, my);
+        if (code === 17) return tryWalkStep(t, OPPOSITE[curDir] || curDir, true, must, my);
+        if (code === 18) {
+            // 随机移动：随机选一个方向，受阻时按 must 处理
+            while (my === token) {
+                const d = MOVE_DIRS[Math.floor(Math.random() * 4)];
+                const r = await tryWalkStep(t, d, false, false, my);
+                if (r === 'ok' || r === 'aborted') return r;
+                if (!must) {
+                    // 没 must 就尝试一次；仍然没动则结束这一步
+                    return 'done';
+                }
+                await nextFrame();
+            }
+            return 'aborted';
+        }
+        if (code >= 19 && code <= 23) {
+            const lvl = code - 18;   // 1..5
+            if (t.kind === 'player') { if (SePlayer.setSpeedLevel) SePlayer.setSpeedLevel(lvl); }
+            else t.ev.moveSpeed = lvl;
+            return 'ok';
+        }
+        if (code >= 24 && code <= 28) {
+            // 频率只影响事件自主移动；目前没有自主移动，先记录在目标上
+            const lvl = code - 23;   // 1..5
+            if (t.kind === 'event') t.ev.moveFrequency = lvl;
+            return 'ok';
+        }
+        if (code === 29) {
+            // 相对跳：x/y 是偏移
+            const nx = pos.x + (Number(parm[0]) || 0);
+            const ny = pos.y + (Number(parm[1]) || 0);
+            return doTeleport(t, nx, ny, must, my);
+        }
+        if (code === 32 || code === 35) {
+            // 绝对坐标（移动至 / 跳至）
+            return doTeleport(t, Number(parm[0]) || 0, Number(parm[1]) || 0, must, my);
+        }
+        if (code === 38) {
+            const frames = Math.max(0, Math.min(9999, Number(parm[0]) | 0));
+            const done = await waitFrames(frames, ctx);
+            return done ? 'ok' : 'aborted';
+        }
+        warnOnce('MoveItemModel(code=' + code + ')');
+        return 'ok';
+    }
+
+    async function doTeleport(t, nx, ny, must, my) {
+        while (my === token) {
+            const { w, h } = mapSize();
+            if (Number.isInteger(nx) && Number.isInteger(ny) && nx >= 0 && ny >= 0 && (!w || nx < w) && (!h || ny < h)) {
+                targetSetPos(t, nx, ny);
+                return 'ok';
+            }
+            if (!must) return 'blocked';
+            await nextFrame();
+        }
+        return 'aborted';
+    }
+
+    async function runMoveSequence(t, cmd, ctx, my) {
+        const steps = (cmd.moveList || []).filter((s) => s && s.type !== 'AddModel');
+        if (!steps.length) return;
+        const must = !!cmd.must;
+        do {
+            for (const step of steps) {
+                if (my !== token) return;
+                const r = await execMoveStep(t, step, must, ctx, my);
+                if (r === 'aborted' || r === 'blocked') return;
+            }
+            if (!cmd.loop) return;
+            await nextFrame();
+        } while (my === token);
+    }
+
+    async function runMoveBlock(cmd, ctx) {
+        const t = resolveMoveTarget(cmd.targetID, ctx);
+        if (!t) {
+            warnOnce('MoveModel(目标不存在 ' + cmd.targetID + ')');
+            return;
+        }
+        const my = token;
+        const task = enqueueMove(t.key, async () => {
+            if (my !== token) return;
+            const lock = t.kind === 'player';
+            if (lock) lockPlayerMove(true);
+            try {
+                await runMoveSequence(t, cmd, ctx, my);
+            } finally {
+                if (lock) lockPlayerMove(false);
+            }
+        });
+        if (cmd.wait) await task;
+        else task.catch((e) => console.warn('[SeInterpreter] 移动执行失败', e));
+    }
+
     async function callHandler(cmd, ctx) {
         const h = window.SeCommandHandlers && window.SeCommandHandlers[cmd.type];
         if (!h || typeof h.execute !== 'function') {
@@ -565,6 +822,15 @@
 
                 case 'JumpModel':
                     await doJump(cmd.parm, ctx);
+                    break;
+
+                case 'MoveModel':
+                    await runMoveBlock(cmd, ctx);
+                    break;
+
+                case 'MoveItemModel':
+                case 'JumpItemModel':
+                    // 镜像行：已并入 MoveModel.moveList，解释器不单独执行
                     break;
 
                 case 'DialogModel':

@@ -43,6 +43,8 @@
     // 速度
     let speedLevel = DEFAULT_SPEED_LEVEL;
     let speed = SPEED_LEVELS[speedLevel]; // 格/帧
+    // 脚本移动（MoveModel）期间锁住玩家手动输入，避免和剧本抢方向
+    let scriptLock = false;
 
     // 动画
     let animFrame = 0;
@@ -126,12 +128,35 @@
 
     function startMove(dir) {
         const vec = DIR_VEC[dir];
+        if (!vec) return;
         fromX = x;
         fromY = y;
         toX = x + vec.dx;
         toY = y + vec.dy;
         moving = true;
         moveProgress = 0;
+    }
+
+    /** 脚本移动：检查通行后开始走一格。dir 非法/受阻返回 false */
+    function startStep(dir, opts) {
+        if (!DIR_VEC[dir]) return false;
+        if (opts && opts.keepDir) {
+            if (window.SeMap && !SeMap.canMove(x, y, dir)) return false;
+        } else {
+            direction = dir;
+            if (window.SeMap && !SeMap.canMove(x, y, dir)) return false;
+        }
+        startMove(dir);
+        walkAnimating = true;
+        return true;
+    }
+
+    function setDirection(dir) {
+        if (DIR_ROW[dir] !== undefined) direction = dir;
+    }
+
+    function setScriptLock(v) {
+        scriptLock = !!v;
     }
 
     // ========== 动画 ==========
@@ -171,7 +196,7 @@
         // 自动事件在两次循环之间会短暂 isRunning=false，用 autorunBusy 补上这段空档，
         // 否则玩家能在每个循环边界「溜」一格
         const autorun = !!(window.SeEvent && typeof SeEvent.hasAutorunBusy === 'function' && SeEvent.hasAutorunBusy());
-        const blocking = !!(window.SeCommand && SeCommand.isRunning()) || autorun;
+        const blocking = !!(window.SeCommand && SeCommand.isRunning()) || autorun || scriptLock;
 
         // 已经开始的一格必须走完：事件中途开始阻塞也照样走完，不卡在半格
         if (moving) {
@@ -350,6 +375,9 @@
         // 速度
         setSpeedLevel: setSpeedLevel,
         getSpeedLevel: getSpeedLevel,
+        startStep: startStep,
+        setDirection: setDirection,
+        setScriptLock: setScriptLock,
 
         // 角色
         getActiveActorId: getActiveActorId,

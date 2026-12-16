@@ -30,6 +30,9 @@
     let frameCount = 0;
     let flagsDirty = false;   // 变量/开关改动过，下一帧统一重判页面（避免一帧内多次全量扫描）
 
+    const ROW_DIR = ['down', 'left', 'right', 'up'];
+    const OPPOSITE_DIR = { up: 'down', down: 'up', left: 'right', right: 'left' };
+
     // ========== 页条件 ==========
 
     /**
@@ -131,9 +134,15 @@
             ev.animTimer = 0;
             ev.parallelBusy = false;
             ev.autorunBusy = false;
-            ev.contactBusy = false;
-            ev.contactCell = null;
-            return;
+        ev.contactBusy = false;
+        ev.contactCell = null;
+        ev.dir = 'down';
+        ev.moving = false;
+        ev.moveProgress = 0;
+        ev.fromX = ev.x; ev.fromY = ev.y; ev.toX = ev.x; ev.toY = ev.y;
+        ev.walkAnimating = false;
+        ev.animTimer = 0;
+        return;
         }
 
         ev.pass = pg.Pass || 0;
@@ -149,6 +158,7 @@
         ev.headIndex = headIndex;
         ev.row = Math.floor(headIndex / 4);
         ev.col = headIndex % 4;
+        ev.dir = ROW_DIR[ev.row] || 'down';
 
         const cached = ev.images && ev.images[idx];
         ev.image = cached ? cached.image : null;
@@ -159,6 +169,10 @@
         ev.autorunBusy = false;
         ev.contactBusy = false;
         ev.contactCell = null;
+        ev.moving = false;
+        ev.moveProgress = 0;
+        ev.fromX = ev.x; ev.fromY = ev.y; ev.toX = ev.x; ev.toY = ev.y;
+        ev.walkAnimating = false;
 
         if (resetAnim) {
             ev.animFrame = ev.idle === 1 ? 0 : ev.col;
@@ -268,6 +282,12 @@
                 contactCell: null,
                 iswKey,
                 iswitch: savedIsw ? savedIsw.slice() : [0, 0, 0, 0],
+                dir: 'down',
+                moving: false,
+                moveProgress: 0,
+                fromX: x, fromY: y, toX: x, toY: y,
+                walkAnimating: false,
+                moveSpeed: 3,
             };
             // 初始页：从最后一页往前找
             applyPage(ev, pickPage(ev), true);
@@ -281,6 +301,10 @@
 
     function updateAnimations() {
         for (const ev of events) {
+            if (ev.moving) {
+                // 行走动画由 advanceMovement 推进
+                continue;
+            }
             if (ev.idle === 1 && ev.image) {
                 const duration = ANIM_FRAME_DURATION[ev.moveSpeed] || 1;
                 ev.animTimer += 1;
@@ -296,6 +320,84 @@
     }
 
     // ========== 触发 ==========
+
+    /* ---------------- 脚本移动（MoveModel） ---------------- */
+
+    function setDirection(ev, dir) {
+        if (!ev || ROW_DIR.indexOf(dir) < 0 || DIR_ROW[dir] === undefined) return;
+        ev.dir = dir;
+        ev.row = DIR_ROW[dir];
+    }
+
+    function getDirection(ev) { return ev ? ev.dir : 'down'; }
+
+    function isMoving(ev) { return !!(ev && ev.moving); }
+
+    function setPosition(ev, nx, ny, dir) {
+        if (!ev) return;
+        ev.x = nx; ev.y = ny;
+        ev.fromX = nx; ev.fromY = ny; ev.toX = nx; ev.toY = ny;
+        ev.moving = false;
+        ev.moveProgress = 0;
+        ev.walkAnimating = false;
+        if (SeMap && SeMap.getWidth) ev.pos = ny * SeMap.getWidth() + nx;
+        if (dir) setDirection(ev, dir);
+    }
+
+    function startStep(ev, dir, opts) {
+        if (!ev || !DIR_VEC[dir]) return false;
+        const keepDir = !!(opts && opts.keepDir);
+        if (!keepDir) setDirection(ev, dir);
+        if (window.SeMap && !SeMap.canMove(ev.x, ev.y, dir)) return false;
+        ev.fromX = ev.x; ev.fromY = ev.y;
+        ev.toX = ev.x + DIR_VEC[dir].dx;
+        ev.toY = ev.y + DIR_VEC[dir].dy;
+        ev.moving = true;
+        ev.moveProgress = 0;
+        ev.walkAnimating = true;
+        ev.animTimer = 0;
+        return true;
+    }
+
+    function stepMovement(ev) {
+        const lvl = Math.max(1, Math.min(5, ev.moveSpeed || 3));
+        ev.moveProgress += SPEED_LEVELS[lvl] || SPEED_LEVELS[3];
+        if (ev.moveProgress >= 1) {
+            ev.x = ev.toX;
+            ev.y = ev.toY;
+            ev.moving = false;
+            ev.moveProgress = 0;
+            ev.walkAnimating = false;
+            ev.animFrame = ev.col;
+            ev.animTimer = 0;
+            ev.pos = ev.y * (SeMap.getWidth ? SeMap.getWidth() : 0) + ev.x;
+        }
+    }
+
+    function advanceMovement() {
+        for (const ev of events) {
+            if (!ev.moving) continue;
+            stepMovement(ev);
+            if (ev.moving && ev.walkAnimating) {
+                const lvl = Math.max(1, Math.min(5, ev.moveSpeed || 3));
+                const dur = ANIM_FRAME_DURATION[lvl] || 1;
+                ev.animTimer += 1;
+                if (ev.animTimer >= dur) {
+                    ev.animTimer -= dur;
+                    ev.animFrame = (ev.animFrame + 1) % ANIM_FRAME_COUNT;
+                }
+            }
+        }
+    }
+
+    function getPixelPositionFor(ev) {
+        if (!ev || !ev.moving) return ev ? { px: ev.x * TILE_SIZE, py: ev.y * TILE_SIZE } : { px: 0, py: 0 };
+        const t = ev.moveProgress;
+        return {
+            px: (ev.fromX + (ev.toX - ev.fromX) * t) * TILE_SIZE,
+            py: (ev.fromY + (ev.toY - ev.fromY) * t) * TILE_SIZE,
+        };
+    }
 
     /** 交互（Execute=0）：按 A，面前 pass=0 或脚下 pass=1 */
     function triggerInteractive() {
@@ -406,6 +508,7 @@
             refreshPages();
         }
 
+        advanceMovement();
         updateAnimations();
 
         triggerParallel();
@@ -424,8 +527,8 @@
 
             sprites.push({
                 y: ev.y,
-                px: ev.x * TILE_SIZE,
-                py: ev.y * TILE_SIZE,
+                px: getPixelPositionFor(ev).px,
+                py: getPixelPositionFor(ev).py,
                 topLayer: ev.topLayer,
                 image: ev.image,
                 frameX: ev.animFrame,
@@ -495,5 +598,10 @@
         setISwitch,
         dumpISwitches,
         loadISwitches,
+        setDirection,
+        getDirection,
+        isMoving,
+        setPosition,
+        startStep,
     };
 })();
