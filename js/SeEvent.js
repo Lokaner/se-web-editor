@@ -139,10 +139,12 @@
         ev.dir = 'down';
         ev.moving = false;
         ev.moveProgress = 0;
-        ev.fromX = ev.x; ev.fromY = ev.y; ev.toX = ev.x; ev.toY = ev.y;
-        ev.walkAnimating = false;
-        ev.animTimer = 0;
-        return;
+            ev.fromX = ev.x; ev.fromY = ev.y; ev.toX = ev.x; ev.toY = ev.y;
+            ev.walkAnimating = false;
+            ev.animTimer = 0;
+            ev.jumpActive = false;
+            ev.moveFrequency = null;
+            return;
         }
 
         ev.pass = pg.Pass || 0;
@@ -173,6 +175,8 @@
         ev.moveProgress = 0;
         ev.fromX = ev.x; ev.fromY = ev.y; ev.toX = ev.x; ev.toY = ev.y;
         ev.walkAnimating = false;
+        ev.jumpActive = false;
+        ev.moveFrequency = null;
 
         if (resetAnim) {
             ev.animFrame = ev.idle === 1 ? 0 : ev.col;
@@ -288,6 +292,8 @@
                 fromX: x, fromY: y, toX: x, toY: y,
                 walkAnimating: false,
                 moveSpeed: 3,
+                moveFrequency: null,
+                jumpActive: false,
             };
             // 初始页：从最后一页往前找
             applyPage(ev, pickPage(ev), true);
@@ -340,6 +346,7 @@
         ev.moving = false;
         ev.moveProgress = 0;
         ev.walkAnimating = false;
+        ev.jumpActive = false;
         if (SeMap && SeMap.getWidth) ev.pos = ny * SeMap.getWidth() + nx;
         if (dir) setDirection(ev, dir);
     }
@@ -356,7 +363,39 @@
         ev.moveProgress = 0;
         ev.walkAnimating = true;
         ev.animTimer = 0;
+        ev.jumpActive = false;
         return true;
+    }
+
+    /** 跳至目标格（抛物线过渡），返回是否已开始 */
+    function startJump(ev, tx, ty) {
+        if (!ev) return false;
+        const dist = Math.abs(tx - (ev.x || 0)) + Math.abs(ty - (ev.y || 0));
+        if (dist <= 0) return false;
+        const lvl = Math.max(1, Math.min(5, ev.moveSpeed || 3));
+        ev.jumpFromX = ev.x; ev.jumpFromY = ev.y;
+        ev.jumpToX = tx; ev.jumpToY = ty;
+        ev.jumpFrame = 0;
+        ev.jumpFrames = Math.max(2, Math.round(dist / (SPEED_LEVELS[lvl] || SPEED_LEVELS[3])));
+        ev.jumpActive = true;
+        ev.moving = true;
+        ev.moveProgress = 0;
+        ev.walkAnimating = false;
+        return true;
+    }
+
+    function stepJump(ev) {
+        ev.jumpFrame += 1;
+        ev.moveProgress = Math.min(1, ev.jumpFrame / ev.jumpFrames);
+        if (ev.moveProgress >= 1) {
+            ev.x = ev.jumpToX; ev.y = ev.jumpToY;
+            ev.moving = false;
+            ev.jumpActive = false;
+            ev.moveProgress = 0;
+            ev.pos = ev.y * (SeMap.getWidth ? SeMap.getWidth() : 0) + ev.x;
+            return true;
+        }
+        return false;
     }
 
     function stepMovement(ev) {
@@ -377,10 +416,11 @@
     function advanceMovement() {
         for (const ev of events) {
             if (!ev.moving) continue;
-            stepMovement(ev);
+            if (ev.jumpActive) stepJump(ev); else stepMovement(ev);
             if (ev.moving && ev.walkAnimating) {
                 const lvl = Math.max(1, Math.min(5, ev.moveSpeed || 3));
-                const dur = ANIM_FRAME_DURATION[lvl] || 1;
+                const freq = ev.moveFrequency || lvl;
+                const dur = ANIM_FRAME_DURATION[freq] || 1;
                 ev.animTimer += 1;
                 if (ev.animTimer >= dur) {
                     ev.animTimer -= dur;
@@ -393,6 +433,14 @@
     function getPixelPositionFor(ev) {
         if (!ev || !ev.moving) return ev ? { px: ev.x * TILE_SIZE, py: ev.y * TILE_SIZE } : { px: 0, py: 0 };
         const t = ev.moveProgress;
+        if (ev.jumpActive) {
+            const dist = Math.abs(ev.jumpToX - ev.jumpFromX) + Math.abs(ev.jumpToY - ev.jumpFromY);
+            const height = Math.min(TILE_SIZE * 2, 12 + dist * 4);
+            return {
+                px: (ev.jumpFromX + (ev.jumpToX - ev.jumpFromX) * t) * TILE_SIZE,
+                py: (ev.jumpFromY + (ev.jumpToY - ev.jumpFromY) * t) * TILE_SIZE - Math.sin(Math.PI * t) * height,
+            };
+        }
         return {
             px: (ev.fromX + (ev.toX - ev.fromX) * t) * TILE_SIZE,
             py: (ev.fromY + (ev.toY - ev.fromY) * t) * TILE_SIZE,
@@ -603,5 +651,6 @@
         isMoving,
         setPosition,
         startStep,
+        startJump,
     };
 })();

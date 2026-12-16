@@ -501,6 +501,13 @@
         return SeEvent.startStep ? SeEvent.startStep(t.ev, dir, opts) : false;
     }
 
+    function targetStartJump(t, nx, ny) {
+        if (t.kind === 'player') {
+            return typeof SePlayer.startJump === 'function' ? SePlayer.startJump(nx, ny) : false;
+        }
+        return SeEvent.startJump ? SeEvent.startJump(t.ev, nx, ny) : false;
+    }
+
     function lockPlayerMove(on) {
         playerMoveDepth = Math.max(0, playerMoveDepth + (on ? 1 : -1));
         const want = playerMoveDepth > 0;
@@ -528,13 +535,22 @@
         return false;
     }
 
-    function dirToward(from, to) {
+    function dirToward(from, to, curDir, away) {
         const dx = to.x - from.x;
         const dy = to.y - from.y;
         if (dx === 0 && dy === 0) return null;
-        if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'right' : 'left';
-        if (Math.abs(dy) > Math.abs(dx)) return dy > 0 ? 'down' : 'up';
-        return dx > 0 ? 'right' : 'left';
+        const horizontal = dx > 0 ? 'right' : 'left';
+        const vertical = dy > 0 ? 'down' : 'up';
+        // 45°线上：若当前朝向本身就是候选方向之一，保持（豁免位）；否则优先上下
+        if (Math.abs(dx) === Math.abs(dy)) {
+            let h = away ? (OPPOSITE[horizontal] || horizontal) : horizontal;
+            let v = away ? (OPPOSITE[vertical] || vertical) : vertical;
+            if (curDir === h || curDir === v) return curDir;
+            return v;
+        }
+        let d = Math.abs(dx) > Math.abs(dy) ? horizontal : vertical;
+        if (away) d = OPPOSITE[d] || d;
+        return d;
     }
 
     function mapSize() {
@@ -581,14 +597,13 @@
             return 'ok';
         }
         if (code === 12 || code === 13) {
-            const d = dirToward(pos, playerPos);
+            const d = dirToward(pos, playerPos, curDir, code === 13);
             if (!d) return (code === 12 && !must) ? 'blocked' : 'ok';
-            const mv = code === 12 ? d : (OPPOSITE[d] || d);
-            return tryWalkStep(t, mv, false, must, my);
+            return tryWalkStep(t, d, false, must, my);
         }
         if (code === 14 || code === 15) {
-            const d = dirToward(pos, playerPos);
-            if (d) targetSetDir(t, code === 14 ? d : (OPPOSITE[d] || d));
+            const d = dirToward(pos, playerPos, curDir, code === 15);
+            if (d) targetSetDir(t, d);
             return 'ok';
         }
         if (code === 16) return tryWalkStep(t, curDir, false, must, my);
@@ -614,9 +629,10 @@
             return 'ok';
         }
         if (code >= 24 && code <= 28) {
-            // 频率只影响事件自主移动；目前没有自主移动，先记录在目标上
+            // 频率是行走动画轮播周期（与速度档独立）
             const lvl = code - 23;   // 1..5
-            if (t.kind === 'event') t.ev.moveFrequency = lvl;
+            if (t.kind === 'player') { if (SePlayer.setFrequencyLevel) SePlayer.setFrequencyLevel(lvl); }
+            else t.ev.moveFrequency = lvl;
             return 'ok';
         }
         if (code === 29) {
@@ -642,6 +658,13 @@
         while (my === token) {
             const { w, h } = mapSize();
             if (Number.isInteger(nx) && Number.isInteger(ny) && nx >= 0 && ny >= 0 && (!w || nx < w) && (!h || ny < h)) {
+                const pos = targetPos(t);
+                if (pos.x === nx && pos.y === ny) return 'ok';
+                if (targetStartJump(t, nx, ny)) {
+                    const done = await waitTargetIdle(t, my);
+                    return done ? 'ok' : 'aborted';
+                }
+                // 没有抛物线接口时退回到瞬移
                 targetSetPos(t, nx, ny);
                 return 'ok';
             }

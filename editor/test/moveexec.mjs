@@ -49,7 +49,14 @@ globalThis.SePlayer = {
     setDirection: (d) => { state.player.dir = d; state.log.push('player.dir:' + d); },
     setPosition: (x, y, d) => { state.player.x = x; state.player.y = y; state.player.moving = false; if (d) state.player.dir = d; },
     setSpeedLevel: (l) => { state.player.speed = l; },
+    setFrequencyLevel: (l) => { state.player.freq = l; },
     setScriptLock: (v) => { state.player.lock = !!v; },
+    startJump: (tx, ty) => {
+        state.player.pending = { toX: tx, toY: ty };
+        state.player.moving = true;
+        state.log.push('player.jump:' + tx + ',' + ty);
+        return true;
+    },
     startStep: (dir, opts) => {
         if (!globalThis.SeMap.canMove(state.player.x, state.player.y, dir)) return false;
         if (!(opts && opts.keepDir)) state.player.dir = dir;
@@ -72,6 +79,12 @@ globalThis.SeEvent = {
         const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[dir];
         e.pending = { toX: e.x + d[0], toY: e.y + d[1] };
         e.moving = true;
+        return true;
+    },
+    startJump: (e, tx, ty) => {
+        e.pending = { toX: tx, toY: ty };
+        e.moving = true;
+        state.log.push('ev' + e.id + '.jump:' + tx + ',' + ty);
         return true;
     },
     getISwitch: (e, i) => !!(e && e.isw && e.isw[i]),
@@ -232,6 +245,39 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     state.events = [evA, evB];
     await SeInterpreter.run([VAR([2, 1, 0, 0, 0, 0])], { event: evA, selfEvent: evB });
     ok('独立开关写入 selfEvent 而非 event', evB.isw && evB.isw[0] === 1 && !(evA.isw && evA.isw[0]));
+}
+
+/* ---------------- 10. 45° 方向 / 上下优先 ---------------- */
+{
+    fresh();
+    const ev = { id: 3, x: 5, y: 5, dir: 'right' };
+    state.events = [ev];
+    state.player = { x: 3, y: 3, dir: 'down', moving: false, speed: 2, lock: false };
+    // 玩家在左上 45°：当前朝右不在候选（上/左）里 → 优先上下 → 朝上
+    await SeInterpreter.run([MOVE({ targetID: 3, wait: true, moveList: [WALK(14)] })], {});
+    ok('45° 当前朝向不在候选中 → 朝上优先', ev.dir === 'up');
+    // 当前朝下不在候选（上/左）→ 仍优先上下 → 朝上
+    await SeInterpreter.run([MOVE({ targetID: 3, wait: true, moveList: [WALK(4), WALK(14)] })], {});
+    ok('45° 当前朝向不在候选中 → 朝上', ev.dir === 'up');
+    // 当前朝上在候选里 → 保持
+    await SeInterpreter.run([MOVE({ targetID: 3, wait: true, moveList: [WALK(7), WALK(14)] })], {});
+    ok('45° 当前朝向在候选中 → 保持朝上', ev.dir === 'up');
+    // 背向主角（右下 45°，玩家 3,3 → 事件 5,5）：背向候选 上/左... 实际 away 候选中含 up
+    await SeInterpreter.run([MOVE({ targetID: 3, wait: true, moveList: [WALK(14)] })], {});
+    ok('面向主角（玩家在右下 45°）→ 朝上或朝左', ev.dir === 'up' || ev.dir === 'left');
+}
+
+/* ---------------- 11. 32 跳转（抛物线接口） + 频率独立 ---------------- */
+{
+    fresh();
+    const ev = { id: 4, x: 2, y: 2, dir: 'down' };
+    state.events = [ev];
+    await SeInterpreter.run([MOVE({ targetID: 4, wait: true, moveList: [JUMP(32, [6, 4])] })], {});
+    ok('32 跳转调用 startJump 并移动到目标', state.log.includes('ev4.jump:6,4') && ev.x === 6 && ev.y === 4);
+    // 玩家速度 4 / 频率 2 独立
+    state.player = { x: 1, y: 1, dir: 'down', moving: false, speed: 2, lock: false };
+    await SeInterpreter.run([MOVE({ targetID: 0, wait: true, moveList: [WALK(22), WALK(25)] })], {});
+    ok('速度档 4 与频率档 2 分别写入', state.player.speed === 4 && state.player.freq === 2);
 }
 
 /* ---------------- 汇总 ---------------- */

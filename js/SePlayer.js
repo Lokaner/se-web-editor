@@ -41,10 +41,16 @@
     let moveProgress = 0;
 
     // 速度
-    let speedLevel = DEFAULT_SPEED_LEVEL;
-    let speed = SPEED_LEVELS[speedLevel]; // 格/帧
-    // 脚本移动（MoveModel）期间锁住玩家手动输入，避免和剧本抢方向
-    let scriptLock = false;
+        let speedLevel = DEFAULT_SPEED_LEVEL;
+        let speed = SPEED_LEVELS[speedLevel]; // 格/帧
+        // 行走动画频率档（24–28）：与速度相互独立；默认为 null = 跟随速度档
+        let animFrequencyLevel = null;
+        // 脚本移动（MoveModel）期间锁住玩家手动输入，避免和剧本抢方向
+        let scriptLock = false;
+        // 抛物线跳转动画状态
+        let jumpActive = false;
+        let jumpFromX = 0, jumpFromY = 0, jumpToX = 0, jumpToY = 0;
+        let jumpFrame = 0, jumpFrames = 1;
 
     // 动画
     let animFrame = 0;
@@ -121,6 +127,7 @@
         walkAnimating = false;
         animFrame = 0;
         animTimer = 0;
+        jumpActive = false;
         if (dir) direction = dir;
     }
 
@@ -135,6 +142,7 @@
         toY = y + vec.dy;
         moving = true;
         moveProgress = 0;
+        jumpActive = false;
     }
 
     /** 脚本移动：检查通行后开始走一格。dir 非法/受阻返回 false */
@@ -168,7 +176,8 @@
             return;
         }
 
-        const duration = ANIM_FRAME_DURATION[speedLevel] || 1;
+        const freq = animFrequencyLevel || speedLevel;
+        const duration = ANIM_FRAME_DURATION[freq] || 1;
 
         animTimer += 1;
         if (animTimer >= duration) {
@@ -192,6 +201,36 @@
         return false;
     }
 
+    /** 跳到目标格（抛物线过渡）。帧数由距离与当前速度档决定 */
+    function startJump(tx, ty) {
+        const dist = Math.abs(tx - x) + Math.abs(ty - y);
+        if (dist <= 0) return false;
+        jumpFromX = x; jumpFromY = y;
+        jumpToX = tx; jumpToY = ty;
+        jumpFrame = 0;
+        jumpFrames = Math.max(2, Math.round(dist / (speed || SPEED_LEVELS[DEFAULT_SPEED_LEVEL])));
+        jumpActive = true;
+        moving = true;
+        moveProgress = 0;
+        walkAnimating = false;
+        animFrame = 0;
+        animTimer = 0;
+        return true;
+    }
+
+    function stepJump() {
+        jumpFrame += 1;
+        moveProgress = Math.min(1, jumpFrame / jumpFrames);
+        if (moveProgress >= 1) {
+            x = jumpToX; y = jumpToY;
+            moving = false;
+            jumpActive = false;
+            moveProgress = 0;
+            return true;
+        }
+        return false;
+    }
+
     function update() {
         // 自动事件在两次循环之间会短暂 isRunning=false，用 autorunBusy 补上这段空档，
         // 否则玩家能在每个循环边界「溜」一格
@@ -200,7 +239,7 @@
 
         // 已经开始的一格必须走完：事件中途开始阻塞也照样走完，不卡在半格
         if (moving) {
-            const arrived = stepMove();
+            const arrived = jumpActive ? stepJump() : stepMove();
             if (walkAnimating) advanceAnimation();
             if (arrived) {
                 walkAnimating = false;
@@ -261,6 +300,14 @@
             };
         }
         const t = moveProgress;
+        if (jumpActive) {
+            const dist = Math.abs(jumpToX - jumpFromX) + Math.abs(jumpToY - jumpFromY);
+            const height = Math.min(TILE_SIZE * 2, 12 + dist * 4);
+            return {
+                px: (jumpFromX + (jumpToX - jumpFromX) * t) * TILE_SIZE,
+                py: (jumpFromY + (jumpToY - jumpFromY) * t) * TILE_SIZE - Math.sin(Math.PI * t) * height
+            };
+        }
         const px = (fromX + (toX - fromX) * t) * TILE_SIZE;
         const py = (fromY + (toY - fromY) * t) * TILE_SIZE;
         return {
@@ -330,12 +377,22 @@
 
     // ========== 速度档位 ==========
 
-    function setSpeedLevel(level) {
+        function setSpeedLevel(level) {
         if (SPEED_LEVELS[level] !== undefined) {
             speedLevel = level;
             speed = SPEED_LEVELS[level];
+            }
         }
-    }
+
+        /** 行走动画频率档（1..5），与速度档独立；null 恢复跟随速度档 */
+        function setFrequencyLevel(level) {
+            if (level === null || level === undefined) { animFrequencyLevel = null; return; }
+            if (SPEED_LEVELS[level] !== undefined) animFrequencyLevel = level;
+        }
+
+        function getFrequencyLevel() {
+            return animFrequencyLevel || speedLevel;
+        }
 
     function getSpeedLevel() {
         return speedLevel;
@@ -373,11 +430,14 @@
         getSprite: getSprite,
 
         // 速度
-        setSpeedLevel: setSpeedLevel,
-        getSpeedLevel: getSpeedLevel,
-        startStep: startStep,
-        setDirection: setDirection,
-        setScriptLock: setScriptLock,
+            setSpeedLevel: setSpeedLevel,
+            getSpeedLevel: getSpeedLevel,
+            setFrequencyLevel: setFrequencyLevel,
+            getFrequencyLevel: getFrequencyLevel,
+            startStep: startStep,
+            setDirection: setDirection,
+            setScriptLock: setScriptLock,
+            startJump: startJump,
 
         // 角色
         getActiveActorId: getActiveActorId,
