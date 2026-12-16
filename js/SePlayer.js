@@ -208,7 +208,7 @@
         jumpFromX = x; jumpFromY = y;
         jumpToX = tx; jumpToY = ty;
         jumpFrame = 0;
-        jumpFrames = Math.max(4, Math.min(18, Math.round(4 + dist * 1.5)));
+        jumpFrames = 6;   // 跳一步的时长固定（6 帧 ≈ 0.2s @30FPS）
         jumpActive = true;
         moving = true;
         moveProgress = 0;
