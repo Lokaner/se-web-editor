@@ -124,10 +124,10 @@ globalThis.SeLoader = {
 /* ---------------- 加载播放器模块 ---------------- */
 
 const modules = [
-    'SeConfig.js', 'SeTileset.js', 'SeMap.js', 'SeCamera.js', 'SeEvent.js',
-    'SeRenderer.js', 'SeInput.js', 'SePlayer.js', 'SeUI.js', 'SeTouch.js',
+    'core/SeConfig.js', 'map/SeTileset.js', 'map/SeMap.js', 'render/SeCamera.js', 'actor/SeEvent.js',
+    'render/SeRenderer.js', 'input/SeInput.js', 'actor/SePlayer.js', 'ui/SeUI.js', 'input/SeTouch.js',
     'command/PhotoModel.js', 'command/DialogModel.js', 'command/PictureModel.js',
-    'command/AudioModel.js', 'SeCommand.js', 'SeInterpreter.js', 'SeRunner.js', 'SeTint.js'
+    'command/AudioModel.js', 'command/SeCommand.js', 'command/SeInterpreter.js', 'core/SeRunner.js', 'render/SeTint.js'
 ];
 for (const m of modules) {
     try {

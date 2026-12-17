@@ -1,5 +1,5 @@
 /**
- * dbpanel.js — 数据库编辑面板
+ * dbpanel.js — 设置编辑面板
  *
  * 数据由 app.js 载入后交给 setDocs()，本模块只负责界面与就地修改；
  * 每次改动回调 onChange(key)，由 app.js 统一标记脏、接保存与草稿。
@@ -305,7 +305,8 @@
             if (f.ref) {
                 row.appendChild(refSelect(f.ref, arr[i] == null ? -1 : arr[i], (v) => updateSlot(f, item, i, v), true));
             } else {
-                row.appendChild(UI.numInput(arr[i] == null ? -1 : arr[i], (v) => updateSlot(f, item, i, v)));
+                row.appendChild(UI.numInput(arr[i] == null ? -1 : arr[i], (v) => updateSlot(f, item, i, v),
+                    { min: f.min, max: f.max }));
             }
             box.appendChild(row);
         });
@@ -319,9 +320,25 @@
     function namesEditor(f, item) {
         const box = UI.mk('div', { class: 'rows' });
         const arr = Array.isArray(item[f.k]) ? item[f.k] : (item[f.k] = []);
+        if (f.fixed || Array.isArray(f.labels)) {
+            const count = Array.isArray(f.labels) ? f.labels.length : arr.length;
+            for (let i = 0; i < count; i++) {
+                const label = f.labels && f.labels[i] != null ? `${i} ${f.labels[i]}` : String(i);
+                const row = UI.mk('div', { class: 'row' }, [
+                    UI.mk('span', { class: 'row-label muted', text: label })
+                ]);
+                row.appendChild(UI.textInput(arr[i] == null ? '' : arr[i], (nv) => { arr[i] = nv; commit(); }));
+                box.appendChild(row);
+            }
+            if (arr.length > count) {
+                box.appendChild(UI.mk('div', { class: 'muted tiny', text: `原始数组还有 ${arr.length - count} 个值未显示（保存时原样保留）` }));
+            }
+            return box;
+        }
         arr.forEach((v, i) => {
+            const label = f.labels && f.labels[i] != null ? `${i} ${f.labels[i]}` : String(i);
             const row = UI.mk('div', { class: 'row' }, [
-                UI.mk('span', { class: 'row-label muted', text: String(i) })
+                UI.mk('span', { class: 'row-label muted', text: label })
             ]);
             row.appendChild(UI.textInput(v, (nv) => { arr[i] = nv; commit(); }));
             const del = UI.mk('button', { class: 'btn tiny danger', text: '×' });
@@ -338,11 +355,14 @@
     function boolsEditor(f, item) {
         const box = UI.mk('div', { class: 'rows' });
         const arr = Array.isArray(item[f.k]) ? item[f.k] : (item[f.k] = []);
-        arr.forEach((v, i) => {
-            const row = UI.mk('div', { class: 'row' }, [UI.mk('span', { class: 'row-label muted', text: '槽位 ' + (i + 1) })]);
+        const count = Array.isArray(f.labels) ? f.labels.length : arr.length;
+        for (let i = 0; i < count; i++) {
+            const v = !!arr[i];
+            const label = f.labels && f.labels[i] ? f.labels[i] : '槽位 ' + (i + 1);
+            const row = UI.mk('div', { class: 'row' }, [UI.mk('span', { class: 'row-label muted', text: label })]);
             row.appendChild(UI.check('开', !!v, (nv) => { arr[i] = nv; commit(); }));
             box.appendChild(row);
-        });
+        }
         return box;
     }
 
@@ -367,21 +387,28 @@
     function equisEditor(f, item) {
         const box = UI.mk('div', { class: 'rows' });
         const arr = Array.isArray(item[f.k]) ? item[f.k] : (item[f.k] = []);
-        const labels = ['武器', '部位1', '部位2', '部位3', '部位4'];
-        for (let i = 0; i < labels.length; i++) {
-            if (!arr[i]) arr[i] = { type: i, id: -1 };
-            const eq = arr[i];
-            if (typeof eq.type !== 'number') eq.type = i;
-            const row = UI.mk('div', { class: 'row' }, [UI.mk('span', { class: 'row-label', text: labels[i] })]);
-            row.appendChild(refSelect(i === 0 ? 'weapon' : 'armor', eq.id, (v) => {
-                eq.id = v;
-                eq.type = i;
-                commit();
-            }, true));
-            box.appendChild(row);
+        const labels = { 0: '武器', 1: '头部', 2: '身体', 3: '足部', 4: '饰品' };
+        for (let t = 0; t < 5; t++) {
+            if (!arr.some((e) => e && e.type === t)) arr.push({ type: t, id: -1 });
         }
-        if (arr.length > labels.length) {
-            box.appendChild(UI.mk('div', { class: 'muted tiny', text: `还有 ${arr.length - labels.length} 项未显示（保存时原样保留）` }));
+        arr.forEach((eq) => {
+            if (!eq) return;
+            const t = eq.type;
+            const row = UI.mk('div', { class: 'row' }, [
+                UI.mk('span', { class: 'row-label', text: labels[t] != null ? labels[t] : ('类型 ' + t) })
+            ]);
+            if (t === 0) {
+                row.appendChild(refSelect('weapon', eq.id, (v) => { eq.id = v; commit(); }, true));
+            } else if (t >= 1 && t <= 4) {
+                row.appendChild(refSelect('armor', eq.id, (v) => { eq.id = v; commit(); }, true));
+            } else {
+                row.appendChild(UI.numInput(eq.id == null ? -1 : eq.id, (v) => { eq.id = v; commit(); }));
+                row.appendChild(UI.mk('span', { class: 'muted tiny', text: '未知类型' }));
+            }
+            box.appendChild(row);
+        });
+        if (arr.length > 5) {
+            box.appendChild(UI.mk('div', { class: 'muted tiny', text: `另有 ${arr.length - 5} 项（保存时原样保留）` }));
         }
         return box;
     }
@@ -389,19 +416,33 @@
     function btnscEditor(f, item) {
         const box = UI.mk('div', { class: 'rows' });
         const arr = Array.isArray(item[f.k]) ? item[f.k] : (item[f.k] = []);
-        arr.forEach((b, i) => {
-            const row = UI.mk('div', { class: 'row' }, [UI.mk('span', { class: 'row-label muted', text: '#' + i })]);
-            row.appendChild(UI.numInput(b.type == null ? 0 : b.type, (v) => { b.type = v; commit(); }));
-            row.appendChild(UI.numInput(b.id == null ? -1 : b.id, (v) => { b.id = v; commit(); }));
-            row.appendChild(UI.check('冻结', !!b.freeze, (v) => { b.freeze = v ? 1 : 0; commit(); }));
-            const del = UI.mk('button', { class: 'btn tiny danger', text: '×' });
-            del.addEventListener('click', () => { arr.splice(i, 1); commit(); renderForm(); });
-            row.appendChild(del);
+        const types = [[0, '隐藏'], [1, '武器'], [2, '物品'], [3, '公共事件']];
+        const count = Math.max(2, arr.length);
+        for (let i = 0; i < count; i++) {
+            const b = arr[i] && typeof arr[i] === 'object' ? arr[i] : { type: 0, id: -1, freeze: 0 };
+            const touched = () => {
+                if (!arr[i] || typeof arr[i] !== 'object') arr[i] = { type: 0, id: -1, freeze: 0 };
+                return arr[i];
+            };
+            if (typeof b.type !== 'number') b.type = 0;
+            const row = UI.mk('div', { class: 'row' }, [UI.mk('span', { class: 'row-label muted', text: '按钮 ' + (i + 1) })]);
+            row.appendChild(UI.selectEl(types, b.type, (v) => {
+                const it = touched();
+                it.type = Number(v);
+                it.id = -1;
+                commit();
+                renderForm();
+            }));
+            if (b.type === 2) {
+                row.appendChild(refSelect('item', b.id, (v) => { const it = touched(); it.id = v; commit(); }, true));
+            } else if (b.type === 3) {
+                row.appendChild(refSelect('commonevent', b.id, (v) => { const it = touched(); it.id = v; commit(); }, true));
+            } else {
+                row.appendChild(UI.mk('span', { class: 'muted tiny', text: 'id 不使用' }));
+            }
+            row.appendChild(UI.check('锁定', !!b.freeze, (v) => { const it = touched(); it.freeze = v ? 1 : 0; commit(); }));
             box.appendChild(row);
-        });
-        const add = UI.mk('button', { class: 'btn tiny', text: '+ 按钮' });
-        add.addEventListener('click', () => { arr.push({ type: 0, id: -1, freeze: 0 }); commit(); renderForm(); });
-        box.appendChild(add);
+        }
         return box;
     }
 
@@ -410,7 +451,8 @@
         const rows = Array.isArray(item[f.k]) ? item[f.k] : (item[f.k] = []);
         for (let r = 0; r < f.rows; r++) {
             if (!Array.isArray(rows[r])) rows[r] = new Array(f.cols).fill(0);
-            const label = `行 ${r + 1}（${rows[r].length} 个）`;
+            const rowName = f.rowLabels && f.rowLabels[r] ? f.rowLabels[r] : `行 ${r + 1}`;
+            const label = `${rowName}（1–99 级，${rows[r].length} 个）`;
             const ta = UI.textArea(rows[r].join(', '), (txt) => {
                 const nums = txt.split(/[,，\s]+/).filter((s) => s !== '').map(Number);
                 if (nums.some((n) => !Number.isFinite(n))) {

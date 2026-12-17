@@ -1,5 +1,5 @@
 /**
- * dbpanel.mjs — 数据库面板的无头 UI 测试（桩 DOM）
+ * dbpanel.mjs — 设置面板的无头 UI 测试（桩 DOM）
  *
  * 验证：7 个库都能渲染出表单、列表计数正确、文本/数字字段改动能写回模型、
  *       图标选择器能打开并点选、新建/删除条目可用。
@@ -282,6 +282,61 @@ if (raw && docs.item) {
         DBModel.items(docs.item)[0].describe);
 }
 
+/* ---------------- 6. 设置字段标签与新字段 ---------------- */
+
+console.log('\n[6] 设置字段标签与新字段');
+
+function allText(root, out = []) {
+    for (const c of root.children || []) {
+        if (c.textContent) out.push(String(c.textContent));
+        allText(c, out);
+    }
+    return out;
+}
+function hasText(root, needle) {
+    return allText(root).some((t) => t.includes(needle));
+}
+
+DBPanel.select('system');
+const sysForm = els.get('dbForm');
+check('系统 menuSwitch 显示「物品」标签', hasText(sysForm, '物品'));
+check('系统 menuSwitch 显示「标题」标签', hasText(sysForm, '标题'));
+check('系统 nlist 显示「开始」语义标签', hasText(sysForm, '0 开始'));
+check('系统 aiList 显示「皮肤」语义标签', hasText(sysForm, '皮肤（恒空，替换 image/system/Skin.png）'));
+check('系统 btnsc 显示「按钮 1」与「锁定」', hasText(sysForm, '按钮 1') && hasText(sysForm, '锁定'));
+check('开关/变量名字表可以增删（有 2 个「+ 添加」）',
+    allText(sysForm).filter((t) => t === '+ 添加').length === 2);
+check('系统其余固定表没有增删按钮', !find(sysForm, (c) => c.tagName === 'BUTTON' && c.textContent === '+ 按钮'));
+
+DBPanel.select('item');
+const itemForm6 = els.get('dbForm');
+check('物品表单显示「使用音效」字段', hasText(itemForm6, '使用音效（audio/SE 文件名，留空 = 无）'));
+check('物品表单显示成长类型说明', hasText(itemForm6, '成长类型（0 无 / 1 血量 / 2 攻击 / 3 防御 / 4 敏捷 / 5 幸运）'));
+const itemNew = DBModel.makeItem(docs.item.def, docs.item);
+check('物品新条目含 audio 键且为空串', Object.prototype.hasOwnProperty.call(itemNew, 'audio') && itemNew.audio === '');
+
+DBPanel.select('career');
+const careerForm6 = els.get('dbForm');
+check('职业 exps 显示 基础值 / 增量 A / 增量 B', hasText(careerForm6, '基础值') && hasText(careerForm6, '增量 A') && hasText(careerForm6, '增量 B'));
+check('职业成长行显示 生命/攻击/防御/敏捷/幸运', ['生命（1–99 级', '攻击（1–99 级', '防御（1–99 级', '敏捷（1–99 级', '幸运（1–99 级']
+    .every((s) => hasText(careerForm6, s)));
+check('职业技能可装备标签含 武器 / 头部 / 身体 / 足部 / 饰品',
+    ['武器', '头部', '身体', '足部', '饰品'].every((s) => hasText(careerForm6, s)));
+const careerItems6 = DBModel.items(docs.career);
+const cn0 = careerItems6.length;
+els.get('dbAdd')._h.click();
+const newCareer = careerItems6[careerItems6.length - 1];
+check('职业新条目 exps = [10,10,10]', JSON.stringify(newCareer.exps) === '[10,10,10]', JSON.stringify(newCareer.exps));
+check('职业新条目 param = 5×99 零', Array.isArray(newCareer.param) && newCareer.param.length === 5 && newCareer.param[0].length === 99);
+const delCareer = find(els.get('dbForm'), (c) => c.tagName === 'BUTTON' && c.textContent === '删除');
+if (delCareer) delCareer._h.click();
+check('职业测试条目已删除', careerItems6.length === cn0, careerItems6.length);
+
+DBPanel.select('tileset');
+const tsForm6 = els.get('dbForm');
+check('图块组显示「-2（auto[1]）」与「-9（auto[8]）」', hasText(tsForm6, '-2（auto[1]）') && hasText(tsForm6, '-9（auto[8]）'));
+check('图块组标签注明 -9 恒为空', hasText(tsForm6, '-9 恒为空'));
+
 /* ---------------- 结果 ---------------- */
 
 console.log('');
@@ -289,4 +344,4 @@ if (failed) {
     console.log(`❌ ${failed} 项失败`);
     process.exit(1);
 }
-console.log('✅ 数据库面板测试全部通过');
+console.log('✅ 设置面板测试全部通过');

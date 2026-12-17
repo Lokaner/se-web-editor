@@ -17,9 +17,9 @@
 - `passageText(id)`、`cover(id)`（`c2`）；
 - `autoSlot(id)`：负数 id → 自动槽位。
 
-通行位：`上 1 / 右 2 / 下 8 / 左 4`（0=可通行）。位定义在 `js/SeConfig.js` 的 `DIR_MASK`。
+通行位：`上 1 / 右 2 / 下 8 / 左 4`（0=可通行）。位定义在 `js/core/SeConfig.js` 的 `DIR_MASK`。
 
-## 自动图块（`js/SeAutoTile.js`）
+## 自动图块（`js/map/SeAutoTile.js`）
 
 负数 id 表示自动图块：`id = -(slot + 2)`，`slot` 对应 `tilesets.json` 的 `auto[slot]`。
 

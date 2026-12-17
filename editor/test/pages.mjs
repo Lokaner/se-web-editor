@@ -1,7 +1,7 @@
 /**
  * pages.mjs — 事件页条件 / 四种触发（交互 / 接触 / 并行 / 自动）
  * 用桩模拟 SeConfig / SeMap / SePlayer / SeInput / SeCommand / SeInterpreter，
- * 加载真实的 js/SeEvent.js 后直接驱动 update()。
+ * 加载真实的 js/actor/SeEvent.js 后直接驱动 update()。
  *
  * 运行：node editor/test/pages.mjs
  */
@@ -80,7 +80,7 @@ sandbox.SeCommand = {
 };
 
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(SE, 'SeEvent.js'), 'utf8'), sandbox, { filename: 'SeEvent.js' });
+vm.runInContext(fs.readFileSync(path.join(SE, 'actor/SeEvent.js'), 'utf8'), sandbox, { filename: 'SeEvent.js' });
 const Ev = sandbox.SeEvent;
 
 /* ---------- 构造事件 ---------- */

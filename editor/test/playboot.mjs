@@ -1,4 +1,4 @@
-﻿/**
+/**
  * playboot.mjs — 试玩启动链路的无头冒烟测试
  *
  * 用真实的播放器模块（js/Se*.js）+ 真实工程数据，模拟 DOM/Canvas，
@@ -160,9 +160,9 @@ globalThis.SeLoader = {
 
 const jsDir = new URL('../../js/', import.meta.url);
 const modules = [
-    'SeConfig.js', 'SeTileset.js', 'SeMap.js', 'SeCamera.js', 'SeEvent.js',
-    'SeRenderer.js', 'SeInput.js', 'SePlayer.js', 'SeUI.js', 'SeTouch.js',
-    'command/PhotoModel.js', 'command/DialogModel.js', 'SeCommand.js', 'SeInterpreter.js', 'SeRunner.js'
+    'core/SeConfig.js', 'map/SeTileset.js', 'map/SeMap.js', 'render/SeCamera.js', 'actor/SeEvent.js',
+    'render/SeRenderer.js', 'input/SeInput.js', 'actor/SePlayer.js', 'ui/SeUI.js', 'input/SeTouch.js',
+    'command/PhotoModel.js', 'command/DialogModel.js', 'command/SeCommand.js', 'command/SeInterpreter.js', 'core/SeRunner.js'
 ];
 for (const m of modules) {
     const src = fs.readFileSync(new URL(m, jsDir), 'utf8');

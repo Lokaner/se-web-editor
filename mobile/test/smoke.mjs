@@ -266,8 +266,8 @@ globalThis.SeConfig = globalThis.SeConfig || { TILE_SIZE: 32, PATH: { parallax: 
 /* ---------------- 加载真实模块 ---------------- */
 
 const scripts = [
-    'js/SeConfig.js',
-    'js/SeAutoTile.js',
+    'js/core/SeConfig.js',
+    'js/map/SeAutoTile.js',
     'editor/js/tileset.js',
     'core/serialize.js',
     'core/command-tree.js',
@@ -423,7 +423,6 @@ console.log('手机端冒烟测试');
     console.log('\n结果：' + pass + ' 通过 / ' + fail + ' 失败');
     if (fail) process.exitCode = 1;
 })();
-
 
 
 

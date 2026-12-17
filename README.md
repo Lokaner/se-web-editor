@@ -37,8 +37,12 @@
 ### 3. 跑测试
 
 ```bash
-# 编辑器与格式的 19 套无头测试（需要 Node 18+）
-node seweb/bridge/roundtrip.mjs "<工程 data 目录>"   # 28/28 必须全绿
+# 无头测试（需要 Node 18+）：core/test 4 套、editor/test 30 套、mobile/test 2 套
+node core/test/serialize.mjs
+node core/test/command-tree.mjs
+node core/test/separse.mjs
+node core/test/move.mjs
+node tools/seweb/bridge/roundtrip.mjs "<工程 data 目录>"   # 28/28 必须全绿
 node editor/test/check-dom.mjs
 node editor/test/render.mjs
 node mobile/test/check-dom.mjs
@@ -54,19 +58,47 @@ node mobile/test/check-dom.mjs
 .
 ├── index.html              # 播放器入口
 ├── js/                     # 播放器运行时（window.SeXxx + IIFE，无构建）
-│   ├── SeConfig.js         #   全局常量唯一入口
-│   ├── SeLoader.js         #   选文件夹 + 虚拟文件系统 + 缓存
-│   ├── SeMap.js            #   地图加载、RLE 解码、通行/覆盖查询
-│   ├── SeTileset.js        #   图块组（c1 阻挡 / c2 覆盖性）
-│   ├── SeRenderer.js       #   三层地图 + 角色按 y 排序穿插
-│   ├── SeEvent.js          #   事件多页选择与四种触发
-│   ├── SeInterpreter.js    #   事件指令解释器
-│   ├── SeUI.js             #   UI 元素栈 + 九宫格
-│   └── …                   #   Player / Camera / Input / Touch / Runner
-├── editor/                 # 电脑端编辑器（浮动窗口 UI）+ 17 套测试
-├── mobile/                 # 手机端编辑器（全屏页 UI）+ 2 套测试
-├── seweb/bridge/           # Se ↔ SeWeb 格式桥接与往返测试
-└── *.md                    # 设计文档（见下）
+│   ├── core/               #   配置 / 读取 / 启动 / 主循环
+│   │   ├── SeConfig.js
+│   │   ├── SeLoader.js
+│   │   ├── SeRunner.js
+│   │   └── SeMain.js
+│   ├── map/                #   地图 / 图块组 / 自动图块
+│   │   ├── SeMap.js
+│   │   ├── SeTileset.js
+│   │   └── SeAutoTile.js
+│   ├── render/             #   渲染 / 镜头 / 色调
+│   │   ├── SeRenderer.js
+│   │   ├── SeCamera.js
+│   │   └── SeTint.js
+│   ├── input/              #   键盘 / 触控
+│   │   ├── SeInput.js
+│   │   └── SeTouch.js
+│   ├── actor/              #   主角 / 事件
+│   │   ├── SePlayer.js
+│   │   └── SeEvent.js
+│   ├── ui/                 #   界面元素栈
+│   │   └── SeUI.js
+│   └── command/            #   指令执行器 + 各 Model 处理器
+│       ├── SeCommand.js
+│       ├── SeInterpreter.js
+│       ├── PhotoModel.js
+│       ├── PictureModel.js
+│       ├── AudioModel.js
+│       └── DialogModel.js
+├── core/                   # 纯数据层（无 DOM）：Se 文本序列化 / 指令树 / 解析器 / 移动模型 + core/test
+├── editor/                 # 电脑端编辑器（浮动窗口 UI）+ 测试
+├── mobile/                 # 手机端编辑器（全屏页 UI）+ 测试
+├── docs/                   # 文档（按 spec / core / ui / wiki / dev 分层）
+│   └── assets/             # 截图（screenshots/）与皮肤相关素材（skin/）
+├── tools/                  # 开发工具与参考资料
+│   ├── android/            #   模拟器 / SDK 辅助脚本
+│   ├── seweb/              #   旧 Se ↔ SeWeb 桥接与往返测试（bridge/）
+│   ├── reference/          #   反编译源码参考（se_src/，不入库）
+│   ├── tmp-wiki4/          #   wiki 抓取临时产物（不入库）
+│   └── gh-test/            #   远古 git push 测试仓库（不入库）
+├── PROJECT_NOTES.md        # 播放器运行时笔记
+└── README.md
 ```
 
 播放器运行时只读原工程文件，**绝不修改**；写入只发生在编辑器的「保存 / 导出」。

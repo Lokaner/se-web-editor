@@ -1,14 +1,17 @@
 # ---- 本仓库不跟踪的内容 ----
 
 # 反编译得到的第三方引擎源码：仅本地参考，不上传
-_se_src/
+tools/reference/se_src/
 
 # 独立的测试仓库（内含自己的 .git）
-gh-test/
+tools/gh-test/
+
+# wiki 抓取临时产物
+tools/tmp-wiki4/
 
 # 日志与临时产物
 *.log
-android/logs/
+tools/android/logs/
 *.tmp
 *.bak
 

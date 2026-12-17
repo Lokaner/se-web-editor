@@ -32,7 +32,7 @@ D. 每补完一页，在 `docs/README.md` 的 wiki 行补链接。
 - 真实工程（只读，别改）：`C:\Users\😊😊😊\Desktop\html1\SE\theFlowor\data`
 - 探针设计：`docs/spec/WIKI_PROBES.md`
 - 手机端工程（adb 可读）：`/data/media/0/Documents/.ScriptEditor/{TEST,PROBE}`
-- 反编译源码：`_se_src/`（`Stubs/**` 权威，`Runtime/**` 不可信）
+- 反编译源码：`tools/reference/se_src/`（`Stubs/**` 权威，`Runtime/**` 不可信）
 
 ## 交付方式
 

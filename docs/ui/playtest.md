@@ -11,7 +11,7 @@
 - 固定步进 1/30 秒，最多补 5 步；`Esc` 退出、按钮重开/关闭；
 - 关闭时停输入、清触摸状态、`SeCommand.reset()`。
 
-## 执行器（`js/SeInterpreter.js`）
+## 执行器（`js/command/SeInterpreter.js`）
 
 把事件页的扁平指令跑起来：
 
@@ -20,7 +20,7 @@
 - 并行事件每执行 40 条让出一帧，避免卡死；
 - `MoreModel` 模式 3 = 中止事件、7 = 跳出循环。
 
-## 事件页与触发（`js/SeEvent.js`）
+## 事件页与触发（`js/actor/SeEvent.js`）
 
 - 页条件：`TriggerSwitch`（开关开）与 `TriggerVarate`（变量 ≥ `Value`，`Value=-1` 视为 ≥0）；
 - 选中顺序：满足条件的页里取最靠后的一页；

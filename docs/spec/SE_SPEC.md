@@ -309,7 +309,7 @@ GetAttr2(id, parm)
 3. `EventPageModel.MoveRout` 的类型 `MoveModel` 定义未知（重写版里有，但不可信）。
 4. `TriggerInward` 的具体枚举值未知。
 5. `MapElementModel` 的真实字段（重写版是自造的，只可参考语义）。
-6. `system.json` 的 `menuSwitch` / `power` / `weather` 语义未明。
+6. `system.json` 的 `power` / `weather` 语义未明；`menuSwitch` 7 项已确认（物品/存档/装备/血量/竖屏/不死/标题，见 [wiki System.json](../wiki/System.json.md)）。
 7. 发布流程是否还有"加密/打包成 apk"的步骤未知（`CompressData` 内容不可见）。
 
 ### 如何快速坐实

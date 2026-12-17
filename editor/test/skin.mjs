@@ -1,6 +1,6 @@
 /**
  * skin.mjs — Skin.png 切片表回归
- * 对照 playtown-k 文档里的 20 个槽位，确保 js/SeConfig.js 的 UI_TILES 没有漂移。
+ * 对照 playtown-k 文档里的 20 个槽位，确保 js/core/SeConfig.js 的 UI_TILES 没有漂移。
  */
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -11,7 +11,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const sandbox = { console, window: {}, document: {} };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/SeConfig.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/core/SeConfig.js'), 'utf8'), sandbox);
 const T = sandbox.SeConfig.UI_TILES;
 
 let pass = 0, fail = 0;

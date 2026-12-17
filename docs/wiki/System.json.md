@@ -2,7 +2,7 @@
 
 全局设定（单对象，不是数组）。文件位置 `data/system.json`。
 
-> 来源工程：`theFlowor`（繁星花店），2026-12 实测。
+> 来源工程：`theFlowor`（繁星花店）2026-12 只读实测；`menuSwitch` / `aiList` / `nlist[0..2]` / `btnsc` / `role[0]` 语义另见网站 System.json「实测核对（2026-12-06）」。
 
 ## 键序（实测，13 个）
 
@@ -18,18 +18,18 @@ Switches, Variables, menuSwitch, aiList, nlist, btnsc
 | `vc` | int | 版本号（整数） | `4` |
 | `StartMapID` | int | 起始地图 id（`mapN.json` 的 N） | `1` |
 | `StartPos` | int | 起始格索引 = `y × 地图宽 + x` | `51`（map1 是 10×10，合法） |
-| `role` | int[5] | 初始队伍 5 槽；`-1` 空 | `[1, 2, -1, -1, -1]` |
+| `role` | int[5] | 初始队伍 5 槽：主角 / 同伴一～四；`role[0]` 是 `rolelist` id（0 基），`-1` 空 | `[1, 2, -1, -1, -1]` |
 | `GameName` | string | 游戏名 | `繁星花店` |
 | `Switches` | string[] | 开关**名字表**（只存名字，不存值） | 10 项 |
 | `Variables` | string[] | 变量**名字表**（同上） | 21 项 |
-| `menuSwitch` | bool[7] | 7 个菜单显示开关 | `[true,true,true,false,false,false,false]` |
-| `aiList` | string[8] | 8 个系统素材槽（图片/音频混存） | 见下 |
-| `nlist` | string[32] | 32 条界面文本 | 见下 |
-| `btnsc` | array | 屏幕按钮 | 2 项 `{type, id, freeze}` |
+| `menuSwitch` | bool[7] | 7 个系统菜单显示开关，顺序见下 | `[true,true,true,false,false,false,false]` |
+| `aiList` | string[8] | 8 个系统素材槽（图片/音频混存），见下 | 见下 |
+| `nlist` | string[32] | 32 条界面文本，见下 | 见下 |
+| `btnsc` | array | 屏幕按钮，固定 2 项 `{type, id, freeze}`，见下 | 2 项 |
 
 - **开关/变量只有名字**：`Switches` / `Variables` 是纯字符串数组，开关的 on/off、变量的值存在存档里（`SaveDataServer`，参考工程没有存档样本）。所以「开关 8」在 `system.json` 里只体现为第 9 个名字；
 - `StartPos` 是格索引而不是 `{x, y}`：证据是 `map2` 的事件 `Pos` 落在 `0…157`（16×10 = 160 格），与 `y × width + x` 一致；
-- `role` 与 `rolelist` 的 id 对不上（`[1,2]` vs 角色 id `0,1`），含义待确认（[Q8](../spec/OPEN_QUESTIONS.md)）。
+- `role` 语义已确认（网站 2026-12 实测）：`role[0]` 为 `rolelist` 的 id（0 基），选「啊啊」→ `[0,2,-1,-1,-1]`、选「小黑」→ `[1,2,-1,-1,-1]`；后四槽没有界面入口，保持原值。参考工程旧值 `role[1]=2` 指向不存在的角色（历史残留），见 [Q8](../spec/OPEN_QUESTIONS.md)（已结案）。
 
 ## Switches / Variables
 
@@ -52,11 +52,21 @@ Switches, Variables, menuSwitch, aiList, nlist, btnsc
 - 名字表长度决定了脚本里能用的开关/变量下标范围（`0 … length-1`）；
 - 变量名里出现「校准后地图」「立绘左X」这类**把同类数值挤进多个变量**的写法，说明变量没有结构体/数组能力（只能靠命名约定）。
 
-## menuSwitch：7 个显示开关
+## menuSwitch：7 个系统菜单显示开关
 
-参考工程 `[true, true, true, false, false, false, false]`：前三项开、后四项关。
+已确认（网站实测 2026-12-06，关物品与装备导出对比）：
 
-dump 里只有 `UI_SystemPanel` 的控件名，没有这 7 个开关的文字，所以**每一项对应界面哪个开关（物品/技能/装备/存档/小地图…）未确认** → [Q9](../spec/OPEN_QUESTIONS.md)。确认方法：只翻转第 3 个开关 → 导出 → 对比哪一位变化，并记下界面文字（`docs/spec/WIKI_PROBES.md` §6.1）。
+| 下标 | 菜单项 |
+|---|---|
+| 0 | 物品 |
+| 1 | 存档 |
+| 2 | 装备 |
+| 3 | 血量 |
+| 4 | 竖屏 |
+| 5 | 不死 |
+| 6 | 标题 |
+
+实测：`[true,true,true,true,true,false,true]` 关掉物品与装备 → `[false,true,false,true,true,false,true]`。参考工程 `[true,true,true,false,false,false,false]` 即只开物品/存档/装备。[Q9](../spec/OPEN_QUESTIONS.md) 已结案。
 
 ## aiList：8 个系统素材槽
 
@@ -66,19 +76,27 @@ dump 里只有 `UI_SystemPanel` 的控件名，没有这 7 个开关的文字，
 ["", "开始界面.png", "001-Gameover01.jpg", "", "Town1.mp3", "", "", ""]
 ```
 
-已确认（文件系统核对）：
+已确认（网站 2026-12 实测 + 文件系统交叉核对）：
 
-| 下标 | 值 | 实际位置 |
+| 下标 | 用途 | 素材位置 |
 |---|---|---|
-| `[1]` | `开始界面.png` | `image/title/开始界面.png` ✅ |
-| `[2]` | `001-Gameover01.jpg` | `image/over/001-Gameover01.jpg` ✅ |
-| `[4]` | `Town1.mp3` | `audio/bgm/Town1.mp3` ✅ |
+| 0 | 皮肤（**data 里始终为空**；自定义皮肤 = 直接替换 `image/system/Skin.png`，见 [Skin.png](Skin.png.md)） | `image/system/Skin.png` |
+| 1 | 标题画面 | `image/title/`（参考工程 `开始界面.png` ✅） |
+| 2 | 结束画面 | `image/over/`（参考工程 `001-Gameover01.jpg` ✅） |
+| 3 | 标题声音 | `audio/BGM/` |
+| 4 | 结束声音 | `audio/BGM/` 或 `audio/ENV/`（参考工程 `Town1.mp3` 在 `audio/BGM/` ✅） |
+| 5 | 确认音效 | `audio/SE/` |
+| 6 | 取消音效 | `audio/SE/` |
+| 7 | 光标音效 | `audio/SE/` |
 
-即：这是**跨目录的素材名字表**（图片和音频混在同一个数组里），不是单一类型。有理由怀疑它是「标题画面 / 游戏结束画面 / 标题 BGM」之类的系统画面槽，但每一项的确切用途**待确认**（[Q10](../spec/OPEN_QUESTIONS.md)）。
-
-同目录下还有 `001-Title01.jpg`（`image/title/`）没被引用，说明作者换过标题图。
+- 这是**跨目录的素材名字表**（图片/音频混在同一个数组里）。网站给出的参考值为 `["", "001-Title01.jpg", "001-Gameover01.jpg", "Town1.mp3", "Town1.mp3", "System01.ogg", "System02.ogg", "System03.ogg"]`；本工程作者改过其中几项的名字，槽位含义不变。
+- 同目录下还有 `001-Title01.jpg`（`image/title/`）没被引用，说明作者换过标题图。
+- **作者口述（2026-12-15）**：`aiList[0]` 这一项始终为空；自定义皮肤不需要改 data，直接替换 `image/system/Skin.png` 这张图（切片表见 [Skin.png](Skin.png.md)）。
+- [Q10](../spec/OPEN_QUESTIONS.md) 已结案。
 
 ## nlist：32 条界面文本
+
+参考工程 32 条：
 
 ```text
 开始 读取 退出 商店 币 物品 武器 防具 背包 装备 存档 读档 退出
@@ -86,32 +104,71 @@ dump 里只有 `UI_SystemPanel` 的控件名，没有这 7 个开关的文字，
 购买 出售 装备 脱下 使用 持有 单价 文件
 ```
 
-这 32 条是**界面上的文字**（菜单项、按钮标题、装备槽名），不是素材。分区只能按词义猜：前 3 条像标题菜单，`商店/币/物品/武器/防具/背包` 像商店，`存档/读档/退出` 像存读档菜单，`手持/头部/身体/足部/饰品` 是装备槽，`攻击/防御/敏捷/幸运` 是属性名，`返回标题/退出应用` 是系统项，`购买/出售/装备/脱下/使用/持有` 是动作，`单价/文件` 是杂项。
+下标与位置（网站 2026-12-06 核对；**0–2 已实机确认**：把 `nlist[0..2]` 改成「乙/丙」后标题菜单显示 乙/丙/退出）：
 
-**下标与界面位置的对应未确认**（[Q11](../spec/OPEN_QUESTIONS.md)）：参考工程的 `nlist[12]` 与 `nlist[2]` 都叫「退出」，说明同一个词可以在不同菜单里重复出现，光靠文字对不上下标。
+| 下标 | 文本 | 位置 |
+|---|---|---|
+| 0 | 开始 | 标题菜单 第 1 项（已确认） |
+| 1 | 读取 | 标题菜单 第 2 项（已确认） |
+| 2 | 退出 | 标题菜单 第 3 项（已确认） |
+| 3 | 商店 | 按语义推断 |
+| 4 | 币 | 按语义推断 |
+| 5 | 物品 | 按语义推断 |
+| 6 | 武器 | 按语义推断 |
+| 7 | 防具 | 按语义推断 |
+| 8 | 背包 | 按语义推断 |
+| 9 | 装备 | 按语义推断 |
+| 10 | 存档 | 按语义推断 |
+| 11 | 读档 | 按语义推断 |
+| 12 | 退出 | 按语义推断（与 `[2]` 重名） |
+| 13 | 手持 | 装备槽名（推断） |
+| 14 | 头部 | 装备槽名（推断） |
+| 15 | 身体 | 装备槽名（推断） |
+| 16 | 足部 | 装备槽名（推断） |
+| 17 | 饰品 | 装备槽名（推断） |
+| 18 | 攻击 | 属性名（推断） |
+| 19 | 防御 | 属性名（推断） |
+| 20 | 敏捷 | 属性名（推断） |
+| 21 | 幸运 | 属性名（推断） |
+| 22 | 返回标题 | 系统项（推断） |
+| 23 | 退出应用 | 系统项（推断） |
+| 24 | 购买 | 商店动作（推断） |
+| 25 | 出售 | 商店动作（推断） |
+| 26 | 装备 | 动作（推断） |
+| 27 | 脱下 | 动作（推断） |
+| 28 | 使用 | 动作（推断） |
+| 29 | 持有 | 动作（推断） |
+| 30 | 单价 | 杂项（推断） |
+| 31 | 文件 | 杂项（推断） |
+
+参考工程的 `nlist[12]` 与 `nlist[2]` 都叫「退出」，同一词可在不同菜单重复出现；3–31 未逐一实机核对（[Q11](../spec/OPEN_QUESTIONS.md)）。
 
 ## btnsc：屏幕按钮
 
-参考工程 2 项，都是 `{"type":0, "id":-1, "freeze":0}`：
+参考工程 2 项，都是 `{"type":0, "id":-1, "freeze":0}`。已确认（网站 2026-12-06 实测）：
 
-| 键 | 推测 |
+| 键 | 取值 |
 |---|---|
-| `type` | 按钮行为类型（`0` = 无/默认） |
-| `id` | 目标 id（物品/公共事件/地图？），`-1` = 无 |
-| `freeze` | 是否锁定不可改 |
+| `type` | `0` 隐藏 / `1` 武器 / `2` 物品 / `3` 公共事件 |
+| `id` | `type=2` 时是物品 id，`type=3` 时是公共事件 id，`0/1` 时忽略（`-1`/`0`） |
+| `freeze` | `1` 锁 / `0` 不锁 |
 
-与 SeWeb 内部格式的 `touchButtons` 对应（见 [SEWEB_FORMAT](../spec/SEWEB_FORMAT.md)），但 `type` 的枚举**待确认**（[Q15](../spec/OPEN_QUESTIONS.md)）。
+实测导出：`[{"type":3,"id":0,"freeze":1},{"type":0,"id":0,"freeze":0}]`。面板提示：**运行时快捷键只能放物品**。数组固定 2 个对象。与 SeWeb 内部格式的 `touchButtons` 对应（见 [SEWEB_FORMAT](../spec/SEWEB_FORMAT.md)）。[Q15](../spec/OPEN_QUESTIONS.md) 已结案。
+
+## 核对记录（2026-12-06，网站）
+
+- `nlist[0..2]`、`GameName`、换项目名等已核对；`GameName` 改项目名后写入 `system.json`。
+- 外部改文件须编辑器停在**项目列表**，且 `system.json` 与同目录的 `system.json.bak` 一起改；只改一个或已进入项目会被覆盖。
+- 试玩会重写 `system.json`。
 
 ## 待确认
 
-- `role` 的 5 槽含义与下标基准（Q8）；
-- `menuSwitch` 7 项与界面开关的对应（Q9）；
-- `aiList` 8 槽各自用途（Q10）；
-- `nlist` 32 条与菜单位置的对应（Q11）；
-- `btnsc.type` 枚举、按钮数量是否可增删（Q15）；
-- `packageName` / `vn` / `vc` 由发布流程写入，编辑期是否可变。
+- `packageName` / `vn` / `vc` 由发布流程写入，编辑期是否可变；
+- `role[1..4]` 是否只能保持原值、有无其他入口；
+- `nlist[3..31]` 未逐一实机（`aiList[0]` 恒空、自定义皮肤=替换 `image/system/Skin.png` 已由作者口述确认，2026-12-15）。
 
 ## 探针记录（2026-12）
 
 - 只读真实工程；13 个键、全部数组内容已核对，`aiList` 的 3 个非空槽已用文件系统交叉确认。
-- 系统的单项切换探针（`menuSwitch` / `btnsc`）未做，需要原版编辑器导出对比。
+- 网站实测 2026-12-06：`menuSwitch` 7 项顺序、`nlist[0..2]`、`btnsc` type/id/freeze、`role[0]` 0 基均确认。
+- 作者口述 2026-12-15：`aiList[0]` 恒空；自定义皮肤直接替换 `image/system/Skin.png`。

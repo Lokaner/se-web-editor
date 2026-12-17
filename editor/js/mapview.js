@@ -224,11 +224,11 @@
             cell.x < S.map.width && cell.y < S.map.height);
     }
 
-    function paintAt(cell, mode) {
+    function paintAt(cell, mode, tool) {
         const key = cell.x + ',' + cell.y;
         if (key === lastPaintKey) return;
         lastPaintKey = key;
-        if (S.onPaint) S.onPaint(cell, mode);
+        if (S.onPaint) S.onPaint(cell, mode, tool || 'brush');
     }
 
     /** 填充：把与起点相连、图块号相同的整片区域都画一遍（4 邻接） */
@@ -241,14 +241,14 @@
         const seen = new Uint8Array(w * h);
         const stack = [{ x: start.x, y: start.y }];
         let guard = w * h;
-        if (S.onStrokeStart) S.onStrokeStart();
+        if (S.onStrokeStart) S.onStrokeStart(start, 'fill');
         while (stack.length && guard-- > 0) {
             const c = stack.pop();
             if (c.x < 0 || c.y < 0 || c.x >= w || c.y >= h) continue;
             const i = c.y * w + c.x;
             if (seen[i] || arr[i] !== old) continue;
             seen[i] = 1;
-            if (S.onPaint) S.onPaint({ x: c.x, y: c.y }, 'brush');
+            if (S.onPaint) S.onPaint({ x: c.x, y: c.y }, 'brush', 'fill');
             stack.push({ x: c.x + 1, y: c.y }, { x: c.x - 1, y: c.y },
                 { x: c.x, y: c.y + 1 }, { x: c.x, y: c.y - 1 });
         }
@@ -303,7 +303,7 @@
                 if (S.tool === 'fill') { fillAt(cell); return; }
                 if (S.tool === 'rect') {
                     rectDrag = { x0: cell.x, y0: cell.y, x1: cell.x, y1: cell.y };
-                    if (S.onStrokeStart) S.onStrokeStart();
+                    if (S.onStrokeStart) S.onStrokeStart(cell, 'rect');
                     redraw();
                     return;
                 }
@@ -314,8 +314,8 @@
                 paintMode = e.button === 2 ? 'erase' : (S.paintMode === 'pan' ? 'brush' : S.paintMode);
                 painting = true;
                 lastPaintKey = '';
-                if (S.onStrokeStart) S.onStrokeStart();
-                paintAt(cell, paintMode);
+                if (S.onStrokeStart) S.onStrokeStart(cell, 'brush');
+                paintAt(cell, paintMode, 'brush');
                 e.preventDefault();
             }
         });
@@ -358,7 +358,7 @@
                 return;
             }
 
-            if (painting && next) paintAt(next, paintMode);
+            if (painting && next) paintAt(next, paintMode, 'brush');
         });
 
         window.addEventListener('mouseup', () => {
@@ -375,7 +375,7 @@
                 for (let y = y0; y <= y1; y++) {
                     for (let x = x0; x <= x1; x++) {
                         const cell = { x, y };
-                        if (insideMap(cell) && S.onPaint) S.onPaint(cell, 'brush');
+                        if (insideMap(cell) && S.onPaint) S.onPaint(cell, 'brush', 'rect');
                     }
                 }
                 if (S.onStrokeEnd) S.onStrokeEnd();
@@ -779,7 +779,7 @@
      */
     function drawTileCell(ctx2, m, ts, data, x, y, dx, dy, size) {
         const id = data[y * m.width + x];
-        if (id === -1) return;
+        if (id === -1 || id === -9) return; // -9 永远为空
 
         if (id < -1) {
             if (!window.SeAutoTile || !ts.autos) return;
@@ -827,7 +827,7 @@
     let tintCanvas = null;
 
     /**
-     * 逐像素上色（与引擎 js/SeTint.js、游戏 wiki 的顺序一致）：
+ * 逐像素上色（与引擎 js/render/SeTint.js、游戏 wiki 的顺序一致）：
      *   1. RGB：-100~100 → ±255 通道偏移，先加偏移、**暂不裁剪**
      *   2. 灰度：用加完偏移（未裁剪）的像素算 Rec.601 亮度，往亮度靠拢 gray%
      *   3. 四舍五入并裁剪到 0~255

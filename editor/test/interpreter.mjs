@@ -37,7 +37,7 @@ globalThis.SeCommandHandlers = {
     PhotoModel: { execute: (cmd) => { calls.push('photo:' + (cmd.path || '')); } }
 };
 
-(0, eval)(fs.readFileSync(path.join(root, 'js/SeInterpreter.js'), 'utf8'));
+(0, eval)(fs.readFileSync(path.join(root, 'js/command/SeInterpreter.js'), 'utf8'));
 
 /* ---------------- 辅助 ---------------- */
 const C = (parm) => ({ type: 'VariableModel', layer: 0, parm });

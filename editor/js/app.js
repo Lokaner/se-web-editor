@@ -14,6 +14,7 @@
         current: null, // 当前地图对象
         selectedEventId: null,
         selectedTile: 0, // 当前选中的图块 id
+        tileSel: null, // 图集框选区域 { c0, r0, c1, r1 }（自动图块/空时为 null）
         layer: 0, // 当前编辑层
         dirty: false,
         selCmd: null, // 当前选中的指令 { eventId, pageIndex, index, cmd }
@@ -22,8 +23,8 @@
         projectKey: '', // 草稿命名空间：游戏名 + 地图数
         writeHandle: null, // 保存目录句柄（只在本次会话有效）
         dirHandle: null, // 工程根目录句柄（FSA，可存 IndexedDB 跨刷新）
-        dbs: {}, // 数据库：key → {def, path, raw, rawText, style}
-        dbDirty: {}, // 数据库改动标记：key → true
+        dbs: {}, // 设置：key → {def, path, raw, rawText, style}
+        dbDirty: {}, // 设置改动标记：key → true
         selectedCell: null, // 选中的空地图格 {x, y}
         clipboardEvent: null, // 复制的事件（深拷贝）
         pendingMove: null, // 正在移动的事件 id：下一次点格子落点
@@ -211,36 +212,94 @@
     $('btnUndo').addEventListener('click', undo);
     $('btnRedo').addEventListener('click', redo);
 
-    $('palette').addEventListener('click', (e) => {
+    // ---- 调色板：自动槽位 / 图集区域框选 ----
+    // 上方 8 格 = 自动图块槽位 col 0..7（-2..-9）；第 8 格（-9）恒为空，选中后绘制即橡皮
+    function selectAutoSlot(col) {
         const m = state.current;
         if (!m || !m.tileset) return;
-        const cv = $('palette');
-        const rect = cv.getBoundingClientRect();
-        const x = (e.clientX - rect.left) * (cv.width / rect.width);
-        const y = (e.clientY - rect.top) * (cv.height / rect.height);
-        const col = Math.floor(x / 32);
-        const band = Math.floor(y / 32);
-        if (col < 0 || col >= Math.max(8, m.tileset.cols)) return;
-        if (band === 0) {
-            // 上方独立一行：8 个自动图块槽位
-            if (col >= 8) return;
-            const autoName = ((m.tileset.raw.auto || [])[col + 1] || '');
-            if (!autoName) {
-                setStatus(`自动图块槽 ${col + 1} 还没有配置图片`);
-                return;
-            }
-            state.selectedTile = -(col + 2);
-            $('selTile').textContent = '自动 ' + (col + 1);
+        if (col < 0 || col >= 8) return;
+        if (col === 7) {
+            state.selectedTile = -9;
+            state.tileSel = null;
+            $('selTile').textContent = '空（橡皮）';
             drawPalette(m);
-            setStatus(`已选中自动图块 ${col + 1}（${autoName}）`);
+            setStatus('已选中「空」：无论哪里都是空的，绘制即橡皮擦');
             return;
         }
-        const row = band - 1;
-        if (row < 0 || row >= m.tileset.rows) return;
-        state.selectedTile = row * m.tileset.cols + col;
-        $('selTile').textContent = '#' + state.selectedTile;
+        const autoName = ((m.tileset.raw.auto || [])[col + 1] || '');
+        if (!autoName) {
+            setStatus(`自动图块槽 ${col + 1} 还没有配置图片`);
+            return;
+        }
+        state.selectedTile = -(col + 2);
+        state.tileSel = null;
+        $('selTile').textContent = '自动 ' + (col + 1);
         drawPalette(m);
-        setStatus(`已选中图块 #${state.selectedTile}`);
+        setStatus(`已选中自动图块 ${col + 1}（${autoName}）`);
+    }
+
+    function palettePos(e) {
+        const cv = $('palette');
+        const rect = cv.getBoundingClientRect();
+        if (!rect || !rect.width || !rect.height) return null;
+        const x = (e.clientX - rect.left) * (cv.width / rect.width);
+        const y = (e.clientY - rect.top) * (cv.height / rect.height);
+        return { x, y, col: Math.floor(x / 32), band: Math.floor(y / 32) };
+    }
+
+    let paletteDrag = null;
+
+    $('palette').addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        const m = state.current;
+        if (!m || !m.tileset) return;
+        const p = palettePos(e);
+        if (!p) return;
+        if (p.band === 0) {
+            if (p.col >= 0 && p.col < 8) {
+                selectAutoSlot(p.col);
+                e.preventDefault();
+            }
+            return;
+        }
+        const row = p.band - 1;
+        if (p.col < 0 || p.col >= m.tileset.cols || row < 0 || row >= m.tileset.rows) return;
+        paletteDrag = { x0: p.col, y0: row, x1: p.col, y1: row };
+        e.preventDefault();
+        drawPalette(m);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+        if (!paletteDrag) return;
+        const m = state.current;
+        if (!m || !m.tileset) { paletteDrag = null; return; }
+        const p = palettePos(e);
+        if (!p) return;
+        const col = Math.max(0, Math.min(m.tileset.cols - 1, p.col));
+        const row = Math.max(0, Math.min(m.tileset.rows - 1, p.band - 1));
+        if (col !== paletteDrag.x1 || row !== paletteDrag.y1) {
+            paletteDrag.x1 = col;
+            paletteDrag.y1 = row;
+            drawPalette(m);
+        }
+    });
+
+    window.addEventListener('mouseup', () => {
+        if (!paletteDrag) return;
+        const d = paletteDrag;
+        paletteDrag = null;
+        const m = state.current;
+        if (!m || !m.tileset) return;
+        const c0 = Math.min(d.x0, d.x1), c1 = Math.max(d.x0, d.x1);
+        const r0 = Math.min(d.y0, d.y1), r1 = Math.max(d.y0, d.y1);
+        state.tileSel = { c0, r0, c1, r1 };
+        state.selectedTile = r0 * m.tileset.cols + c0;
+        const w = c1 - c0 + 1, h = r1 - r0 + 1;
+        $('selTile').textContent = (w > 1 || h > 1) ? `#${state.selectedTile}（${w}×${h}）` : '#' + state.selectedTile;
+        drawPalette(m);
+        setStatus((w > 1 || h > 1)
+            ? `已框选 ${w}×${h} 图块（#${state.selectedTile} 起）：落笔点为左上角整体绘制，继续涂抹按图样平铺`
+            : `已选中图块 #${state.selectedTile}`);
     });
 
     // ---- 快捷键 ----
@@ -369,10 +428,10 @@
             state.mapinfos = (info.MapList || []).slice().sort((a, b) => a.Order - b.Order);
 
             await loadDatabases();
-            // 图块组只在 tilesets.json 里存一份：让地图/调色板与数据库共用同一个数组，
+            // 图块组只在 tilesets.json 里存一份：让地图/调色板与设置共用同一个数组，
             // 这样通行/覆盖编辑改的就是待保存的那份数据。
             state.tilesets = (state.dbs.tileset && state.dbs.tileset.raw.tilesetList) || [];
-            // 地图顺序/名称也在这里编辑，把它当成一份可保存的「数据库」文档
+            // 地图顺序/名称也在这里编辑，把它当成一份可保存的「设置」文档
             state.dbs.mapinfos = {
                 def: { key: 'mapinfos', path: 'data/mapinfos.json' },
                 path: 'data/mapinfos.json',
@@ -677,9 +736,9 @@
         setStatus(`起点已设为地图 ${m.id} 的 (${cell.x}, ${cell.y})，StartPos=${entry.raw.StartPos}（保存时写入 system.json）`);
     }
 
-    /* ---------------- 数据库 ---------------- */
+    /* ---------------- 设置 ---------------- */
 
-    /** 载入 7 个数据库 + 只读的引用库（公共事件） */
+    /** 载入 7 个设置 + 只读的引用库（公共事件） */
     async function loadDatabases() {
         state.dbs = {};
         state.dbDirty = {};
@@ -695,13 +754,13 @@
                     style: SeSerialize.detect(rawText)
                 };
             } catch (e) {
-                console.warn('[editor] 数据库载入失败', def.path, e.message);
+                console.warn('[editor] 设置载入失败', def.path, e.message);
             }
         }
         DBPanel.setDocs(state.dbs);
     }
 
-    /** 打开工程后提示恢复数据库草稿（地图草稿在 maybeRestoreDraft 里处理） */
+    /** 打开工程后提示恢复设置草稿（地图草稿在 maybeRestoreDraft 里处理） */
     function restoreDbDrafts() {
         if (!state.projectKey) return 0;
         let n = 0;
@@ -811,7 +870,17 @@
             updateUndoButtons();
             if (tileset) {
                 state.selectedTile = Math.min(state.selectedTile, tileset.cols * tileset.rows - 1);
-                $('selTile').textContent = '#' + state.selectedTile;
+                if (state.selectedTile === -9 || state.selectedTile < -1) {
+                    state.tileSel = null;
+                    $('selTile').textContent = state.selectedTile === -9
+                        ? '空（橡皮）'
+                        : '自动 ' + (-state.selectedTile - 1);
+                } else {
+                    const c = state.selectedTile % tileset.cols;
+                    const r = Math.floor(state.selectedTile / tileset.cols);
+                    state.tileSel = { c0: c, r0: r, c1: c, r1: r };
+                    $('selTile').textContent = '#' + state.selectedTile;
+                }
             }
             drawPalette(state.current);
 
@@ -876,27 +945,97 @@
 
     /* ---------------- 绘制 / 撤销 ---------------- */
 
-    function onStrokeStart() {
-        stroke = { changes: [] };
+    function onStrokeStart(cell, tool) {
+        stroke = {
+            changes: [],
+            tool: tool || 'brush',
+            anchor: (cell && (tool || 'brush') === 'brush') ? { x: cell.x, y: cell.y } : null,
+            stamped: false
+        };
     }
 
-    function onPaintCell(cell, mode) {
+    function currentTileSel(m) {
+        if (state.tileSel) return state.tileSel;
+        if (!m || !m.tileset || state.selectedTile < 0) return null;
+        const cols = m.tileset.cols;
+        const c = state.selectedTile % cols;
+        const r = Math.floor(state.selectedTile / cols);
+        return { c0: c, r0: r, c1: c, r1: r };
+    }
+
+    /** 写一格图块（不重绘，由 onPaintCell 统一重绘） */
+    function paintOneCell(cell, nv) {
+        const m = state.current;
+        if (!m) return false;
+        if (cell.x < 0 || cell.y < 0 || cell.x >= m.width || cell.y >= m.height) return false;
+        if (state.layer === 'events') return false;
+        const layer = state.layer;
+        const idx = cell.y * m.width + cell.x;
+        const arr = m.layers[layer];
+        const old = arr[idx];
+        if (old === nv) return false;
+        arr[idx] = nv;
+        if (stroke) stroke.changes.push({ layer, idx, old, nv });
+        markDirty();
+        return true;
+    }
+
+    /**
+     * 落笔绘制：
+     * - 橡皮 / 选中 -9（空）：逐格写入 -1
+     * - 自动图块 -2..-8：逐格放置自动图块
+     * - 普通图块选区：画笔首笔以落笔点为左上角整体绘制图样；
+     *   继续涂抹时按图样尺寸平铺（相对落笔点取模）；矩形/填充同样按落笔相位平铺
+     */
+    function onPaintCell(cell, mode, tool) {
         const m = state.current;
         if (!m) return;
         if (state.layer === 'events') return; // 事件层不改图块
 
-        const layer = state.layer;
-        const idx = cell.y * m.width + cell.x;
-        const arr = m.layers[layer];
-        const nv = mode === 'erase' ? -1 : state.selectedTile;
-        const old = arr[idx];
-        if (old === nv) return;
+        const st = stroke || { changes: [], tool: tool || 'brush', anchor: null, stamped: false };
+        const eraseLike = mode === 'erase' || state.selectedTile === -9;
+        let changed = false;
+        const flush = () => {
+            if (!changed) return;
+            MapView.redraw();
+            onHoverCell(cell);
+        };
 
-        arr[idx] = nv;
-        if (stroke) stroke.changes.push({ layer, idx, old, nv });
-        markDirty();
-        MapView.redraw();
-        onHoverCell(cell);
+        if (eraseLike) {
+            changed = paintOneCell(cell, -1);
+            flush();
+            return;
+        }
+        if (state.selectedTile < -1) {
+            changed = paintOneCell(cell, state.selectedTile);
+            flush();
+            return;
+        }
+
+        const sel = currentTileSel(m);
+        if (!sel) {
+            changed = paintOneCell(cell, state.selectedTile);
+            flush();
+            return;
+        }
+        const pw = sel.c1 - sel.c0 + 1;
+        const ph = sel.r1 - sel.r0 + 1;
+        if (!st.anchor) st.anchor = { x: cell.x, y: cell.y };
+        const ax = st.anchor.x, ay = st.anchor.y;
+
+        if (st.tool === 'brush' && !st.stamped) {
+            st.stamped = true;
+            for (let dy = 0; dy < ph; dy++) {
+                for (let dx = 0; dx < pw; dx++) {
+                    const id = Tileset.patternTileId(sel, m.tileset.cols, dx, dy);
+                    if (paintOneCell({ x: ax + dx, y: ay + dy }, id)) changed = true;
+                }
+            }
+        }
+
+        const id = Tileset.patternIdAt(sel, m.tileset.cols, cell.x, cell.y, ax, ay);
+        if (paintOneCell(cell, id)) changed = true;
+        flush();
     }
 
     function onStrokeEnd() {
@@ -1028,8 +1167,8 @@
         ctx.fillStyle = '#ececec';
         ctx.fillRect(0, 0, w, 32);
         for (let i = 0; i < 8; i++) {
-            // 调色板第 i 格对应 id = -(i+2)，即 auto[i+1]
-            const img = ts.autos && ts.autos[i + 1];
+            // 调色板第 i 格对应 id = -(i+2)；第 8 格（-9）永远是空
+            const img = i < 7 && ts.autos && ts.autos[i + 1];
             const x = i * 32;
             if (img && window.SeAutoTile) {
                 SeAutoTile.drawCover(ctx, img, x, 0, 32);
@@ -1040,12 +1179,6 @@
                 ctx.font = '10px system-ui, sans-serif';
                 ctx.fillText('空', x + 10, 20);
             }
-            // 槽位编号（=-2…-9），避免「第几个」的歧义；深色底片保证深浅图块都能读
-            ctx.fillStyle = 'rgba(0,0,0,0.55)';
-            ctx.fillRect(x + 1, 19, 15, 11);
-            ctx.fillStyle = '#fff';
-            ctx.font = '9px system-ui, sans-serif';
-            ctx.fillText(String(-2 - i), x + 2, 29);
         }
 
         // 分隔线：自动图块与普通图集不连在一起
@@ -1088,14 +1221,25 @@
             ctx.lineWidth = 2;
             ctx.strokeRect(c * 32 + 2, 2, 28, 28);
         } else {
-            const c = state.selectedTile % ts.cols;
-            const r = Math.floor(state.selectedTile / ts.cols);
+            const sel = paletteDrag
+                ? {
+                    c0: Math.min(paletteDrag.x0, paletteDrag.x1), c1: Math.max(paletteDrag.x0, paletteDrag.x1),
+                    r0: Math.min(paletteDrag.y0, paletteDrag.y1), r1: Math.max(paletteDrag.y0, paletteDrag.y1)
+                }
+                : (state.tileSel || {
+                    c0: state.selectedTile % ts.cols, r0: Math.floor(state.selectedTile / ts.cols),
+                    c1: state.selectedTile % ts.cols, r1: Math.floor(state.selectedTile / ts.cols)
+                });
+            const x0 = sel.c0 * 32, y0 = 32 + sel.r0 * 32;
+            const ww = (sel.c1 - sel.c0 + 1) * 32, hh = (sel.r1 - sel.r0 + 1) * 32;
+            ctx.fillStyle = 'rgba(224,179,46,0.14)';
+            ctx.fillRect(x0, y0, ww, hh);
             ctx.strokeStyle = 'rgba(255,255,255,0.95)';
             ctx.lineWidth = 4;
-            ctx.strokeRect(c * 32 + 2, 32 + r * 32 + 2, 28, 28);
+            ctx.strokeRect(x0 + 2, y0 + 2, ww - 4, hh - 4);
             ctx.strokeStyle = '#111111';
             ctx.lineWidth = 2;
-            ctx.strokeRect(c * 32 + 2, 32 + r * 32 + 2, 28, 28);
+            ctx.strokeRect(x0 + 2, y0 + 2, ww - 4, hh - 4);
         }
     }
 
@@ -1186,7 +1330,7 @@
         });
     }
 
-    /* ---------------- 数据库面板 ---------------- */
+    /* ---------------- 设置面板 ---------------- */
 
     DBPanel.init({
         getMaps: () => state.mapinfos,
@@ -1543,7 +1687,7 @@
         if (mode) mode.textContent = Save.canWriteFolder() ? '可写入磁盘' : '导出 ZIP';
     }
 
-    /** 保存/导出共用的文件清单：地图 + 数据库 + 新建文件 */
+    /** 保存/导出共用的文件清单：地图 + 设置 + 新建文件 */
     function collectSaveFiles() {
         const files = Save.planSaveAll({ map: state.current, dbs: state.dbs });
         for (const [path, text] of state.newFiles) {
@@ -1641,7 +1785,7 @@
         }
     }
 
-    /** 导出：不动原工程，始终走下载（当前地图 + 改动过的数据库 + 新建文件） */
+    /** 导出：不动原工程，始终走下载（当前地图 + 改动过的设置 + 新建文件） */
     function exportCurrent() {
         const moveErr = firstMoveBlockError();
         if (moveErr) {
@@ -1683,7 +1827,7 @@
                 e.raw = r.obj;
                 e.rawText = r.text;
             } catch (err) {
-                console.warn('[app] 数据库基线更新失败', e.path, err.message);
+                console.warn('[app] 设置基线更新失败', e.path, err.message);
             }
             if (state.projectKey && !keepDraft) Save.clearDraft(state.projectKey, e.path);
         }
@@ -1729,7 +1873,7 @@
                 const r = Save.buildDbJson(e);
                 Save.saveDraft(state.projectKey, e.path, r.text);
             } catch (err) {
-                console.warn('[app] 数据库草稿保存失败', e.path, err.message);
+                console.warn('[app] 设置草稿保存失败', e.path, err.message);
             }
         }
     }

@@ -1,10 +1,10 @@
 /**
- * dbsave.mjs — 数据库序列化 / 保存的无头测试
+ * dbsave.mjs — 设置序列化 / 保存的无头测试
  *
  * 用真实工程里的 7 个库当样本，重点验证：
  *   - 不改动时能逐字节还原原文件（含紧凑单行 / CRLF / 4 空格 / 长数组折行）
  *   - 改动后 changed=true，回读语义一致，未改的库不受影响
- *   - planSaveAll 汇总地图 + 数据库，.bak 命名正确
+ *   - planSaveAll 汇总地图 + 设置，.bak 命名正确
  *   - 新建条目按真实键序生成
  *
  * 用法：node editor/test/dbsave.mjs "<data 目录>"
@@ -181,7 +181,7 @@ eq('.bak 命名', Save.backupPath('data/map12.json'), 'data/map12.json.bak');
 check('带原文件备份内容', changedMap[0] && typeof changedMap[0].backupText === 'string');
 mapStub.layers[0][0] = 1;
 
-// 只改数据库 → 只有数据库文件进清单
+// 只改设置 → 只有设置文件进清单
 if (docs.item) {
     const keep = JSON.parse(JSON.stringify(docs.item.raw));
     docs.item.raw.goodslist[0].name += '·改';
@@ -237,4 +237,4 @@ if (failed) {
     console.log(`❌ ${failed} 项失败`);
     process.exit(1);
 }
-console.log('✅ 数据库序列化测试全部通过');
+console.log('✅ 设置序列化测试全部通过');

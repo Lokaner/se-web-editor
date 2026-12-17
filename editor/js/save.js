@@ -145,15 +145,15 @@
         return p + '.bak';
     }
 
-    /* ================= 数据库文件 ================= */
+    /* ================= 设置文件 ================= */
 
     /**
-     * 数据库条目 → 文本（保持原文件风格：紧凑 / 美观折行）
+     * 设置条目 → 文本（保持原文件风格：紧凑 / 美观折行）
      * @param {{def:Object, raw:Object, rawText:string, path:string, style?:Object}} entry
      * @returns {{obj:Object, text:string, changed:boolean}}
      */
     function buildDbJson(entry) {
-        if (!entry || !entry.raw) throw new Error('数据库还没载入');
+        if (!entry || !entry.raw) throw new Error('设置还没载入');
         const ser = global.SeSerialize;
         if (!ser) throw new Error('缺少 serialize.js');
         const style = entry.style || ser.detect(entry.rawText || '');
@@ -162,7 +162,7 @@
     }
 
     /**
-     * 汇总所有待写文件：当前地图 + 所有改动过的数据库
+     * 汇总所有待写文件：当前地图 + 所有改动过的设置
      * @param {{map:Object, dbs:Object}} input
      * @returns {Array<{path:string, text:string, backupText:string}>}
      */
@@ -173,7 +173,7 @@
             try {
                 files.push(...planSave(it.map));
             } catch (e) {
-                // 地图导出失败不该挡住数据库保存
+                // 地图导出失败不该挡住设置保存
                 console.warn('[Save] 地图导出失败：', e.message);
             }
         }

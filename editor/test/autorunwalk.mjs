@@ -46,7 +46,7 @@ sandbox.SeUI = { LOGICAL_WIDTH: 512, LOGICAL_HEIGHT: 320, addElement() {}, remov
 sandbox.SeCamera = { setTarget() {}, setSmoothness() {}, reset() {}, getPosition: () => ({ x: 0, y: 0 }) };
 
 vm.createContext(sandbox);
-for (const f of ['SeCommand.js', 'SeInterpreter.js', 'SeEvent.js', 'SePlayer.js']) {
+for (const f of ['command/SeCommand.js', 'command/SeInterpreter.js', 'actor/SeEvent.js', 'actor/SePlayer.js']) {
     vm.runInContext(fs.readFileSync(path.join(SE, f), 'utf8'), sandbox, { filename: f });
 }
 

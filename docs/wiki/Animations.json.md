@@ -48,7 +48,7 @@ frames[]            每一帧一个元素
 
 ### 6 个槽的推测
 
-`UI_EditAniPanel` 正好有 6 个可编辑控件（`_se_src/_derived/UI面板控件清单.md`）：`m_no`（下拉，选子图）、`m_px`、`m_py`（横/纵偏移）、`m_sx`、`m_sy`（横/纵缩放）、`m_rot`（旋转）。
+`UI_EditAniPanel` 正好有 6 个可编辑控件（`tools/reference/se_src/_derived/UI面板控件清单.md`）：`m_no`（下拉，选子图）、`m_px`、`m_py`（横/纵偏移）、`m_sx`、`m_sy`（横/纵缩放）、`m_rot`（旋转）。
 
 | 槽 | 推测 | 依据 |
 |---|---|---|

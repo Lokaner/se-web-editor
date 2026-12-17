@@ -20,8 +20,8 @@
 |---|---|---|
 | `id` | int | 唯一编号，0 基；`items.eventid` 用这个 id 指向公共事件 |
 | `name` | string | 名称 |
-| `execute` | int | 执行方式/触发类型；参考工程 5 条**全是 `0`**，语义待确认（候选：`0` 无 / `1` 自动 / `2` 并行） |
-| `triggerSwitch` | int | 触发开关，指向 `system.Switches` 的下标；`-1` = 无 |
+| `execute` | int | 执行方式/触发器，取值见下；参考工程 5 条全是 `0`（旧导出） |
+| `triggerSwitch` | int | 触发开关，指向 `system.Switches` 的下标，**0 基**（`8` 对应界面 S9）；`-1` = 无 |
 | `commandList` | array | 指令数组，与地图事件页的 `CommandList` **同构**（`{parm, layer, type}`） |
 
 ## 参考工程 5 条
@@ -35,7 +35,17 @@
 | 4 | 设置 | 28 | 0 | -1 | SysEveModel OptionModel/ElseModel ×5 + MoveModel 组 |
 
 - **指令块有结束标记**：`AddModel` 在每条事件的末尾都出现，`JudgeEndModel` 用于关闭 `DecideModel` 块——与地图事件一致，扁平数组 + `layer` 表达嵌套（见 [SEWEB_FORMAT](../spec/SEWEB_FORMAT.md)）；
-- `triggerSwitch = 8` 对应 `system.Switches[8]`，在参考工程里那一格叫 `s8`（占位名）——**下标是否为 0 基待确认**（[Q5](../spec/OPEN_QUESTIONS.md)）。
+- `triggerSwitch = 8` 对应 `system.Switches[8]`，**0 基**：网站实测记录（2026-12-06）确认 `8` 在界面上显示为 `S9`（[Q5](../spec/OPEN_QUESTIONS.md) 已结案）。
+
+## execute：触发器
+
+| 值 | 触发器 | 说明 |
+|---|---|---|
+| `0` | 无 | 只能被显式调用，如物品「使用效果」（网站实测：默认新建即 0） |
+| `1` | 自动执行 | 游戏一开始跑一遍（网站实测：把 id0 从「无」改「自动执行」，导出 `execute` 从 `0` 变 `1`） |
+| `2` | 并行处理 | 按顺序推定，**未实机抓到写入**（外部把 `execute` 改成 2，面板仍显示「自动执行」，疑缓存） |
+
+- 触发器下拉共三项：**无 / 自动执行 / 并行处理**（网站 2026-12 核对）。
 
 ## 与其它表的关系
 
@@ -50,12 +60,12 @@
 
 ## 待确认
 
-- `execute` 的取值含义（`0` 到底是「无」还是「自动」，5 条样本全是 0，无法区分）→ [Q4](../spec/OPEN_QUESTIONS.md)；
-- 触发器下拉到底有几项、文字是什么（dump 里只有控件名）；
-- `triggerSwitch` 的下标基准（0 基 / 1 基）→ Q5；
-- 是否允许「执行方式 = 自动/并行」时 `triggerSwitch` 也必须为 `-1`。
+- `execute = 2`「并行处理」的语义（网站按顺序推定，未实机抓到写入）；
+- 是否允许「触发器 = 自动/并行」时 `triggerSwitch` 也必须为 `-1`。
 
 ## 探针记录（2026-12）
 
-- 只读真实工程：5 条公共事件、85 条指令全部读取，类型序列与地图事件完全同构。
-- 未做写入探针：`execute` 的枚举必须靠「新建三条、分别选三个触发器选项」导出对比。
+- 只读真实工程：5 条公共事件、85 条指令全部读取，类型序列与地图事件完全同构；5 条都有 `id` / `name`（键序 `execute, triggerSwitch, commandList, id, name`）。
+- 网站实测（2026-12-06）：公共事件 0「无 → 自动执行」导出 `execute` `0→1`；下拉三项为 无 / 自动执行 / 并行处理。
+- 网站核对：`triggerSwitch` 0 基（`8` 显示 `S9`）。
+- 待做：实机把触发器选「并行处理」导出，确认 `execute = 2`。

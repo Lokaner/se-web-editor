@@ -37,7 +37,8 @@
         const names = raw.auto || [];
         for (let i = 0; i < 9; i++) {
             let a = null;
-            if (names[i]) {
+            // -9 永远表示空（橡皮），不加载 auto[8]；只加载 auto[0..7]
+            if (i < 8 && names[i]) {
                 try {
                     a = await SeLoader.loadImage('image/autotile/' + names[i]);
                 } catch (e) {
@@ -62,17 +63,26 @@
         };
     }
 
-    /** 自动图块槽位：-2…-9 → auto[1..8]；-1 或非法返回 -1 */
+    /** 自动图块槽位：-2…-8 → auto[1..7]；-1、-9（空）或非法返回 -1 */
     function autoSlot(tileId) {
-        return tileId < -1 ? -tileId - 1 : -1;
+        if (tileId >= -1 || tileId === -9) return -1;
+        const slot = -tileId - 1;
+        return slot < 8 ? slot : -1;
+    }
+
+    /** -9 视为空，与 -1 等价（无论哪里都是空） */
+    function isEmptyTile(tileId) {
+        return tileId === -1 || tileId === -9;
     }
 
     /** 某图块在某方向是否可通行 */
     function passable(ts, tileId, dirIndex) {
-        if (!ts || tileId === -1) return true;
+        if (!ts || isEmptyTile(tileId)) return true;
         const bit = DIR_BIT[DIRS[dirIndex]];
         if (tileId < -1) {
-            const flags = ts.ac1[autoSlot(tileId)];
+            const slot = autoSlot(tileId);
+            if (slot < 0) return true;
+            const flags = ts.ac1[slot];
             return flags === undefined ? true : (flags & bit) === 0;
         }
         const flags = ts.c1[tileId];
@@ -82,20 +92,39 @@
 
     /** 四向通行字符串，如 "上右·左"（· = 该方向被挡） */
     function passageText(ts, tileId) {
-        if (!ts || tileId === -1) return '—';
+        if (!ts || isEmptyTile(tileId)) return '—';
         return DIRS.map((d, i) => (passable(ts, tileId, i) ? DIR_CN[i] : '·')).join('');
     }
 
     /** 覆盖性：0 人物下 / 1 夹层 / 2 人物上 */
     function cover(ts, tileId) {
-        if (!ts || tileId === -1) return 0;
+        if (!ts || isEmptyTile(tileId)) return 0;
         if (tileId < -1) {
-            const v = ts.ac2[autoSlot(tileId)];
+            const slot = autoSlot(tileId);
+            if (slot < 0) return 0;
+            const v = ts.ac2[slot];
             return v === undefined ? 0 : v;
         }
         const v = ts.c2[tileId];
         return v === undefined ? 0 : v;
     }
 
-    window.Tileset = { TILE, DIRS, load, passable, passageText, cover, autoSlot };
+    /** 选区图样在 (dx,dy) 处的图块 id（dx,dy 相对选区左上角） */
+    function patternTileId(sel, cols, dx, dy) {
+        return (sel.r0 + dy) * cols + (sel.c0 + dx);
+    }
+
+    /** 以落笔点 (ax,ay) 为左上角、按选区尺寸平铺后，地图格 (x,y) 应取哪个图块 id */
+    function patternIdAt(sel, cols, x, y, ax, ay) {
+        const w = sel.c1 - sel.c0 + 1;
+        const h = sel.r1 - sel.r0 + 1;
+        const dx = ((x - ax) % w + w) % w;
+        const dy = ((y - ay) % h + h) % h;
+        return patternTileId(sel, cols, dx, dy);
+    }
+
+    window.Tileset = {
+        TILE, DIRS, load, passable, passageText, cover, autoSlot, isEmptyTile,
+        patternTileId, patternIdAt
+    };
 })();

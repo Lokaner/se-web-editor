@@ -2,7 +2,7 @@
 
 这个目录把项目文档按「模块 + 角色」拆开：**core 管逻辑，ui 管界面，spec 存事实**，代码只通过 `SeCore` 约定的数据结构通信。
 
-先读 [CONVENTIONS.md](CONVENTIONS.md)：三个对话（文档 / core / UI）各自负责哪些目录、怎么交接、提交前缀。
+先读 [CONVENTIONS.md](CONVENTIONS.md)：四个对话（文档 / core / UI-桌面 / UI-移动）各自负责哪些目录、怎么交接、提交前缀。
 
 ## 事实与规格（只读参考）
 
@@ -19,7 +19,7 @@
 
 ## 数据库字段 wiki
 
-逐个 `data/*.json` 的实测结论，每页都注明「已确认（含来源）/ 待确认（含确认方法）」：
+逐个 `data/*.json` 的实测结论，每页都注明「已确认（含来源）/ 待确认（含确认方法）」。线上同名页在 [scripteditor.miraheze.org](https://scripteditor.miraheze.org/wiki/%E9%A6%96%E9%A1%B5)，2026-12-15 已与本地同步（本地 Markdown 与网站 wikitext 同一套事实口径）：
 
 | 文件 | wiki |
 |---|---|
@@ -34,6 +34,11 @@
 | `data/tilesets.json` | [Tilesets.json](wiki/Tilesets.json.md) |
 | `data/commonevent.json` | [Commonevent.json](wiki/Commonevent.json.md) |
 | `data/stuffs.json` | [Stuffs.json](wiki/Stuffs.json.md) |
+| `data/mapN.json` | [MapX.json](wiki/MapX.json.md) |
+| `data/mapinfos.json` | [Mapinfos.json](wiki/Mapinfos.json.md) |
+| `data/version.json` | [Version.json](wiki/Version.json.md) |
+| `data/enemies.json` | [Enemies.json](wiki/Enemies.json.md) |
+| `image/system/Skin.png` | [Skin.png](wiki/Skin.png.md)（界面皮肤贴图集，非 data 字段） |
 
 ## 模块实现说明
 
@@ -74,4 +79,4 @@
 - 全部 27 个 `data/*.json` 经 core 往返**字节一致**；
 - 2319 条真实指令树往返 100%；
 - 原有 30 套 editor + 2 套 mobile 测试全绿；
-- 11 个 `data/*.json` 已有字段级 wiki（见上表），**没有实测证据的语义**集中登记在 [OPEN_QUESTIONS](spec/OPEN_QUESTIONS.md)（Q1–Q15），实现方按需查阅，不要把「待确认」当结论用。
+- 15 个 `data/*.json` 已有字段级 wiki（见上表），**没有实测证据的语义**集中登记在 [OPEN_QUESTIONS](spec/OPEN_QUESTIONS.md)（Q1–Q15，Q5/Q8/Q9/Q10/Q15 已结案），实现方按需查阅，不要把「待确认」当结论用。

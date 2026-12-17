@@ -20,7 +20,7 @@ globalThis.cancelAnimationFrame = (id) => { queue = queue.filter((q) => q.id !==
 globalThis.window = globalThis;
 
 /* ---------------- 加载 ---------------- */
-(0, eval)(fs.readFileSync(path.join(root, 'js/SeRunner.js'), 'utf8'));
+(0, eval)(fs.readFileSync(path.join(root, 'js/core/SeRunner.js'), 'utf8'));
 
 /* ---------------- 模块桩 ---------------- */
 let updates = 0;

@@ -67,14 +67,16 @@ const ts = await Tileset.load({ id: 0, name: 't', path: 'x.png', width: 8, heigh
 
 let painted = [];
 let paintedMode = '';
+let paintedTool = '';
 MapView.init('mapCanvas', 'stage');
 MapView.setMap(map, ts);
 MapView.setHandlers({
     onHover() {},
     onSelectEvent() {},
-    onPaint(cell, mode) {
+    onPaint(cell, mode, tool) {
         painted.push(cell.x + ',' + cell.y);
         paintedMode = mode;
+        paintedTool = tool;
         map.layers[0][cell.y * W + cell.x] = 7;
     },
     onStrokeStart() {},
@@ -103,6 +105,7 @@ const rectCells = painted.slice().sort();
 const rectExpect = ['1,1', '1,2', '2,1', '2,2', '3,1', '3,2'];
 ok('矩形拖动：填充 3×2 共 6 格', rectCells.length === 6 && rectExpect.every((k) => rectCells.includes(k)), rectCells.join(' '));
 ok('矩形：写的是画笔模式', paintedMode === 'brush');
+ok('矩形：传给 onPaint 的工具是 rect', paintedTool === 'rect', paintedTool);
 ok('矩形：预览阶段不落笔（mouseup 时一次性写）', painted.length === 6);
 ok('矩形：画完后改动了地图', map.layers[0][1 * W + 1] === 7);
 
@@ -113,6 +116,7 @@ MapView.setMap(map, ts);
 MapView.setTool('fill');
 drag({ x: 0, y: 0 }, { x: 0, y: 0 });
 ok('填充：只填相连区域（左边 50 格）', painted.length === 50, 'filled=' + painted.length);
+ok('填充：传给 onPaint 的工具是 fill', paintedTool === 'fill', paintedTool);
 ok('填充：墙右侧没被碰到', map.layers[0][0 * W + 6] === 5);
 
 painted = [];
@@ -128,6 +132,7 @@ MapView.setTool('brush');
 painted = [];
 drag({ x: 2, y: 2 }, { x: 4, y: 2 });
 ok('切回画笔：拖动只画经过的格子（≤3）', painted.length <= 3, painted.join(' '));
+ok('画笔：传给 onPaint 的工具是 brush', paintedTool === 'brush', paintedTool);
 
 console.log(`\npaintools: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -47,7 +47,7 @@ sandbox.SeCommand = {
 };
 
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(SE, 'SePlayer.js'), 'utf8'), sandbox, { filename: 'SePlayer.js' });
+vm.runInContext(fs.readFileSync(path.join(SE, 'actor/SePlayer.js'), 'utf8'), sandbox, { filename: 'SePlayer.js' });
 const P = sandbox.SePlayer;
 
 await P.init({ role: [0], StartPos: 0 }, [{ id: 0, name: '测试', path: '' }]);

@@ -1681,7 +1681,7 @@ select {
 }
 
 /* ==========================================================================
-   数据库面板（窄栏里纵向排布）
+   设置面板（窄栏里纵向排布）
    ========================================================================== */
 
 .pane>.db-wrap {
@@ -2570,23 +2570,39 @@ select {
 
 .mp-grid {
     display: grid;
-    grid-template-columns: repeat(5, 56px);
-    gap: 6px;
+    grid-template-columns: repeat(5, 38px);
+    gap: 4px;
     flex: 0 0 auto;
 }
 
 .mp-cell {
-    height: 56px;
-    padding: 2px 4px;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border: 1px solid var(--line-strong);
     border-radius: 6px;
     background: #fff;
     color: var(--text);
     font: inherit;
-    font-size: 11px;
-    line-height: 1.2;
-    text-align: center;
     cursor: pointer;
+}
+
+.mp-cell .mp-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    line-height: 0;
+}
+
+.mp-cell .mp-icon svg {
+    display: block;
+    width: 100%;
+    height: 100%;
 }
 
 .mp-cell:hover {

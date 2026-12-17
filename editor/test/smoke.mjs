@@ -122,7 +122,7 @@ globalThis.Save = {
   isValidProjectRoot: () => true
 };
 
-// 数据库模块桩：本测试只关心地图加载与保存接线，库的字节级正确性由 dbsave.mjs 覆盖
+// 设置模块桩：本测试只关心地图加载与保存接线，库的字节级正确性由 dbsave.mjs 覆盖
 globalThis.SeSerialize = {
   detect: () => ({ pretty: true, crlf: true }),
   dump: (v) => JSON.stringify(v),

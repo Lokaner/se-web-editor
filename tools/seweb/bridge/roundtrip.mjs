@@ -1,7 +1,7 @@
 /**
  * roundtrip.mjs — 往返测试：Se → SeWeb → Se'
  *
- * 用法：node seweb/bridge/roundtrip.mjs "<data 目录>"
+ * 用法：node tools/seweb/bridge/roundtrip.mjs "<data 目录>"
  * 判定：除键序外深度相等。任何差异打印首个不同路径。
  */
 

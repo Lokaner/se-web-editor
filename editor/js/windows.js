@@ -20,7 +20,7 @@
     'use strict';
 
     var KEYS = ['map', 'info', 'event', 'cmd', 'tile', 'db'];
-    var TITLES = { map: '地图', info: '信息', event: '事件', cmd: '指令', db: '数据库', tile: '图块' };
+    var TITLES = { map: '地图', info: '信息', event: '事件', cmd: '指令', db: '设置', tile: '图块' };
     var SIDES = ['left', 'right'];
     var DEFAULT_ASSIGN = { map: 'left', info: 'right', event: 'right', cmd: 'right', tile: 'right', db: 'right' };
     var DEFAULT_SHOWN = { left: 'map', right: 'event' };

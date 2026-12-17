@@ -30,7 +30,7 @@ node mobile/test/smoke.mjs [dataDir]
 ## 其它
 
 ```bash
-node seweb/bridge/roundtrip.mjs [dataDir]   # 旧桥接层的往返对照
+node tools/seweb/bridge/roundtrip.mjs [dataDir]   # 旧桥接层的往返对照
 ```
 
 ## 约定

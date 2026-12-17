@@ -11,7 +11,7 @@
 | `docs/core/` `docs/ui/` `docs/dev/` | 文档对话维护，其余三方只读引用 | 模块实现说明 |
 | `core/` | core 对话 | 纯逻辑：文本序列化、指令树、解析/序列化 |
 | `js/` | core 对话 | 运行时引擎：解释器、事件、渲染、自动图块、指令处理器 |
-| `seweb/` | core 对话 | Se ↔ SeWeb 桥接 |
+| `tools/seweb/` | core 对话 | Se ↔ SeWeb 桥接 |
 | `index.html`（根） | core 对话 | 播放器入口 |
 | `editor/` | UI-桌面对话 | 编辑器外壳、面板、组件、`editor/test/` |
 | `mobile/` | UI-移动对话 | 移动端界面与 `mobile/test/` |

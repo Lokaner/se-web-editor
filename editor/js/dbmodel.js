@@ -1,5 +1,5 @@
 /**
- * dbmodel.js — 数据库（系统 / 角色 / 职业 / 物品 / 武器 / 防具 / 图块组）的字段定义
+ * dbmodel.js — 设置（系统 / 角色 / 职业 / 物品 / 武器 / 防具 / 图块组）的字段定义
  *
  * 字段类型：
  *   text / textarea / num / bool / icon / ref / mapref
@@ -32,13 +32,26 @@
                 { k: 'GameName', label: '游戏名', type: 'text' },
                 { k: 'StartMapID', label: '起始地图', type: 'mapref' },
                 { k: 'StartPos', label: '起始位置（格索引 = y×宽 + x）', type: 'num' },
-                slots(['主角', '同伴1', '同伴2', '同伴3', '同伴4'], { k: 'role', label: '初始队伍', ref: 'role' }),
-                { k: 'Switches', label: '开关名', type: 'names' },
-                { k: 'Variables', label: '变量名', type: 'names' },
-                { k: 'menuSwitch', label: '菜单开关', type: 'bools' },
-                { k: 'nlist', label: '界面文本', type: 'names' },
-                { k: 'aiList', label: 'AI / 贴图列表', type: 'names' },
-                { k: 'btnsc', label: '屏幕按钮', type: 'btnsc' }
+                slots(['主角', '同伴一', '同伴二', '同伴三', '同伴四'], { k: 'role', label: '初始队伍（5 槽，角色 id，-1 空）', ref: 'role' }),
+                { k: 'Switches', label: '开关名（名字表，可增删，值存存档）', type: 'names' },
+                { k: 'Variables', label: '变量名（名字表，可增删，值存存档）', type: 'names' },
+                {
+                    k: 'menuSwitch', label: '菜单显示开关（固定 7 项）', type: 'bools', fixed: true,
+                    labels: ['物品', '存档', '装备', '血量', '竖屏', '不死', '标题']
+                },
+                {
+                    k: 'nlist', label: '界面文本（固定 32 条，0–2 已确认，3–31 按语义推断）', type: 'names', fixed: true,
+                    labels: ['开始', '读取', '退出', '商店', '币', '物品', '武器', '防具', '背包', '装备',
+                        '存档', '读档', '退出', '手持', '头部', '身体', '足部', '饰品', '攻击', '防御',
+                        '敏捷', '幸运', '返回标题', '退出应用', '购买', '出售', '装备', '脱下',
+                        '使用', '持有', '单价', '文件']
+                },
+                {
+                    k: 'aiList', label: '系统素材（固定 8 槽，图片/音频混存）', type: 'names', fixed: true,
+                    labels: ['皮肤（恒空，替换 image/system/Skin.png）', '标题画面', '结束画面', '标题声音',
+                        '结束声音', '确认音效', '取消音效', '光标音效']
+                },
+                { k: 'btnsc', label: '屏幕按钮（固定 2 项）', type: 'btnsc', fixed: true }
             ],
             readonly: ['packageName', 'vn', 'vc']
         },
@@ -52,11 +65,11 @@
             fields: [
                 { k: 'name', label: '名字', type: 'text' },
                 { k: 'descript', label: '说明', type: 'textarea' },
-                { k: 'path', label: '行走图', type: 'text', roots: ['image/character'] },
+                { k: 'path', label: '行走图（空串 = 用默认）', type: 'text', roots: ['image/character'] },
                 { k: 'careerid', label: '职业', type: 'ref', ref: 'career', allowNone: true },
                 { k: 'slevel', label: '起始等级', type: 'num', min: 1 },
                 { k: 'elevel', label: '最高等级', type: 'num', min: 1 },
-                { k: 'equips', label: '初始装备', type: 'equips', labels: ['武器', '部位1', '部位2', '部位3', '部位4'] }
+                { k: 'equips', label: '初始装备（槽 0 = 武器；槽 1–4 防具部位顺序待确认）', type: 'equips', labels: ['武器', '部位1', '部位2', '部位3', '部位4'] }
             ],
             label: (it) => it.name || ('角色 ' + it.id)
         },
@@ -69,9 +82,12 @@
             order: ['param', 'equis', 'exps', 'id', 'name'],
             fields: [
                 { k: 'name', label: '名称', type: 'text' },
-                { k: 'exps', label: '经验值', type: 'num' },
-                { k: 'equis', label: '可装备', type: 'equis' },
-                { k: 'param', label: '成长表（5 行 × 99 级，逗号分隔）', type: 'rows', rows: 5, cols: 99 }
+                slots(['基础值', '增量 A', '增量 B'], { k: 'exps', label: '经验曲线参数（10–50）', min: 10, max: 50, default: [10, 10, 10] }),
+                { k: 'equis', label: '可装备（type：0 武器 / 1 头部 / 2 身体 / 3 足部 / 4 饰品）', type: 'equis' },
+                {
+                    k: 'param', label: '成长曲线（5 行 × 99 级，行顺序：生命/攻击/防御/敏捷/幸运）', type: 'rows',
+                    rows: 5, cols: 99, rowLabels: ['生命', '攻击', '防御', '敏捷', '幸运']
+                }
             ],
             label: (it) => it.name || ('职业 ' + it.id)
         },
@@ -81,18 +97,19 @@
             path: 'data/items.json',
             root: 'goodslist',
             kind: 'list',
-            order: ['eventid', 'useup', 'hpper', 'hpcount', 'up', 'upcount', 'describe', 'icon', 'prince', 'id', 'name'],
+            order: ['eventid', 'useup', 'hpper', 'hpcount', 'up', 'upcount', 'audio', 'describe', 'icon', 'prince', 'id', 'name'],
             fields: [
                 { k: 'name', label: '名称', type: 'text' },
                 { k: 'describe', label: '说明', type: 'textarea' },
                 { k: 'icon', label: '图标', type: 'icon' },
-                { k: 'eventid', label: '使用效果（公共事件）', type: 'ref', ref: 'commonevent', allowNone: true },
-                { k: 'useup', label: '消耗品', type: 'bool' },
-                { k: 'hpper', label: 'HP 恢复类型', type: 'num' },
-                { k: 'hpcount', label: 'HP 恢复量', type: 'num' },
-                { k: 'up', label: '能力提升项', type: 'num' },
-                { k: 'upcount', label: '能力提升量', type: 'num' },
-                { k: 'prince', label: '价格', type: 'num' }
+                { k: 'eventid', label: '使用效果（公共事件，-1 = 无）', type: 'ref', ref: 'commonevent', allowNone: true },
+                { k: 'useup', label: '消耗（用后消失）', type: 'bool' },
+                { k: 'hpper', label: '血量恢复（% 最大生命）', type: 'num' },
+                { k: 'hpcount', label: '血量固定恢复（+）', type: 'num' },
+                { k: 'up', label: '成长类型（0 无 / 1 血量 / 2 攻击 / 3 防御 / 4 敏捷 / 5 幸运）', type: 'num' },
+                { k: 'upcount', label: '成长数值', type: 'num' },
+                { k: 'audio', label: '使用音效（audio/SE 文件名，留空 = 无）', type: 'text' },
+                { k: 'prince', label: '价格（0 = 非卖品）', type: 'num' }
             ],
             label: (it) => it.name || ('物品 ' + it.id)
         },
@@ -108,10 +125,12 @@
                 { k: 'describe', label: '说明', type: 'textarea' },
                 { k: 'icon', label: '图标', type: 'icon' },
                 { k: 'prince', label: '价格', type: 'num' },
-                { k: 'fa', label: '攻击动画', type: 'text' },
-                { k: 'ea', label: '特效动画', type: 'text' },
-                slots(['槽位1', '槽位2', '槽位3', '槽位4', '槽位5', '槽位6', '槽位7', '槽位8',
-                    '槽位9', '槽位10', '槽位11', '槽位12', '槽位13'], { k: 'parm', label: '参数（13 槽，语义未确认）' })
+                { k: 'fa', label: '发射音效（audio/SE 文件名）', type: 'text' },
+                { k: 'ea', label: '空弹音效（audio/SE 文件名）', type: 'text' },
+                slots(['生命+', '攻击+', '防御+', '敏捷+', '幸运+', '类型（0 近战 / 1 远程）',
+                    '动画下 / 子弹编号（远程）', '动画左 / 自动瞄准（远程）', '动画上 / 未使用（远程）',
+                    '攻击距离 / 保留（远程）', '分散度（远程，0–100）', '冷却时间（帧）', '攻击宽度 / 保留（远程）'],
+                { k: 'parm', label: '参数（13 槽，含义随 parm[5] 类型变化）' })
             ],
             label: (it) => it.name || ('武器 ' + it.id)
         },
@@ -127,8 +146,8 @@
                 { k: 'describe', label: '说明', type: 'textarea' },
                 { k: 'icon', label: '图标', type: 'icon' },
                 { k: 'prince', label: '价格', type: 'num' },
-                { k: 'part', label: '部位（1..4）', type: 'num', min: 1, max: 4 },
-                slots(['槽位1', '槽位2', '槽位3', '槽位4', '槽位5'], { k: 'parm', label: '参数（5 槽，语义未确认）' })
+                { k: 'part', label: '部位（1 头部 / 2 身体 / 3 足部 / 4 饰品）', type: 'num', min: 1, max: 4 },
+                slots(['生命+', '攻击+', '防御+', '敏捷+', '幸运+'], { k: 'parm', label: '能力加成（5 项）' })
             ],
             label: (it) => it.name || ('防具 ' + it.id)
         },
@@ -144,13 +163,13 @@
                 { k: 'path', label: '图片路径', type: 'text', roots: ['image/tileset'] },
                 { k: 'width', label: '列数', type: 'num', min: 1 },
                 { k: 'height', label: '行数', type: 'num', min: 1 },
-                { k: 'auto', label: '自动图块（image/autotile 文件名，-2…-9）', type: 'texts', count: 8, offset: 1, roots: ['image/autotile'] },
-                slots(['AC1-1', 'AC1-2', 'AC1-3', 'AC1-4', 'AC1-5', 'AC1-6', 'AC1-7', 'AC1-8'], { k: 'ac1', label: 'AC1（自动图块通行位，未确认）' }),
-                slots(['AC2-1', 'AC2-2', 'AC2-3', 'AC2-4', 'AC2-5', 'AC2-6', 'AC2-7', 'AC2-8'], { k: 'ac2', label: 'AC2（自动图块覆盖级，未确认）' }),
-                { k: 'collider', label: '通行数据（JSON）', type: 'rawjson' },
-                { k: 'cengji', label: '层级数据（JSON）', type: 'rawjson' },
-                { k: 'c1', label: '内嵌图块图 c1', type: 'readonly' },
-                { k: 'c2', label: '内嵌图块图 c2', type: 'readonly' }
+                { k: 'auto', label: '自动图块（8 槽；-2…-8 → auto[1..7]，-9 恒为空）', type: 'texts', count: 8, offset: 1, roots: ['image/autotile'] },
+                slots(['AC1-1', 'AC1-2', 'AC1-3', 'AC1-4', 'AC1-5', 'AC1-6', 'AC1-7', 'AC1-8'], { k: 'ac1', label: 'AC1（自动图块通行位，8 槽，语义推测同 c1，待确认）' }),
+                slots(['AC2-1', 'AC2-2', 'AC2-3', 'AC2-4', 'AC2-5', 'AC2-6', 'AC2-7', 'AC2-8'], { k: 'ac2', label: 'AC2（自动图块覆盖级，8 槽，推测同 c2，待确认）' }),
+                { k: 'collider', label: '通行数据（旧字段，参考工程恒空；实际以 c1 为准）', type: 'rawjson' },
+                { k: 'cengji', label: '层级数据（旧字段，参考工程恒空；实际以 c2 为准）', type: 'rawjson' },
+                { k: 'c1', label: '通行表 c1（base64，每格 1 字节，只读）', type: 'readonly' },
+                { k: 'c2', label: '覆盖表 c2（base64，每格 1 字节，只读）', type: 'readonly' }
             ],
             label: (it) => it.name || ('图块组 ' + it.id)
         }
@@ -204,6 +223,7 @@
             case 'mapref':
                 return -1;
             case 'slots': {
+                if (Array.isArray(f.default)) return f.default.slice();
                 const arr = [];
                 for (let i = 0; i < f.labels.length; i++) arr.push(-1);
                 return arr;

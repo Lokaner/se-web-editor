@@ -3,7 +3,7 @@
 > ⚠️ **项目已转向（2026-11-22）**：目标从"网页播放器"升级为**网页版 Se 编辑器**（兼容 + 更灵活 + 可编译回 Se 可读格式）。
 > 本文档保留为**播放器/运行时**的实现笔记（它同时是编辑器的预览内核）。
 > **编辑器的规格与架构请先读 [`docs/spec/SE_SPEC.md`](docs/spec/SE_SPEC.md)**。
-> 反编译源码已解压在 `_se_src/`（`Stubs/**` 权威，`Runtime/**` 不可信），派生产物在 `_se_src/_derived/`。
+> 反编译源码已解压在 `tools/reference/se_src/`（`Stubs/**` 权威，`Runtime/**` 不可信），派生产物在 `tools/reference/se_src/_derived/`。
 
 > 交接笔记。**新会话请先读完这份文件再动手**，不要重新翻旧对话、不要通读全部 js。
 > 最后更新：2026-11-22 ｜ 维护者：AI 助手（lead）
@@ -14,18 +14,18 @@
 |---|---|---|
 | **`editor/`** | **网页编辑器（地图 / 事件 / 指令 / 图块 / 试玩 / 保存）** ← 当前主线 | 打开 `editor/index.html` |
 | **`docs/spec/SEWEB_FORMAT.md`** | 编辑器格式（SeWeb）+ 桥接设计 | 动手写编辑器前必读 |
-| `seweb/bridge/` | Se ↔ SeWeb 转换器 + 往返测试 | 改格式/映射时 |
+| `tools/seweb/bridge/` | Se ↔ SeWeb 转换器 + 往返测试 | 改格式/映射时 |
 | `DATA_MAP.md` | 真实工程数据全景（36 文件 / 2319 指令 / parm 解析） | 需要具体字段/取值依据时 |
 | `docs/spec/SE_SPEC.md` | 反编译源码逆向规格（dump 权威部分、UI 面板反推） | 需要编辑器交互参考时 |
 | 本文档 | 播放器/运行时实现笔记 | 改 `js/` 或做预览时 |
-| `_se_src/` | 反编译源码（`Stubs/**` 权威，`Runtime/**` 不可信） | 查证类/字段 |
-| `_se_src/_derived/` | 自动提取的面板清单、指令样本、数据盘点 | grep 用 |
+| `tools/reference/se_src/` | 反编译源码（`Stubs/**` 权威，`Runtime/**` 不可信） | 查证类/字段 |
+| `tools/reference/se_src/_derived/` | 自动提取的面板清单、指令样本、数据盘点 | grep 用 |
 
 ## 🧪 测试命令（改动后必跑）
 
 ```bash
 # 1. Se ↔ SeWeb 往返（28/28 必须全绿）
-node seweb/bridge/roundtrip.mjs "<工程 data 目录>"
+node tools/seweb/bridge/roundtrip.mjs "<工程 data 目录>"
 
 # 2. 编辑器 DOM id / 脚本路径自检
 node editor/test/check-dom.mjs
@@ -136,22 +136,33 @@ node editor/test/paintools.mjs
 项目根/                     ← 用户选的文件夹就是这个
 ├── index.html
 ├── js/
-│   ├── SeConfig.js        全局常量（唯一配置入口）
-│   ├── SeLoader.js        选文件夹 + 虚拟文件系统 + 缓存
-│   ├── SeTileset.js       图块组加载/解码/查询
-│   ├── SeMap.js           地图加载、RLE、通行/覆盖查询
-│   ├── SeCamera.js        居中跟随 + 边界钳制 + 平滑
-│   ├── SeEvent.js         事件/NPC：加载、idle 动画、A 键触发
-│   ├── SeRenderer.js      地图三层 + c2 穿插 + 角色绘制
-│   ├── SeInput.js         8 键输入（键盘/触控共用状态）
-│   ├── SePlayer.js        活跃主角移动/转向/动画
-│   ├── SeMain.js          启动编排（主循环交给 SeRunner）
-│   ├── SeRunner.js        固定步 30FPS 主循环（播放器 / 试玩共用）
-│   ├── SeInterpreter.js   事件指令解释器（变量/条件/选项/循环/对话/图片）
-│   ├── SeUI.js            UI 调度（元素栈 + 九宫格）
-│   ├── SeTouch.js         虚拟方向键 + ABXY
+│   ├── core/
+│   │   ├── SeConfig.js    全局常量（唯一配置入口）
+│   │   ├── SeLoader.js    选文件夹 + 虚拟文件系统 + 缓存
+│   │   ├── SeMain.js      启动编排（主循环交给 SeRunner）
+│   │   └── SeRunner.js    固定步 30FPS 主循环（播放器 / 试玩共用）
+│   ├── map/
+│   │   ├── SeMap.js       地图加载、RLE、通行/覆盖查询
+│   │   ├── SeTileset.js   图块组加载/解码/查询
+│   │   └── SeAutoTile.js  自动图块拼合
+│   ├── render/
+│   │   ├── SeRenderer.js  地图三层 + c2 穿插 + 角色绘制
+│   │   ├── SeCamera.js    居中跟随 + 边界钳制 + 平滑
+│   │   └── SeTint.js      画面色调
+│   ├── input/
+│   │   ├── SeInput.js     8 键输入（键盘/触控共用状态）
+│   │   └── SeTouch.js     虚拟方向键 + ABXY
+│   ├── actor/
+│   │   ├── SeEvent.js     事件/NPC：加载、idle 动画、四种触发
+│   │   └── SePlayer.js    活跃主角移动/转向/动画
+│   ├── ui/
+│   │   └── SeUI.js        UI 调度（元素栈 + 九宫格）
 │   └── command/
+│       ├── SeCommand.js      指令收发/阻塞状态
+│       ├── SeInterpreter.js  事件指令解释器
 │       ├── PhotoModel.js     图片 显示/动画/隐藏
+│       ├── PictureModel.js   画面效果
+│       ├── AudioModel.js     声音
 │       └── DialogModel.js    对话框 + 气泡 + 富文本
 ├── data/                   ← 原项目数据（system.json、rolelist.json、MapN.json、tilesets.json…）
 ├── image/                  ← tileset/ character/ picture/ system/Skin.png …

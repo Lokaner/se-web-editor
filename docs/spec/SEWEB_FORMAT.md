@@ -397,10 +397,10 @@ const { files, report } = SeBridge.export(doc);        // SeWeb → Se（允许�
 
 ### 10.5 往返测试（第一优先级）— ✅ **已跑绿**
 
-实现：`seweb/bridge/`（`ops.mjs` 映射表 / `index.mjs` 导入导出 / `roundtrip.mjs` 测试）
+实现：`tools/seweb/bridge/`（`ops.mjs` 映射表 / `index.mjs` 导入导出 / `roundtrip.mjs` 测试）
 
 ```
-node seweb/bridge/roundtrip.mjs "<data 目录>"
+node tools/seweb/bridge/roundtrip.mjs "<data 目录>"
 ```
 
 当前结果（theFlowor 真实工程）：
