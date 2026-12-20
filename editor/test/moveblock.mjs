@@ -85,6 +85,9 @@ for (let i = 0; i < 9; i++) P.update();
 ok('一整格走完：位置 +1', P.getPosition().x === 6 && P.getPosition().y === 6, JSON.stringify(P.getPosition()));
 ok('走完后：不连走', P.isMoving() === false);
 ok('走完后：动画回到站立', P.isWalking() === false);
+const arrivedCell = P.consumeWalkArrival();
+ok('普通行走到达记录走进的格子', arrivedCell && arrivedCell.x === 6 && arrivedCell.y === 6);
+ok('到达记录读取一次后清空', P.consumeWalkArrival() === null);
 
 /* ---------- 4. 仍在阻塞：按住方向也不会多走 ---------- */
 for (let i = 0; i < 20; i++) P.update();
@@ -99,10 +102,19 @@ ok('解除阻塞后：走路动画恢复', P.isWalking() === true);
 
 /* ---------- 6. 阻塞 + 无方向键：不起步 ---------- */
 P.setPosition(8, 6, 'down');
+ok('传送 setPosition 清空行走到达记录', P.consumeWalkArrival() === null);
 input.dir = null;
 cmd.running = true;
 for (let i = 0; i < 5; i++) P.update();
 ok('阻塞且无输入：不起步', P.isMoving() === false && P.getPosition().x === 8);
+
+/* ---------- 7. 跳跃落地不算“走进” ---------- */
+P.setPosition(5, 6, 'down');
+input.dir = null;
+ok('startJump 起跳', P.startJump(7, 6) === true);
+for (let i = 0; i < 20 && P.isMoving(); i++) P.update();
+ok('跳跃落地后不再移动', P.isMoving() === false);
+ok('跳跃落地不记录 walkArrival', P.consumeWalkArrival() === null);
 
 console.log(`\nmoveblock: ${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

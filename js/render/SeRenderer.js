@@ -28,10 +28,16 @@
     let tintFrames = 0;
     let tintStep = 0;
 
+    // 画面闪烁（PictureModel 模式 4）：null 表示无闪烁
+    let flash = null;
+    let flashFrames = 0;
+    let flashStep = 0;
+
     // 摄像机（第一版固定 0,0，将来改这里）
     const camera = {
         x: 0,
-        y: 0
+        y: 0,
+        zoom: 1
     };
 
     // ========== 初始化 ==========
@@ -51,6 +57,9 @@
         ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) ctx = canvas.getContext('2d');
         ctx.imageSmoothingEnabled = false; // 像素风格，不模糊
+        flash = null;
+        flashFrames = 0;
+        flashStep = 0;
 
         console.log(`[SeRenderer] 初始化完成，视口 ${VIEW_WIDTH}×${VIEW_HEIGHT}`);
     }
@@ -107,10 +116,13 @@
      * @returns {{startX, startY, endX, endY}}
      */
     function getVisibleRange() {
+        const zoom = camera.zoom > 0 ? camera.zoom : 1;
+        const viewW = VIEW_WIDTH / zoom;
+        const viewH = VIEW_HEIGHT / zoom;
         const startX = Math.max(0, Math.floor(camera.x / TILE_SIZE));
         const startY = Math.max(0, Math.floor(camera.y / TILE_SIZE));
-        const endX = Math.min(SeMap.getWidth(), Math.ceil((camera.x + VIEW_WIDTH) / TILE_SIZE));
-        const endY = Math.min(SeMap.getHeight(), Math.ceil((camera.y + VIEW_HEIGHT) / TILE_SIZE));
+        const endX = Math.min(SeMap.getWidth(), Math.ceil((camera.x + viewW) / TILE_SIZE));
+        const endY = Math.min(SeMap.getHeight(), Math.ceil((camera.y + viewH) / TILE_SIZE));
         return {
             startX,
             startY,
@@ -146,10 +158,11 @@
                 const dx = x * TILE_SIZE - camera.x;
                 const dy = y * TILE_SIZE - camera.y;
 
-                // 自动图块：-2…-9 → auto[0..7]
+                // 自动图块：-2…-8 → auto[1..7]
                 if (tileId < -1) {
                     if (!ts || !window.SeAutoTile || !layerData) continue;
                     const slot = -tileId - 1;
+                    if (slot < 1 || slot >= 8) continue;
                     const img = ts.autoImgs && ts.autoImgs[slot];
                     if (!img) continue;
                     const mask = SeAutoTile.maskAt(layerData, width, height, x, y, tileId);
@@ -226,12 +239,21 @@
         const cam = SeCamera.getPosition();
         camera.x = cam.x;
         camera.y = cam.y;
+        camera.zoom = (typeof SeCamera.getZoom === 'function' && SeCamera.getZoom() > 0) ? SeCamera.getZoom() : 1;
 
         // 清屏
         ctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
         // ---------- 0. 远景（视差 0.5，平铺） ----------
         drawFar();
+
+        // 缩放（画面指令「特写」）：世界层缩放，远景和 UI 不受影响
+        const useZoom = Math.abs(camera.zoom - 1) > 1e-6
+            && typeof ctx.save === 'function' && typeof ctx.scale === 'function';
+        if (useZoom) {
+            ctx.save();
+            ctx.scale(camera.zoom, camera.zoom);
+        }
 
         // ---------- 1. 画所有 c2=0 的图块（按层 0→1→2） ----------
         for (let layer = 0; layer < 3; layer++) {
@@ -285,9 +307,14 @@
             }
         }
 
+        if (useZoom) ctx.restore();
+
         // ---------- 5. 画面色调（整屏后处理，不影响 UI 层） ----------
         stepTint();
         applyTint();
+        // 画面闪烁在色调之上，同样只作用于世界画布，不影响 UI 层
+        applyFlash();
+        stepFlash();
     }
 
     // ========== 画面色调 ==========
@@ -380,6 +407,66 @@
         SeTint.applyToCanvas(ctx, VIEW_WIDTH, VIEW_HEIGHT, tint);
     }
 
+    // ========== 画面闪烁 ==========
+
+    /**
+     * 设置画面闪烁（PictureModel 模式 4）
+     * @param {{r:number,g:number,b:number,strength:number}} next
+     * @param {number} frames 持续帧数，0 = 1 帧
+     */
+    function setFlash(next, frames) {
+        if (!window.SeTint || typeof SeTint.flashNorm !== 'function') return;
+        const n = SeTint.flashNorm({
+            r: next && next.r,
+            g: next && next.g,
+            b: next && next.b,
+            strength: next && next.strength,
+            frames: frames
+        });
+        // 并行事件反复触发同一个闪烁时不要重置进度，否则会永远停在峰值
+        if (flash && flash.r === n.r && flash.g === n.g && flash.b === n.b
+            && flash.strength === n.strength && flashFrames === n.frames
+            && flashStep < flashFrames) {
+            return;
+        }
+        flash = n;
+        flashFrames = n.frames;
+        flashStep = 0;
+    }
+
+    function resetFlash() {
+        flash = null;
+        flashFrames = 0;
+        flashStep = 0;
+    }
+
+    function getFlash() {
+        return flash ? {
+            r: flash.r,
+            g: flash.g,
+            b: flash.b,
+            strength: flash.strength,
+            frames: flashFrames,
+            step: flashStep
+        } : null;
+    }
+
+    function applyFlash() {
+        if (!flash || !window.SeTint || typeof SeTint.applyFlashToCanvas !== 'function') return;
+        const progress = flashFrames > 0 ? flashStep / flashFrames : 1;
+        SeTint.applyFlashToCanvas(ctx, VIEW_WIDTH, VIEW_HEIGHT, flash, progress);
+    }
+
+    function stepFlash() {
+        if (!flash) return;
+        flashStep++;
+        if (flashStep >= flashFrames) {
+            flash = null;
+            flashFrames = 0;
+            flashStep = 0;
+        }
+    }
+
     // ========== 对外暴露 ==========
     window.SeRenderer = {
         VIEW_WIDTH: VIEW_WIDTH,
@@ -393,6 +480,9 @@
         setTint: setTint,
         resetTint: resetTint,
         getTint: getTint,
+        setFlash: setFlash,
+        resetFlash: resetFlash,
+        getFlash: getFlash,
 
         // 预留
         collectSprites: collectSprites

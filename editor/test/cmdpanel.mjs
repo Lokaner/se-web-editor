@@ -90,8 +90,24 @@ const ctlByLabel = (root, label) => {
 let changes = 0;
 let previews = 0;
 const elseToggles = [];
+let mapPickerOpen = null;
+globalThis.MapPicker = {
+  open: (cfg) => { mapPickerOpen = cfg; }
+};
+const previewMaps = {
+  0: { id: 0, name: '甲图', width: 10, height: 8, layers: [], tileset: { cols: 8, rows: 8 } },
+  3: { id: 3, name: '乙图', width: 20, height: 8, layers: [], tileset: { cols: 8, rows: 8 } }
+};
 CmdPanel.init({
   getEvents: () => [{ id: 1, name: '甲' }],
+  getStuffs: () => [{ Id: 2, Name: '模板甲' }, { Id: 5, Name: '模板乙' }],
+  getMapId: () => 0,
+  getMapWidth: () => 10,
+  getMaps: () => [
+    { MapID: 0, MapName: '甲图', MapPath: 'map0.json' },
+    { MapID: 3, MapName: '乙图', MapPath: 'map3.json' }
+  ],
+  loadMapPreview: async (id) => previewMaps[id],
   getSwitches: () => ['S1'],
   getVariables: () => ['V1', 'V2'],
   onChange: () => changes++,
@@ -192,6 +208,12 @@ checks.push(['对话模式 place 归 0', dlg.place === 0]);
 checks.push(['对话模式有说话对象', fieldByLabel($('cmdForm'), '说话对象') !== null]);
 checks.push(['对话模式没有显示位置', fieldByLabel($('cmdForm'), '显示位置') === null]);
 checks.push(['对话模式没有显示背景', fieldByLabel($('cmdForm'), '显示背景') === null]);
+const talkSel = ctlByLabel($('cmdForm'), '说话对象');
+checks.push(['说话对象下拉含本事件/主角/本地图事件', talkSel && talkSel.tagName === 'SELECT' &&
+  talkSel.children.map((o) => o.textContent).join('|').includes('本事件') &&
+  talkSel.children.map((o) => o.textContent).join('|').includes('主角') &&
+  talkSel.children.map((o) => o.textContent).join('|').includes('甲') &&
+  !talkSel.children.map((o) => o.textContent).join('|').includes('事件 1 甲')]);
 
 // 取消暂停 -> place +4
 const pauseBox = findAll(fieldByLabel($('cmdForm'), '是否暂停'), 'BUTTON').find((e) => e.textContent === '文字显示完等玩家按确认');
@@ -268,6 +290,18 @@ grayInp._h.change();
 checks.push(['改灰度写入 parm[4]', tint.parm[4] === 50]);
 checks.push(['改灰度触发预览', previews > pvBefore]);
 
+/* ---------------- 画面特写 ---------------- */
+const closeup = { type: 'PictureModel', layer: 0, parm: [1, 0, 0, 0, 1, 12] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 7, cmd: closeup });
+const levelSel = ctlByLabel($('cmdForm'), '级别');
+checks.push(['特写表单有「级别」下拉', !!levelSel && levelSel.tagName === 'SELECT']);
+checks.push(['特写级别选项为近/中/远', levelSel && levelSel.children.map((o) => o.textContent).join('/') === '近/中/远']);
+checks.push(['特写有时长字段', !!ctlByLabel($('cmdForm'), '时长(帧)')]);
+checks.push(['特写有等待结束开关', !!ctlByLabel($('cmdForm'), '等待结束')]);
+levelSel.value = '2';
+levelSel._h.change();
+checks.push(['改级别写入 parm[1]', closeup.parm[1] === 2]);
+
 /* ---------------- 选项头编辑：optionlist 改动同步选项分支 ---------------- */
 const optCmd = { type: 'OptionModel', layer: 0, optionlist: ['是', '否'] };
 const syncedOpts = [];
@@ -280,6 +314,67 @@ optTa._h.change();
 checks.push(['改选项列表写回 optionlist', optCmd.optionlist.join(',') === '甲,乙,丙']);
 checks.push(['改选项列表调用同步分支', syncedOpts.length === 1 && syncedOpts[0] === optCmd]);
 delete globalThis.EventPanel;
+
+/* ---------------- 跳转 / 克隆模板表单 ---------- */
+const jumpMain = { type: 'JumpModel', layer: 0, parm: [0, 0, 23, 0, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 10, cmd: jumpMain });
+checks.push(['跳转主角直接模式显示地图 ID', !!fieldByLabel($('cmdForm'), '地图 ID')]);
+const jumpMode = ctlByLabel($('cmdForm'), '模式');
+jumpMode.value = '1';
+jumpMode._h.change();
+checks.push(['跳转变量模式地图字段是变量按钮', !!fieldByLabel($('cmdForm'), '地图变量（值是地图 ID）') &&
+    findAll(fieldByLabel($('cmdForm'), '地图变量（值是地图 ID）'), 'BUTTON').length > 0]);
+const jumpEvt = { type: 'JumpModel', layer: 0, parm: [1, 4, 7, 6, 8, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 11, cmd: jumpEvt });
+checks.push(['事件跳转变量模式不显示地图', !fieldByLabel($('cmdForm'), '地图变量（值是地图 ID）')]);
+const jumpClone = { type: 'JumpModel', layer: 0, parm: [3, 2, 7, 0, 8, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 12, cmd: jumpClone });
+checks.push(['克隆模板模式不显示地图', !fieldByLabel($('cmdForm'), '地图变量（值是地图 ID）')]);
+
+/* ---------------- 事件下拉 / 模板下拉 / 地图选点 ---------- */
+const jumpPick = { type: 'JumpModel', layer: 0, parm: [0, 0, 5, 0, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 13, cmd: jumpPick });
+const evSel = ctlByLabel($('cmdForm'), '事件对象');
+checks.push(['跳转事件对象是下拉', evSel && evSel.tagName === 'SELECT']);
+checks.push(['事件下拉含本事件/主角/本地图事件', evSel &&
+  evSel.children.map((o) => o.textContent).join('|').includes('本事件') &&
+  evSel.children.map((o) => o.textContent).join('|').includes('主角') &&
+  evSel.children.map((o) => o.textContent).join('|').includes('甲') &&
+  !evSel.children.map((o) => o.textContent).join('|').includes('事件 1 甲')]);
+const posBtn = btnsIn(fieldByLabel($('cmdForm'), '目标位置（Pos）')).find((b) => b.textContent === '指定');
+checks.push(['跳转直接坐标有指定按钮', !!posBtn && posBtn.disabled === false]);
+posBtn._h.click();
+checks.push(['点指定打开小地图弹窗', !!mapPickerOpen && typeof mapPickerOpen.onPick === 'function']);
+checks.push(['主角跳转小地图左侧带地图列表', mapPickerOpen.showMapList === true && mapPickerOpen.maps.length === 2 &&
+  mapPickerOpen.maps[1].MapName === '乙图']);
+mapPickerOpen.onMapChange(3);
+checks.push(['切换地图写回 parm[3]', jumpPick.parm[3] === 3]);
+mapPickerOpen.onPick({ mapId: 3, x: 4, y: 1, pos: 14 });
+checks.push(['小地图选点写回 parm[2] 并同步地图', jumpPick.parm[2] === 14 && jumpPick.parm[3] === 3]);
+
+const jumpEvtPick = { type: 'JumpModel', layer: 0, parm: [0, 2, 0, 0, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 17, cmd: jumpEvtPick });
+const evPosBtn = btnsIn(fieldByLabel($('cmdForm'), '目标位置（Pos）')).find((b) => b.textContent === '指定');
+mapPickerOpen = null;
+evPosBtn._h.click();
+checks.push(['事件跳转小地图不带地图列表', !!mapPickerOpen && mapPickerOpen.showMapList === false &&
+  mapPickerOpen.maps.length === 0]);
+mapPickerOpen.onPick({ mapId: 0, x: 2, y: 2, pos: 22 });
+checks.push(['事件跳转选点只写 parm[2]', jumpEvtPick.parm[2] === 22 && jumpEvtPick.parm[3] === 0]);
+
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 14, cmd: { type: 'JumpModel', layer: 0, parm: [2, 2, 5, 0, 0, 0] } });
+const tplSel = ctlByLabel($('cmdForm'), '模板对象');
+checks.push(['克隆模板对象是模板下拉', tplSel && tplSel.tagName === 'SELECT' &&
+  tplSel.children.map((o) => o.textContent).join('|').includes('模板甲')]);
+const moveForm = { type: 'MoveModel', layer: 0, targetID: -1, loop: 0, wait: 0, must: 0, moveList: [] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 15, cmd: moveForm });
+const moveTarget = ctlByLabel($('cmdForm'), '目标');
+checks.push(['移动目标也是事件下拉', moveTarget && moveTarget.tagName === 'SELECT' &&
+  moveTarget.children.map((o) => o.textContent).join('|').includes('本事件')]);
+const follow = { type: 'PictureModel', layer: 0, parm: [0, 0, 10, 0, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 16, cmd: follow });
+const followTarget = ctlByLabel($('cmdForm'), '目标');
+checks.push(['画面跟随目标也是事件下拉', followTarget && followTarget.tagName === 'SELECT']);
 
 /* ---------------- 兜底 ---------------- */
 CmdPanel.render({ eventId: 1, pageIndex: 0, index: 9, cmd: { type: 'ZzUnknownModel', layer: 0, parm: [0, 1, 2, 3, 0, 0] } });

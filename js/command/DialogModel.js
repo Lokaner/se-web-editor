@@ -46,14 +46,14 @@
 
     function execute(cmd, context) {
         return new Promise((resolve) => {
-            const el = createMessage(cmd, resolve);
+            const el = createMessage(cmd, resolve, context);
             SeUI.addElement(el);
         });
     }
 
     // ==================== 消息对象 ====================
 
-    function createMessage(cmd, resolve) {
+    function createMessage(cmd, resolve, context) {
         const rawText = cmd.content || '';
         const chars = parseRichText(rawText); // 字符数组，带样式
         const visTotal = countVisible(chars); // 可见字符总数
@@ -108,7 +108,7 @@
 
             draw: function(ctx) {
                 if (place === 0) {
-                    drawBubble(ctx, chars, displayed, targetID);
+                    drawBubble(ctx, chars, displayed, targetID, context);
                 } else {
                     drawNormal(ctx, chars, displayed, place, showBg);
                 }
@@ -356,7 +356,7 @@
 
     // ==================== 对话模式（气泡） ====================
 
-    function drawBubble(ctx, chars, displayed, targetID) {
+    function drawBubble(ctx, chars, displayed, targetID, context) {
         // 1. 找目标世界坐标
         let worldX, worldY;
         if (targetID === 0 || targetID === undefined) {
@@ -369,7 +369,15 @@
                 worldY = pos.py + TILE_SIZE - sp.footOffset - sp.frameH;
             }
         } else {
-            const ev = SeEvent.getById(targetID);
+            let ev;
+            if (targetID === -1) {
+                ev = context && (context.selfEvent || context.event);
+                if (ev && typeof ev !== 'object' && window.SeEvent && SeEvent.getById) {
+                    ev = SeEvent.getById(ev);
+                }
+            } else {
+                ev = SeEvent.getById(targetID);
+            }
             if (!ev) return;
             worldX = ev.x * TILE_SIZE + TILE_SIZE / 2;
             worldY = ev.y * TILE_SIZE;

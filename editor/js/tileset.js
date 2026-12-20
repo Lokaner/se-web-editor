@@ -35,10 +35,9 @@
         }
         const autos = [];
         const names = raw.auto || [];
-        for (let i = 0; i < 9; i++) {
+        for (let i = 0; i < 8; i++) {
             let a = null;
-            // -9 永远表示空（橡皮），不加载 auto[8]；只加载 auto[0..7]
-            if (i < 8 && names[i]) {
+            if (names[i]) {
                 try {
                     a = await SeLoader.loadImage('image/autotile/' + names[i]);
                 } catch (e) {
@@ -63,16 +62,16 @@
         };
     }
 
-    /** 自动图块槽位：-2…-8 → auto[1..7]；-1、-9（空）或非法返回 -1 */
+    /** 自动图块槽位：-2…-8 → auto[1..7]；-1（空）或非法返回 -1 */
     function autoSlot(tileId) {
-        if (tileId >= -1 || tileId === -9) return -1;
+        if (tileId >= -1) return -1;
         const slot = -tileId - 1;
-        return slot < 8 ? slot : -1;
+        return slot >= 1 && slot < 8 ? slot : -1;
     }
 
-    /** -9 视为空，与 -1 等价（无论哪里都是空） */
+    /** 只有 -1 是空图块（橡皮绘制 / 清空写入 -1） */
     function isEmptyTile(tileId) {
-        return tileId === -1 || tileId === -9;
+        return tileId === -1;
     }
 
     /** 某图块在某方向是否可通行 */

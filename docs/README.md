@@ -79,4 +79,4 @@
 - 全部 27 个 `data/*.json` 经 core 往返**字节一致**；
 - 2319 条真实指令树往返 100%；
 - 原有 30 套 editor + 2 套 mobile 测试全绿；
-- 15 个 `data/*.json` 已有字段级 wiki（见上表），**没有实测证据的语义**集中登记在 [OPEN_QUESTIONS](spec/OPEN_QUESTIONS.md)（Q1–Q15，Q5/Q8/Q9/Q10/Q15 已结案），实现方按需查阅，不要把「待确认」当结论用。
+- 15 个 `data/*.json` 已有字段级 wiki（见上表），**没有实测证据的语义**集中登记在 [OPEN_QUESTIONS](spec/OPEN_QUESTIONS.md)（Q1/Q3/Q11/Q14 仍待确认，其余已结案），实现方按需查阅，不要把「待确认」当结论用。

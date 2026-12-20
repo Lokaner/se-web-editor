@@ -1,5 +1,5 @@
 /**
- * tiledraw.mjs — 图块绘制规则：-9 恒为空 / 调色板选区平铺
+ * tiledraw.mjs — 图块绘制规则：仅 -1 为空 / 调色板选区平铺
  * 用法：node editor/test/tiledraw.mjs
  */
 import fs from 'node:fs';
@@ -28,15 +28,13 @@ const ts = await Tileset.load({
     c1: '', c2: '', auto, ac1, ac2
 });
 
-/* ---------------- -9 恒为空 ---------------- */
-ok('加载：忽略 auto[8]（不请求 auto8.png）', !loadedImages.some((p) => p.includes('auto8.png')) && !ts.autos[8]);
+/* ---------------- 仅 -1 为空，-2…-8 为自动图块 ---------------- */
+ok('加载：只加载 auto[0..7]，不请求 auto[8]', !loadedImages.some((p) => p.includes('auto8.png')) && !ts.autos[8]);
 ok('autoSlot：-2..-8 → 1..7', Tileset.autoSlot(-2) === 1 && Tileset.autoSlot(-8) === 7);
-ok('autoSlot：-1 / -9 / 非法值 → -1', Tileset.autoSlot(-1) === -1 && Tileset.autoSlot(-9) === -1 && Tileset.autoSlot(-20) === -1);
-ok('-9 通行同 -1（即使 ac1 被配成全挡）', Tileset.passable(ts, -9, 0) === true && Tileset.passable(ts, -1, 0) === true);
-ok('-9 四向文字为 —', Tileset.passageText(ts, -9) === '—');
-ok('-9 覆盖为 0（即使 ac2 被配成 2）', Tileset.cover(ts, -9) === 0);
+ok('autoSlot：-1 / 非法值 → -1', Tileset.autoSlot(-1) === -1 && Tileset.autoSlot(-9) === -1 && Tileset.autoSlot(-20) === -1);
+ok('-1 为空：通行/四向文字/覆盖', Tileset.passable(ts, -1, 0) === true && Tileset.passageText(ts, -1) === '—' && Tileset.cover(ts, -1) === 0);
 ok('-8 仍按 auto 属性（不可通行 / 覆盖 2）', Tileset.passable(ts, -8, 0) === false && Tileset.cover(ts, -8) === 2);
-ok('isEmptyTile：仅 -1 与 -9', Tileset.isEmptyTile(-1) && Tileset.isEmptyTile(-9) && !Tileset.isEmptyTile(-2));
+ok('isEmptyTile：仅 -1 为空', Tileset.isEmptyTile(-1) && !Tileset.isEmptyTile(-8) && !Tileset.isEmptyTile(-2));
 
 /* ---------------- 选区图样平铺 ---------------- */
 const cols = 8;

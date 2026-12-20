@@ -317,10 +317,10 @@ select {
     -webkit-appearance: none;
     padding-right: 24px;
     cursor: pointer;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23555' stroke-width='1.5' stroke-linecap='square'/%3E%3C/svg%3E");
+    background-image: var(--icon-chevron);
     background-repeat: no-repeat;
     background-position: right 7px center;
-    background-size: 9px 6px;
+    background-size: 12px 12px;
 }
 
 .select,
@@ -846,6 +846,10 @@ select {
     stroke-linejoin: round;
 }
 
+.tool-btn [data-icon] {
+    display: inline-flex;
+}
+
 .tool-btn:hover {
     background: var(--hover);
     border-color: #b6b6b6;
@@ -1176,6 +1180,29 @@ select {
     font-family: var(--mono);
     font-size: 10.5px;
     color: var(--muted);
+}
+
+/* 地图列表的顺序按钮：固定在行尾，图标只有 14px */
+.li-act {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.li-act .li-move {
+    min-width: 0;
+    padding: 2px 3px;
+    line-height: 1;
+    color: var(--muted);
+}
+
+.li-act .li-move:hover {
+    color: var(--ink);
+}
+
+.li-act .li-move svg {
+    display: block;
 }
 
 #mapList {
@@ -2746,4 +2773,129 @@ select {
 
 .mp-pop-in .num {
     width: 68px;
+}
+
+/* ---------------- 跳转目的地小地图（mappicker.js） ---------------- */
+.mpk-box {
+    width: auto;
+    max-width: 94vw;
+}
+
+.mpk-body {
+    display: flex;
+    min-height: 0;
+}
+
+.mpk-maps {
+    flex: 0 0 210px;
+    display: flex;
+    flex-direction: column;
+    max-height: 500px;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+}
+
+.mpk-maps-title {
+    padding: 9px 12px 6px;
+    font-size: 11px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line-soft);
+}
+
+.mpk-maps-list {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px;
+    overflow-y: auto;
+}
+
+.mpk-map-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--ink);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mpk-map-item:hover {
+    background: var(--hover);
+}
+
+.mpk-map-item.active {
+    background: var(--accent-soft);
+    box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.mpk-map-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mpk-map-id {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.mpk-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 0 1 auto;
+}
+
+.mpk-meta {
+    padding: 9px 12px 6px;
+    font-size: 12px;
+    color: var(--ink);
+}
+
+.mpk-view {
+    /* 尺寸由 mappicker.js fitCanvas() 按 620:420 等比写入 canvas 的 style，绝不被 flex 压扁 */
+    flex: 0 0 auto;
+    align-self: flex-start;
+    margin: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+    background: #f3f1ea;
+}
+
+.mpk-canvas {
+    display: block;
+    width: 620px;
+    height: 420px;
+    max-width: none;
+    max-height: none;
+    cursor: grab;
+    user-select: none;
+}
+
+.mpk-canvas.dragging {
+    cursor: grabbing;
+}
+
+.mpk-foot {
+    padding: 8px 12px 12px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--muted);
+}
+
+.mpk-empty {
+    padding: 10px;
+    font-size: 11px;
+    color: var(--muted);
 }

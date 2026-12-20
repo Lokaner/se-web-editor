@@ -241,19 +241,19 @@
                                 </div>
                                 <div class="row tool-row">
                                     <button id="toolBrush" class="tool-btn" title="画笔（B）：左键绘制" aria-label="画笔">
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.6 3.4a2.2 2.2 0 0 1 3.1 3.1L8.4 17.8 4 19l1.2-4.4z"/><path d="M14.8 5.2l3.1 3.1"/></svg>
+                                        <span data-icon="brush" aria-hidden="true"></span>
                                     </button>
                                     <button id="toolEraser" class="tool-btn" title="橡皮（E）：左键擦除" aria-label="橡皮">
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.6" transform="rotate(-18 12 12)"/><path d="M4.5 20h15"/></svg>
+                                        <span data-icon="eraser" aria-hidden="true"></span>
                                     </button>
                                     <button id="toolRect" class="tool-btn" title="矩形：拖出范围后填充（右键仍是橡皮）" aria-label="矩形">
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1.2"/></svg>
+                                        <span data-icon="square" aria-hidden="true"></span>
                                     </button>
                                     <button id="toolFill" class="tool-btn" title="填充：整片替换相连的同号图块（右键仍是橡皮）" aria-label="填充">
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4c3.7 4.8 5.6 7.7 5.6 9.9a5.6 5.6 0 0 1-11.2 0c0-2.2 1.9-5.1 5.6-9.9z"/><path d="M9.2 14.2a2.9 2.9 0 0 0 2.8 2.6"/></svg>
+                                        <span data-icon="bucket-droplet" aria-hidden="true"></span>
                                     </button>
                                     <button id="toolPan" class="tool-btn active" title="平移（P）：拖动画布，空格临时切换" aria-label="平移">
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2v15.6"/><path d="M4.2 12h15.6"/><path d="M9.4 6.8 12 4.2l2.6 2.6"/><path d="M9.4 17.2 12 19.8l2.6-2.6"/><path d="M6.8 9.4 4.2 12l2.6 2.6"/><path d="M17.2 9.4 19.8 12l-2.6 2.6"/></svg>
+                                        <span data-icon="arrows-move" aria-hidden="true"></span>
                                     </button>
                                 </div>
                                 <div class="row">
@@ -360,8 +360,10 @@
     <script src="../js/command/SeInterpreter.js"></script>
 
     <!-- 编辑器 -->
-    <script src="js/ui.js"></script>
-    <script src="js/picker.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/picker.js"></script>
+    <script src="js/mappicker.js"></script>
     <script src="js/filepicker.js"></script>
     <script src="js/dirhandle.js"></script>
     <script src="js/tileset.js"></script>

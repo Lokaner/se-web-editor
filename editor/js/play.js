@@ -104,6 +104,12 @@
         } catch (e) {
             console.warn('[play] commonevent.json 读取失败，公共事件不可用');
         }
+        try {
+            const st = await SeLoader.loadJSON('data/stuffs.json');
+            if (SeInterpreter.setStuffs) SeInterpreter.setStuffs(st && st.stuffs);
+        } catch (e) {
+            console.warn('[play] stuffs.json 读取失败，克隆模板不可用');
+        }
 
         // 图块组（tilesets.json 里带通行/覆盖信息，SeRenderer 也要用它取图）
         await SeTileset.load('data/tilesets.json');

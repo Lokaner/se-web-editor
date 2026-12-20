@@ -267,6 +267,25 @@ if (curLi && curLi._handlers.click) curLi._handlers.click();
 await new Promise((r) => setTimeout(r, 30));
 const stAfterSelfClick = bridge.getState();
 
+// 地图顺序调整（mapinfos.json）：点当前（最后一张）地图的「上移」按钮
+function findMoveBtn(node, title) {
+  for (const c of node.children || []) {
+    const cls = String(c.className || '').split(/\s+/);
+    if (cls.includes('li-move') && c.title === title) return c;
+    const found = findMoveBtn(c, title);
+    if (found) return found;
+  }
+  return null;
+}
+const orderBefore = bridge.getMapOrder();
+const upBtn = curLi && findMoveBtn(curLi, '上移');
+if (upBtn && upBtn._handlers.click) upBtn._handlers.click({ stopPropagation() {} });
+await new Promise((r) => setTimeout(r, 10));
+const orderAfterMove = bridge.getMapOrder();
+const stAfterMove = bridge.getState();
+const selOpts = $('mapSelect').children;
+const movedIdx = orderAfterMove.length - 2;
+
 // 空格子点两次 → 菜单；点「设为起点」
 h.onMapClick({ cell: { x: 4, y: 5 }, event: null, clientX: 100, clientY: 100 });
 const afterFirstClick = bridge.getState().selectedCell;
@@ -336,7 +355,16 @@ const checks = [
   ['地图设置写入音乐', stSet.music === 'bgm-test.mp3'],
   ['地图设置写入环境音', stSet.env === 'env-test.ogg'],
   ['地图设置写入远景', stSet.far === '远景测试.png'],
-  ['点当前地图不重复加载', stAfterSelfClick.mapId === stNew.mapId]
+  ['点当前地图不重复加载', stAfterSelfClick.mapId === stNew.mapId],
+  ['新建地图排在末尾', orderBefore[orderBefore.length - 1].MapID === stNew.mapId],
+  ['上移后 mapinfos 顺序变化', orderAfterMove[movedIdx].MapID === stNew.mapId],
+  ['上移后原倒数第二张后移', orderAfterMove[movedIdx + 1].MapID === orderBefore[movedIdx].MapID],
+  ['Order 连续从 0 编号', orderAfterMove.every((m, i) => m.Order === i)],
+  ['上移后仍停在当前地图', stAfterMove.mapId === stNew.mapId],
+  ['地图下拉同步新顺序', selOpts.length === orderAfterMove.length &&
+    String(selOpts[movedIdx].value) === String(stNew.mapId) &&
+    String(selOpts[movedIdx].textContent).startsWith(`${movedIdx}. `)],
+  ['顺序改动标记 mapinfos 待保存', stAfterMove.dbDirty.includes('mapinfos')]
 ];
 let ok = true;
 for (const [label, pass] of checks) {

@@ -77,6 +77,8 @@
 
     function onKeyDown(e) {
         if (!active) return;
+        // 按住键的系统连发（repeat）不当作新的按下；传送 reset 后也不会被 repeat 立刻重新“激活”
+        if (e.repeat) return;
         // 避免方向键滚动页面
         if (e.code.startsWith('Arrow') || e.code === 'Space') {
             e.preventDefault();
@@ -120,6 +122,26 @@
         for (const key of GAME_KEYS) {
             frameReleased[key] = keyState[key].held;
             touchState[key] = false;
+        }
+    }
+
+    /**
+     * 传送/重开时清掉本帧的 pressed/released 等瞬态标记，
+     * 但保留仍然按住的键（heldCodes / touchState）：按住方向不松手，传送后应继续走。
+     */
+    function reset() {
+        for (const key of GAME_KEYS) {
+            framePressed[key] = false;
+            frameReleased[key] = false;
+            if (!keyState[key]) continue;
+            let isDown = false;
+            for (const code of heldCodes) {
+                if (mapping[key].has(code)) { isDown = true; break; }
+            }
+            if (touchState[key]) isDown = true;
+            keyState[key].pressed = false;
+            keyState[key].released = false;
+            keyState[key].held = isDown;
         }
     }
 
@@ -270,6 +292,7 @@
 
         // 触控
         setTouchButton: setTouchButton,
+        reset: reset,
 
         // 映射
         setMapping: setMapping,

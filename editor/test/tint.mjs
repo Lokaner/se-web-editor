@@ -52,5 +52,22 @@ for (let i = 0; i < 60; i++) {
 }
 eq('输出永远在 0..255', outOfRange, 0);
 
+// 画面闪烁：强度 1..100，越弱衰减越快
+eq('闪烁进度 0、强度 100 为正色偏移', T.flashPixel(...ORIGIN, { r: 100, g: 0, b: 0, strength: 100 }, 0), [255, 201, 161]);
+eq('闪烁强度 100 半程为线性衰减', Math.round(T.flashFactor(100, 0.5) * 1e6) / 1e6, 0.5);
+eq('闪烁进度 1 归零', T.flashFactor(50, 1), 0);
+eq('强度越弱衰减越快', T.flashFactor(10, 0.2) < T.flashFactor(50, 0.2), true);
+eq('强度 1 在 0.2 进度时已几乎衰减', T.flashFactor(1, 0.2) < 0.01, true);
+let flashMismatch = 0;
+for (let i = 0; i < 20; i++) {
+    const r = (i * 17) % 256, g = (i * 43) % 256, b = (i * 71) % 256;
+    const f = { r: 50 - i * 5, g: -30 + i * 3, b: i * 4, strength: 1 + i * 5 };
+    const img = { data: new Uint8ClampedArray([r, g, b, 255]) };
+    T.applyFlashToImageData(img, f, 0.25);
+    const p = T.flashPixel(r, g, b, f, 0.25);
+    if (img.data[0] !== p[0] || img.data[1] !== p[1] || img.data[2] !== p[2]) flashMismatch++;
+}
+eq('闪烁 ImageData 快路径与逐像素一致', flashMismatch, 0);
+
 console.log(`\n色调测试：${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

@@ -28,6 +28,12 @@
             } catch (e) {
                 console.warn('[SeMain] commonevent.json 读取失败，公共事件不可用');
             }
+            try {
+                const st = await SeLoader.loadJSON('data/stuffs.json');
+                if (SeInterpreter.setStuffs) SeInterpreter.setStuffs(st && st.stuffs);
+            } catch (e) {
+                console.warn('[SeMain] stuffs.json 读取失败，克隆模板不可用');
+            }
 
             // 3. 加载地图
             await SeMap.load(mapId || system.StartMapID);

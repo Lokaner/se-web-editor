@@ -68,7 +68,7 @@
 
 - `-1` = 空格；
 - `≥ 0` = 图集内普通图块（`row × width + col`，0 基）；
-- 负数 `-2 … -9` 疑似自动图块（见 [Tilesets](Tilesets.json.md)），**编码方式与基准待确认**（[Q12](../spec/OPEN_QUESTIONS.md)）；
+- 负数 `-1` 为空图块，`-2 … -8` 为自动图块（见 [Tilesets](Tilesets.json.md)），已确认（[Q12](../spec/OPEN_QUESTIONS.md)）；
 - 真实工程核对：全部地图的负数只有 `-1` 与 `-5`，其中 `map0` 第 1 层有 12 个 `-5`。
 
 ## 待确认

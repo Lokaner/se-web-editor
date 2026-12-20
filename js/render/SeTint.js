@@ -1,13 +1,19 @@
 /**
  * SeTint.js
- * 画面色调（PictureModel 模式 3）的精确像素运算。
+ * 画面色调（PictureModel 模式 3）与画面闪烁（模式 4）的像素运算。
  *
  * 公式（来自 https://scripteditor.miraheze.org/wiki/画面#色调，顺序不能换）：
  *   1. 先偏移、暂不裁剪：r += 红 × 2.55（绿/蓝同理）
  *   2. 再按 Rec.601 亮度混灰：Y = 0.299r + 0.587g + 0.114b，三通道按 灰/100 向 Y 靠
  *   3. 最后四舍五入并夹到 0..255
  *
- * 暴露：window.SeTint = { tintPixel, applyToCanvas, applyToImageData, isIdentity }
+ * 闪烁：RGB 同样按 -100~100 做通道偏移；强度 1~100，越弱衰减越快。
+ * 衰减曲线（待实机确认）：峰值 = strength/100，进度 p 时
+ *   factor = (strength/100) * (1-p)^(100/strength)
+ * 这样强度 100 为线性衰减，强度越小衰减越快。
+ *
+ * 暴露：window.SeTint = { tintPixel, applyToCanvas, applyToImageData, isIdentity,
+ *                         flashNorm, flashFactor, flashPixel, applyFlashToImageData, applyFlashToCanvas }
  */
 (function() {
     'use strict';
@@ -99,11 +105,72 @@
         ctx.putImageData(img, 0, 0);
     }
 
+    /** 闪烁参数标准化：RGB -100..100，强度 1..100，帧数 1..600 */
+    function flashNorm(f) {
+        f = f || {};
+        return {
+            r: clamp(Number(f.r) || 0, -100, 100),
+            g: clamp(Number(f.g) || 0, -100, 100),
+            b: clamp(Number(f.b) || 0, -100, 100),
+            strength: clamp(Number(f.strength) || 1, 1, 100),
+            frames: Math.max(1, Math.min(600, (Number(f.frames) || 1) | 0))
+        };
+    }
+
+    /** 闪烁在进度 progress（0~1）时的衰减系数 */
+    function flashFactor(strength, progress) {
+        const s = clamp(Number(strength) || 1, 1, 100);
+        const p = clamp(Number(progress) || 0, 0, 1);
+        return (s / 100) * Math.pow(1 - p, 100 / s);
+    }
+
+    /** 闪烁逐像素（测试用）：返回 [r,g,b] */
+    function flashPixel(r, g, b, f, progress) {
+        const n = flashNorm(f);
+        const k = flashFactor(n.strength, progress);
+        return [
+            clamp(Math.round(r + n.r * 2.55 * k), 0, 255),
+            clamp(Math.round(g + n.g * 2.55 * k), 0, 255),
+            clamp(Math.round(b + n.b * 2.55 * k), 0, 255)
+        ];
+    }
+
+    /** 闪烁就地处理 ImageData */
+    function applyFlashToImageData(img, f, progress) {
+        if (!img || !img.data) return img;
+        const n = flashNorm(f);
+        const k = flashFactor(n.strength, progress);
+        const dr = n.r * 2.55 * k;
+        const dg = n.g * 2.55 * k;
+        const db = n.b * 2.55 * k;
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+            d[i] = clamp(Math.round(d[i] + dr), 0, 255);
+            d[i + 1] = clamp(Math.round(d[i + 1] + dg), 0, 255);
+            d[i + 2] = clamp(Math.round(d[i + 2] + db), 0, 255);
+        }
+        return img;
+    }
+
+    /** 对整块画布应用闪烁 */
+    function applyFlashToCanvas(ctx, w, h, f, progress) {
+        const n = flashNorm(f);
+        if (n.r === 0 && n.g === 0 && n.b === 0) return;
+        const img = ctx.getImageData(0, 0, w, h);
+        applyFlashToImageData(img, n, progress);
+        ctx.putImageData(img, 0, 0);
+    }
+
     window.SeTint = {
         tintPixel: tintPixel,
         applyToImageData: applyToImageData,
         applyToCanvas: applyToCanvas,
         isIdentity: isIdentity,
-        norm: norm
+        norm: norm,
+        flashNorm: flashNorm,
+        flashFactor: flashFactor,
+        flashPixel: flashPixel,
+        applyFlashToImageData: applyFlashToImageData,
+        applyFlashToCanvas: applyFlashToCanvas
     };
 })();

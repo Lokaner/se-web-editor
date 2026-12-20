@@ -26,9 +26,11 @@ globalThis.SeUI = {
 };
 
 const keys = new Set();
+let inputResets = 0;
 globalThis.SeInput = {
     isPressed: (k) => keys.has(k),
-    consume: (k) => keys.delete(k)
+    consume: (k) => keys.delete(k),
+    reset: () => { inputResets++; }
 };
 
 const calls = [];
@@ -201,11 +203,11 @@ async function pickOption(index) {
     const warned = [];
     console.warn = (...a) => warned.push(a.join(' '));
     await SeInterpreter.run([
-        { type: 'JumpModel', layer: 0, parm: [1, 0, 7, 6, 8, 0] },
-        { type: 'JumpModel', layer: 0, parm: [1, 0, 7, 6, 8, 0] }
+        { type: 'NoSuchModel', layer: 0 },
+        { type: 'NoSuchModel', layer: 0 }
     ], {});
     console.warn = origWarn;
-    ok('未知指令只警告一次', warned.filter((w) => w.includes('JumpModel')).length === 1);
+    ok('未知指令只警告一次', warned.filter((w) => w.includes('NoSuchModel')).length === 1);
 }
 
 /* ---------------- 8. MoreModel：等待帧 / 触控输入 ---------------- */
@@ -259,6 +261,67 @@ async function pickOption(index) {
     ok('独立开关 A 开→关、B 开（只作用于当前事件）',
         isw[0] === 0 && isw[1] === 1 && isw[2] === 0 && isw[3] === 0,
         JSON.stringify(isw));
+    delete globalThis.SeEvent;
+}
+
+/* ---------------- 暂态代理（MoreModel 5） ---------------- */
+{
+    fresh();
+    const iswA = [0, 0, 0, 0];
+    const iswB = [0, 0, 0, 0];
+    const evA = { id: 1, iswitch: iswA };
+    const evB = { id: 2, iswitch: iswB };
+    globalThis.SeEvent = {
+        setISwitch(ev, i, v) { if (i >= 0 && i <= 3) ev.iswitch[i] = v ? 1 : 0; },
+        getById(id) { return [evA, evB].find((e) => e.id === id) || null; }
+    };
+    await SeInterpreter.run([
+        { type: 'MoreModel', layer: 0, parm: [5, 2, 0] }, // 代理到事件 2
+        { type: 'VariableModel', layer: 0, parm: [2, 1, 0, 0, 0, 0] } // 目标事件独立开关 A 开
+    ], { event: evA });
+    ok('暂态代理：独立开关作用于被代理事件', iswA[0] === 0 && iswB[0] === 1,
+        JSON.stringify({ iswA, iswB }));
+
+    fresh();
+    SeInterpreter.setVar(0, 2);
+    await SeInterpreter.run([
+        { type: 'MoreModel', layer: 0, parm: [5, 0, 1] }, // 变量 0 → 事件 2
+        { type: 'VariableModel', layer: 0, parm: [2, 1, 1, 0, 0, 0] } // 目标事件独立开关 B 开
+    ], { event: evA });
+    ok('暂态代理：按变量取目标事件', iswB[1] === 1);
+
+    await SeInterpreter.run([
+        { type: 'MoreModel', layer: 0, parm: [5, 0, 2] }, // 恢复原事件
+        { type: 'VariableModel', layer: 0, parm: [2, 1, 2, 0, 0, 0] } // 原事件独立开关 C 开
+    ], { event: evA });
+    ok('暂态代理：原事件方式恢复执行者', iswA[2] === 1 && iswB[2] === 0);
+
+    await SeInterpreter.run([
+        { type: 'MoreModel', layer: 0, parm: [5, -1, 0] },
+        { type: 'VariableModel', layer: 0, parm: [2, 1, 2, 0, 0, 0] }
+    ], { event: evA });
+    ok('暂态代理：本事件(-1)指向原执行者', iswA[2] === 1 && iswB[2] === 0);
+
+    await SeInterpreter.run([
+        { type: 'MoreModel', layer: 0, parm: [5, 99, 0] }, // 不存在的目标
+        { type: 'VariableModel', layer: 0, parm: [2, 1, 3, 0, 0, 0] }
+    ], { event: evA });
+    ok('暂态代理：目标不存在时保持原事件', iswA[3] === 1);
+
+    evA.dir = 'up';
+    evB.dir = 'up';
+    globalThis.SeEvent.getDirection = (ev) => ev.dir || 'down';
+    globalThis.SeEvent.setDirection = (ev, d) => { ev.dir = d; };
+    globalThis.SeEvent.isMoving = () => false;
+    await SeInterpreter.run([
+        { type: 'MoreModel', layer: 0, parm: [5, 2, 0] },
+        {
+            type: 'MoveModel', layer: 0, targetID: -1, loop: 0, wait: 1, must: 0,
+            moveList: [{ type: 'MoveItemModel', layer: 0, code: 4 }] // 向下
+        }
+    ], { event: evA });
+    ok('暂态代理：MoveModel targetID=-1 作用于被代理事件',
+        evB.dir === 'down' && evA.dir === 'up', JSON.stringify({ a: evA.dir, b: evB.dir }));
     delete globalThis.SeEvent;
 }
 
@@ -327,18 +390,73 @@ async function pickOption(index) {
     delete globalThis.SePromptNumber;
 }
 
-/* ---------------- 跳转（同图） ---------------- */
+/* ---------------- 跳转：跳转对象 / 变量坐标 / 克隆模板 ---------------- */
 {
     fresh();
     const moved = [];
+    const eventMoves = [];
+    const clones = [];
     globalThis.SeMap = { getMapId: () => 0, getWidth: () => 10, getHeight: () => 8 };
     globalThis.SePlayer = { setPosition: (x, y, d) => moved.push([x, y, d]) };
     globalThis.SeCamera = { setTarget() {}, setSmoothness() {}, reset() {} };
+    globalThis.SeEvent = {
+        getById: (id) => (id === 4 ? { id: 4 } : null),
+        setPosition: (ev, x, y) => eventMoves.push([ev.id, x, y]),
+        addTemplateEvent: async (tpl, x, y) => clones.push([tpl.Id, x, y])
+    };
+    SeInterpreter.setStuffs([{ Id: 2, Name: '测试模板' }]);
+
+    // 0 直接指定：p2 = Pos
+    inputResets = 0;
     await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [0, 0, 23, 0, 0, 0] }], {});
     ok('跳转：Pos 23 在宽 10 的地图 = (3,2)', moved.length === 1 && moved[0][0] === 3 && moved[0][1] === 2);
-    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [1, 0, 0, 0, 0, 0] }], {});
-    ok('跳转：克隆模板未实现时不移动', moved.length === 1);
-    delete globalThis.SeMap; delete globalThis.SePlayer; delete globalThis.SeCamera;
+    ok('跳转主角：重置移动/输入状态', inputResets === 1);
+
+    // p1 = 事件 id（同图）
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [0, 4, 23, 0, 0, 0] }], {});
+    ok('跳转：p1=事件4 移动事件而非主角', eventMoves.length === 1 && eventMoves[0][0] === 4 && eventMoves[0][1] === 3 && moved.length === 1);
+    ok('跳转事件：不重置玩家输入状态', inputResets === 1);
+
+    // p1 = 本事件（-1）
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [0, -1, 9, 0, 0, 0] }], { event: { id: 4 } });
+    ok('跳转：p1=-1 指向本事件', eventMoves.length === 2 && eventMoves[1][0] === 4 && eventMoves[1][1] === 9 && eventMoves[1][2] === 0);
+
+    // 1 变量指定：p2/p4 为 X/Y 变量，p3 为地图变量
+    fresh();
+    SeInterpreter.setVar(6, 0);   // 地图变量 -> 地图 0
+    SeInterpreter.setVar(7, 3);   // X
+    SeInterpreter.setVar(8, 2);   // Y
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [1, 0, 7, 6, 8, 0] }], {});
+    ok('跳转：p1模式 变量X/Y+地图变量', moved.length === 2 && moved[1][0] === 3 && moved[1][1] === 2);
+
+    // 1 变量指定且 p4 = -1：p2 为单坐标变量
+    fresh();
+    SeInterpreter.setVar(6, 0);
+    SeInterpreter.setVar(7, 23);
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [1, 0, 7, 6, -1, 0] }], {});
+    ok('跳转：p4=-1 单坐标变量', moved.length === 3 && moved[2][0] === 3 && moved[2][1] === 2);
+
+    // 2 克隆模板直接指定：p1 = 模板 id，p2 = Pos
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [2, 2, 23, 0, 0, 0] }], {});
+    ok('克隆模板：直接模式读取模板并在目标位置生成', clones.length === 1 && clones[0][0] === 2 && clones[0][1] === 3 && clones[0][2] === 2);
+
+    // 3 克隆模板变量指定
+    fresh();
+    SeInterpreter.setVar(7, 4);
+    SeInterpreter.setVar(8, 1);
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [3, 2, 7, 0, 8, 0] }], {});
+    ok('克隆模板：变量模式使用 X/Y 变量', clones.length === 2 && clones[1][1] === 4 && clones[1][2] === 1);
+
+    // 模板不存在：不生成、不崩溃
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [2, 99, 3, 0, 0, 0] }], {});
+    ok('克隆模板：模板不存在不生成', clones.length === 2);
+
+    // 事件不能跨图
+    await SeInterpreter.run([{ type: 'JumpModel', layer: 0, parm: [0, 4, 23, 1, 0, 0] }], {});
+    ok('事件跨图被拒绝', eventMoves.length === 2);
+
+    SeInterpreter.setStuffs([]);
+    delete globalThis.SeMap; delete globalThis.SePlayer; delete globalThis.SeCamera; delete globalThis.SeEvent;
 }
 
 /* ---------------- 输出 ---------------- */

@@ -39,6 +39,8 @@
     let toX = 0,
         toY = 0;
     let moveProgress = 0;
+    // 最近一次普通行走“走进”的格子；传送 / 跳跃落地不会设置它
+    let walkArrival = null;
 
     // 速度
         let speedLevel = DEFAULT_SPEED_LEVEL;
@@ -105,6 +107,7 @@
         animFrame = 0;
         animTimer = 0;
         walkAnimating = false;
+        walkArrival = null;
 
         console.log(`[SePlayer] 初始位置: (${x}, ${y})，朝向: ${direction}`);
     }
@@ -128,6 +131,7 @@
         animFrame = 0;
         animTimer = 0;
         jumpActive = false;
+        walkArrival = null;
         if (dir) direction = dir;
     }
 
@@ -196,6 +200,7 @@
             y = toY;
             moving = false;
             moveProgress = 0;
+            walkArrival = { x: x, y: y };
             return true;
         }
         return false;
@@ -215,6 +220,7 @@
         walkAnimating = false;
         animFrame = 0;
         animTimer = 0;
+        walkArrival = null;
         return true;
     }
 
@@ -226,6 +232,7 @@
             moving = false;
             jumpActive = false;
             moveProgress = 0;
+            walkArrival = null;
             return true;
         }
         return false;
@@ -322,6 +329,13 @@
 
     function isMoving() {
         return moving;
+    }
+
+    /** 取出并清空最近一次普通行走到达的格子；传送/跳跃返回 null */
+    function consumeWalkArrival() {
+        const a = walkArrival;
+        walkArrival = null;
+        return a;
     }
 
     function getActiveActorId() {
@@ -425,6 +439,7 @@
         getDirection: getDirection,
         isMoving: isMoving,
         isWalking: () => walkAnimating,
+        consumeWalkArrival: consumeWalkArrival,
 
         // 渲染
         getSprite: getSprite,

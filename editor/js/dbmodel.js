@@ -69,7 +69,7 @@
                 { k: 'careerid', label: '职业', type: 'ref', ref: 'career', allowNone: true },
                 { k: 'slevel', label: '起始等级', type: 'num', min: 1 },
                 { k: 'elevel', label: '最高等级', type: 'num', min: 1 },
-                { k: 'equips', label: '初始装备（槽 0 = 武器；槽 1–4 防具部位顺序待确认）', type: 'equips', labels: ['武器', '部位1', '部位2', '部位3', '部位4'] }
+                { k: 'equips', label: '初始装备（槽 0 = 武器；槽 1–4 = 头部 / 身体 / 足部 / 饰品，id=-1 无）', type: 'equips', labels: ['武器', '头部', '身体', '足部', '饰品'] }
             ],
             label: (it) => it.name || ('角色 ' + it.id)
         },
@@ -163,9 +163,9 @@
                 { k: 'path', label: '图片路径', type: 'text', roots: ['image/tileset'] },
                 { k: 'width', label: '列数', type: 'num', min: 1 },
                 { k: 'height', label: '行数', type: 'num', min: 1 },
-                { k: 'auto', label: '自动图块（8 槽；-2…-8 → auto[1..7]，-9 恒为空）', type: 'texts', count: 8, offset: 1, roots: ['image/autotile'] },
-                slots(['AC1-1', 'AC1-2', 'AC1-3', 'AC1-4', 'AC1-5', 'AC1-6', 'AC1-7', 'AC1-8'], { k: 'ac1', label: 'AC1（自动图块通行位，8 槽，语义推测同 c1，待确认）' }),
-                slots(['AC2-1', 'AC2-2', 'AC2-3', 'AC2-4', 'AC2-5', 'AC2-6', 'AC2-7', 'AC2-8'], { k: 'ac2', label: 'AC2（自动图块覆盖级，8 槽，推测同 c2，待确认）' }),
+                { k: 'auto', label: '自动图块（7 个可用槽；auto[0] 是占位空位，auto[1..7] 对应地图负数 -2…-8；空图块恒为 -1）', type: 'texts', count: 7, offset: 1, roots: ['image/autotile'] },
+                slots(['AC1[0]（空位）', 'AC1[1]', 'AC1[2]', 'AC1[3]', 'AC1[4]', 'AC1[5]', 'AC1[6]', 'AC1[7]'], { k: 'ac1', label: 'AC1（自动图块四向通行位，8 槽：0–15，位同 c1；[0] 占位，[1..7] 对应自动图块）', min: 0, max: 15 }),
+                slots(['AC2[0]（空位）', 'AC2[1]', 'AC2[2]', 'AC2[3]', 'AC2[4]', 'AC2[5]', 'AC2[6]', 'AC2[7]'], { k: 'ac2', label: 'AC2（自动图块覆盖级，8 槽：0/1/2，同 c2；[0] 占位，[1..7] 对应自动图块）', min: 0, max: 2 }),
                 { k: 'collider', label: '通行数据（旧字段，参考工程恒空；实际以 c1 为准）', type: 'rawjson' },
                 { k: 'cengji', label: '层级数据（旧字段，参考工程恒空；实际以 c2 为准）', type: 'rawjson' },
                 { k: 'c1', label: '通行表 c1（base64，每格 1 字节，只读）', type: 'readonly' },

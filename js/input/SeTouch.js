@@ -447,6 +447,14 @@
         }
     }
 
+    /** 传送后清掉触摸/鼠标按住的键位显示与触摸映射，避免继承传送前的按住状态 */
+    function reset() {
+        for (const dir in dpadState) dpadState[dir].pressed = false;
+        for (const key in btnStates) btnStates[key].pressed = false;
+        for (const k of Object.keys(touchMap)) delete touchMap[k];
+        mouseTarget = null;
+    }
+
     // ========== 对外暴露 ==========
 
     window.SeTouch = {
@@ -454,6 +462,7 @@
         loadSkin: loadSkin,
         update: update,
         draw: draw,
-        setActive: setActive
+        setActive: setActive,
+        reset: reset
     };
 })();

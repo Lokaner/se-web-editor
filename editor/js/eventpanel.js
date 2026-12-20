@@ -1276,16 +1276,24 @@
         }
     }
 
-    /** 浮层贴着被点的那一行出现（宽度固定，靠右时向左收） */
+    /** 浮层贴着被点的那一行出现（宽度固定，靠右时向左收；下方放不下就向上翻，不出视口） */
     function positionMenu(m, li) {
         if (!m || !li || typeof li.getBoundingClientRect !== 'function') return;
         const r = li.getBoundingClientRect();
         const width = 132;
         const vw = window.innerWidth || 0;
+        const vh = window.innerHeight || 0;
         let left = (r.left || 0) + 26;
         if (vw && left + width > vw) left = Math.max(8, vw - width - 8);
+        let top = (r.bottom || 0) + 2;
+        const mr = typeof m.getBoundingClientRect === 'function' ? m.getBoundingClientRect() : null;
+        const mh = (mr && mr.height) || m.offsetHeight || 0;
+        if (vh && mh && top + mh > vh - 8) {
+            const above = (r.top || 0) - mh - 2;
+            top = above >= 8 ? above : Math.max(8, vh - mh - 8);
+        }
         m.style.left = `${Math.round(left)}px`;
-        m.style.top = `${Math.round((r.bottom || 0) + 2)}px`;
+        m.style.top = `${Math.round(top)}px`;
     }
 
     function openCmdMenu(index, li) {

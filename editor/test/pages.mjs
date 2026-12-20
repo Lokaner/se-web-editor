@@ -59,16 +59,23 @@ sandbox.SeInterpreter = {
     getSwitch: (i) => switches[i] || 0,
     setSwitch: (i, v) => { switches[i] = v ? 1 : 0; if (sandbox.SeEvent) sandbox.SeEvent.onFlagsChanged(); },
 };
-const player = { x: 0, y: 0, dir: 'down', moving: false };
+const player = { x: 0, y: 0, dir: 'down', moving: false, walkArrival: null };
 sandbox.SePlayer = {
     getPosition: () => ({ x: player.x, y: player.y }),
     getDirection: () => player.dir,
     isMoving: () => player.moving,
+    consumeWalkArrival: () => {
+        const a = player.walkArrival;
+        player.walkArrival = null;
+        return a;
+    },
 };
 const pressed = new Set();
+let inputDir = null;
 sandbox.SeInput = {
     isPressed: (k) => pressed.has(k),
     consume: (k) => pressed.delete(k),
+    getDirection: () => inputDir,
 };
 const runs = [];
 sandbox.SeCommand = {
@@ -100,6 +107,7 @@ async function load(events) {
     sandbox.__running = false;
     player.x = 0; player.y = 0; player.moving = false;
     pressed.clear();
+    inputDir = null;
     await Ev.load(events);
     runs.length = 0;
 }
@@ -255,6 +263,7 @@ await load([{
     PageList: [page({ Execute: 1, Pass: 1 })],
 }]);
 player.x = 6; player.y = 0;
+player.walkArrival = { x: 6, y: 0 };
 await tick(1);
 ok('走到接触事件格 → 触发', runs.length === 1, 'runs=' + runs.length);
 ok('接触为阻塞式', runs[0] && runs[0].blocking === true);
@@ -266,8 +275,37 @@ ok('停留不重复触发', runs.length === 0, 'runs=' + runs.length);
 player.x = 0;
 await tick(1);
 player.x = 6;
+player.walkArrival = { x: 6, y: 0 };
 await tick(1);
 ok('离开后再踩 → 重新触发', runs.length === 1, 'runs=' + runs.length);
+
+/* 传送 / 跳跃落到接触事件格上，不算“走进”，不触发 */
+await load([{
+    Id: 52, Name: '落点接触', Pos: 6,
+    PageList: [page({ Execute: 1, Pass: 1 })],
+}]);
+player.x = 6; player.y = 0; player.walkArrival = null;
+await tick(2);
+ok('被传送到接触事件格上不触发', runs.length === 0, 'runs=' + runs.length);
+
+// 从里面往外走：离开该格不触发
+player.x = 5; player.y = 0; player.walkArrival = { x: 5, y: 0 };
+await tick(1);
+ok('从接触事件格走出去不触发', runs.length === 0, 'runs=' + runs.length);
+
+/* ---------- 5b. 接触事件在面前但没有行走输入 → 不触发 ---------- */
+await load([{
+    Id: 51, Name: '传送门', Pos: 2,   // 20 宽 → (2,0)
+    PageList: [page({ Execute: 1, Pass: 0 })],
+}]);
+player.x = 1; player.y = 0; player.dir = 'right';
+await tick(2);
+ok('单纯面朝接触事件（没有行走输入）不触发', runs.length === 0, 'runs=' + runs.length);
+
+inputDir = 'right';
+await tick(1);
+ok('按住方向顶着接触事件 → 触发', runs.length === 1, 'runs=' + runs.length);
+ok('接触为阻塞式', runs[0] && runs[0].blocking === true);
 
 /* ---------- 6. 自动（Execute=4）---------- */
 await load([{
@@ -294,6 +332,16 @@ await tick(1);
 ok('并行事件在阻塞期间仍然执行', runs.length === 1, 'runs=' + runs.length);
 ok('并行不阻塞（blocking=false）', runs[0] && runs[0].blocking === false);
 sandbox.__running = false;
+
+/* ---------- 8. 克隆模板 ---------- */
+await load([{
+    Id: 10, Name: '原事件', Pos: 0,
+    PageList: [page({})],
+}]);
+const tpl = { Id: 0, Name: '模板', Pos: 99, PageList: [page({ Name: '模板页' })] };
+const cloned = await Ev.addTemplateEvent(tpl, 4, 3);
+ok('克隆模板生成运行期事件', cloned && cloned.id === 11 && cloned.x === 4 && cloned.y === 3);
+ok('克隆模板事件加入列表且不污染模板', Ev.getAll().length === 2 && tpl.Id === 0 && tpl.Pos === 99);
 
 console.log('');
 console.log(`pages: ${pass} 通过 / ${fail} 失败`);

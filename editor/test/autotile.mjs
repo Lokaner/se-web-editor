@@ -61,10 +61,10 @@ console.log('maskAt');
 }
 
 console.log('slot / draw');
-ok('-1 → 无槽位', AT.slotOf(-1) === -1);
+ok('-1 → 无槽位（空图块）', AT.slotOf(-1) === -1);
 ok('-2 → 槽 1', AT.slotOf(-2) === 1);
-ok('-9 → 槽 8', AT.slotOf(-9) === 8);
-ok('-10 → 槽 9（由调用方判越界）', AT.slotOf(-10) === 9);
+ok('-8 → 槽 7', AT.slotOf(-8) === 7);
+ok('-9 / -10 → 无槽位（无 -9 自动图块）', AT.slotOf(-9) === -1 && AT.slotOf(-10) === -1);
 
 {
     const calls = [];

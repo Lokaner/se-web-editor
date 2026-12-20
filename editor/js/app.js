@@ -28,6 +28,8 @@
         selectedCell: null, // 选中的空地图格 {x, y}
         clipboardEvent: null, // 复制的事件（深拷贝）
         pendingMove: null, // 正在移动的事件 id：下一次点格子落点
+        stuffs: [], // stuffs.json 模板事件（克隆模板下拉用）
+        mapPick: false, // 是否正在地图上点选跳转坐标
         newFiles: new Map() // 新建地图等还不存在的文件：path → text
     };
 
@@ -213,19 +215,11 @@
     $('btnRedo').addEventListener('click', redo);
 
     // ---- 调色板：自动槽位 / 图集区域框选 ----
-    // 上方 8 格 = 自动图块槽位 col 0..7（-2..-9）；第 8 格（-9）恒为空，选中后绘制即橡皮
+    // 上方 7 格 = 自动图块槽位 col 0..6（-2..-8）；空图块恒为 -1，由橡皮擦写入
     function selectAutoSlot(col) {
         const m = state.current;
         if (!m || !m.tileset) return;
-        if (col < 0 || col >= 8) return;
-        if (col === 7) {
-            state.selectedTile = -9;
-            state.tileSel = null;
-            $('selTile').textContent = '空（橡皮）';
-            drawPalette(m);
-            setStatus('已选中「空」：无论哪里都是空的，绘制即橡皮擦');
-            return;
-        }
+        if (col < 0 || col >= 7) return;
         const autoName = ((m.tileset.raw.auto || [])[col + 1] || '');
         if (!autoName) {
             setStatus(`自动图块槽 ${col + 1} 还没有配置图片`);
@@ -256,7 +250,7 @@
         const p = palettePos(e);
         if (!p) return;
         if (p.band === 0) {
-            if (p.col >= 0 && p.col < 8) {
+            if (p.col >= 0 && p.col < 7) {
                 selectAutoSlot(p.col);
                 e.preventDefault();
             }
@@ -320,6 +314,12 @@
         if (e.ctrlKey || e.metaKey) return;
 
         if (e.key === 'Escape') {
+            if (state.mapPick) {
+                state.mapPick = false;
+                if (MapView.setPickMode) MapView.setPickMode(null);
+                setStatus('已取消选点');
+                return;
+            }
             if (state.pendingMove) {
                 state.pendingMove = null;
                 setStatus('已取消移动');
@@ -380,6 +380,9 @@
         btn.disabled = true;
         btn.textContent = '选择中…';
         state.dirHandle = null;
+        state.stuffs = [];
+        state.mapPick = false;
+        if (MapView.setPickMode) MapView.setPickMode(null);
 
         try {
             const handle = opts && opts.handle;
@@ -439,6 +442,13 @@
                 rawText: infoText,
                 style: SeSerialize.detect(infoText)
             };
+            try {
+                const stText = await SeLoader.loadText('data/stuffs.json');
+                const st = JSON.parse(stText);
+                state.stuffs = Array.isArray(st.stuffs) ? st.stuffs : [];
+            } catch (e) {
+                state.stuffs = [];
+            }
             fillNewMapTilesets();
             renderMapList();
 
@@ -449,24 +459,14 @@
             updateSaveUi();
             restoreDbDrafts();
 
-            const sel = $('mapSelect');
-            sel.innerHTML = '';
-            for (const m of state.mapinfos) {
-                const opt = document.createElement('option');
-                opt.value = String(m.MapID);
-                opt.textContent = `${m.Order}. ${m.MapName}（id ${m.MapID}）`;
-                sel.appendChild(opt);
-            }
-            sel.disabled = state.mapinfos.length === 0;
-
             $('projectName').textContent = `${state.system.GameName || '未命名游戏'} · ${state.mapinfos.length} 张地图`;
             $('emptyHint').classList.add('hidden');
 
             // 默认打开起始地图
             const startId = state.system.StartMapID;
             const target = state.mapinfos.find((m) => m.MapID === startId) || state.mapinfos[0];
+            fillMapSelect(target ? target.MapID : null);
             if (target) {
-                sel.value = String(target.MapID);
                 await loadMap(target.MapID);
             }
             if (target) setStatus('工程已打开');
@@ -481,11 +481,30 @@
 
     /* ---------------- 地图列表 / 新建地图 ---------------- */
 
+    /** 顶栏地图下拉：按 state.mapinfos 的顺序重建，并尽量保留选中的地图 */
+    function fillMapSelect(selectedId) {
+        const sel = $('mapSelect');
+        if (!sel) return;
+        const keep = selectedId != null ? selectedId : (state.current ? state.current.id : null);
+        sel.innerHTML = '';
+        for (const m of state.mapinfos) {
+            const opt = document.createElement('option');
+            opt.value = String(m.MapID);
+            opt.textContent = `${m.Order}. ${m.MapName}（id ${m.MapID}）`;
+            sel.appendChild(opt);
+        }
+        sel.disabled = state.mapinfos.length === 0;
+        if (keep != null && state.mapinfos.some((m) => String(m.MapID) === String(keep))) {
+            sel.value = String(keep);
+        }
+    }
+
     function renderMapList() {
         const ul = $('mapList');
         if (!ul) return;
         ul.innerHTML = '';
-        for (const m of state.mapinfos) {
+        for (let idx = 0; idx < state.mapinfos.length; idx++) {
+            const m = state.mapinfos[idx];
             const li = document.createElement('li');
             li.dataset.id = String(m.MapID);
             li.classList.toggle('active', !!state.current && state.current.id === m.MapID);
@@ -499,7 +518,37 @@
             const meta = document.createElement('span');
             meta.className = 'li-pos';
             meta.textContent = m.MapPath || '';
-            li.append(id, nm, meta);
+            // 顺序调整：按钮只改列表顺序，不触发 li 的「打开地图」点击
+            const act = document.createElement('span');
+            act.className = 'li-act';
+            const up = document.createElement('button');
+            up.type = 'button';
+            up.className = 'btn tiny li-move';
+            up.title = '上移';
+            if (typeof up.setAttribute === 'function') {
+                up.setAttribute('aria-label', `上移地图 ${m.MapName || m.MapID}`);
+            }
+            up.disabled = idx === 0;
+            up.innerHTML = window.SeIcons ? SeIcons.svg('chevrons-up', 14) : '↑';
+            up.addEventListener('click', (e) => {
+                if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+                moveMapOrder(m.MapID, -1);
+            });
+            const down = document.createElement('button');
+            down.type = 'button';
+            down.className = 'btn tiny li-move';
+            down.title = '下移';
+            if (typeof down.setAttribute === 'function') {
+                down.setAttribute('aria-label', `下移地图 ${m.MapName || m.MapID}`);
+            }
+            down.disabled = idx === state.mapinfos.length - 1;
+            down.innerHTML = window.SeIcons ? SeIcons.svg('chevrons-down', 14) : '↓';
+            down.addEventListener('click', (e) => {
+                if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+                moveMapOrder(m.MapID, 1);
+            });
+            act.append(up, down);
+            li.append(id, nm, meta, act);
             li.addEventListener('click', () => {
                 // 点已选中的地图：唤出地图信息（不再重复加载）
                 if (state.current && state.current.id === m.MapID) {
@@ -511,6 +560,33 @@
             ul.appendChild(li);
         }
         $('mapCount').textContent = `${state.mapinfos.length} 张`;
+    }
+
+    /**
+     * 上移/下移一张地图：同时写回 mapinfos.json 的 MapList 顺序并把 Order 重排成 0..n-1。
+     * 只改展示顺序，不动 MapID / MapPath；MapID 仍用于事件与 system.StartMapID 引用。
+     */
+    function moveMapOrder(mapId, delta) {
+        const list = state.mapinfos;
+        if (!Array.isArray(list) || !list.length) return false;
+        const from = list.findIndex((m) => String(m.MapID) === String(mapId));
+        const dir = Number(delta) < 0 ? -1 : 1;
+        const to = from < 0 ? -1 : from + dir;
+        if (from < 0 || to < 0 || to >= list.length) return false;
+        const [item] = list.splice(from, 1);
+        list.splice(to, 0, item);
+        for (let i = 0; i < list.length; i++) list[i].Order = i;
+        const entry = state.dbs && state.dbs.mapinfos;
+        if (entry && entry.raw) {
+            entry.raw.MapList = list.slice();
+            state.dbDirty.mapinfos = true;
+        }
+        renderMapList();
+        fillMapSelect(state.current ? state.current.id : null);
+        markDirty();
+        updateSaveUi();
+        setStatus(`地图「${item.MapName || item.MapID}」已移到第 ${to + 1} 位（保存时写入 mapinfos.json）`);
+        return true;
     }
 
     async function chooseMap(id) {
@@ -797,6 +873,68 @@
 
     /* ---------------- 地图 ---------------- */
 
+    /**
+     * 给跳转选点小地图用：读取任意地图并解码成预览数据（不改动当前编辑中的地图）
+     * 当前正在编辑的地图直接用内存里的最新图层（含未保存修改），并带上远景图与事件点
+     */
+    async function loadMapPreview(mapId) {
+        const info = state.mapinfos.find((m) => m.MapID === mapId);
+        const cur = state.current;
+        if (cur && Number(cur.id) === Number(mapId)) {
+            let farImg = null;
+            const farName = String(cur.raw && cur.raw.FarImg || '').trim();
+            if (farName) {
+                try { farImg = await SeLoader.loadImage(SeConfig.PATH.parallax + farName); } catch (e) { farImg = null; }
+            }
+            return {
+                id: cur.id,
+                name: cur.name || (info ? info.MapName : `地图 ${mapId}`),
+                width: cur.width,
+                height: cur.height,
+                layers: cur.layers.slice(),
+                tileset: cur.tileset,
+                farImg,
+                events: cur.events || []
+            };
+        }
+        const path = 'data/' + (info && info.MapPath ? info.MapPath : `map${mapId}.json`);
+        let rawText;
+        if (state.newFiles.has(path)) {
+            rawText = state.newFiles.get(path);
+        } else {
+            if (!SeLoader.exists(path)) throw new Error(`找不到 ${path}`);
+            rawText = await SeLoader.loadText(path);
+        }
+        const raw = JSON.parse(rawText);
+        const width = raw.Width;
+        const height = raw.Height;
+        const total = width * height;
+        const layers = (raw.md || []).map((rle) => decodeRLE(rle, total));
+        while (layers.length < 3) layers.push(new Int32Array(total).fill(-1));
+        const tileset = await getTileset(raw.TileID);
+        let farImg = null;
+        const farName = String(raw.FarImg || '').trim();
+        if (farName) {
+            try { farImg = await SeLoader.loadImage(SeConfig.PATH.parallax + farName); } catch (e) { farImg = null; }
+        }
+        const events = (raw.MapEventList || []).map((ev) => ({
+            id: ev.Id,
+            name: ev.Name || `Ev${ev.Id}`,
+            x: ev.Pos % width,
+            y: Math.floor(ev.Pos / width)
+        }));
+        return {
+            id: raw.MapID != null ? raw.MapID : mapId,
+            name: info ? info.MapName : `地图 ${mapId}`,
+            width,
+            height,
+            layers,
+            tileset,
+            farImg,
+            events
+        };
+    }
+
     async function loadMap(mapId) {
         const token = ++loadToken;
         try {
@@ -866,15 +1004,15 @@
             state.previewPath = '';
             state.previewImage = null;
             MapView.setPreview(null);
+            state.mapPick = false;
+            if (MapView.setPickMode) MapView.setPickMode(null);
             CmdPanel.clear();
             updateUndoButtons();
             if (tileset) {
                 state.selectedTile = Math.min(state.selectedTile, tileset.cols * tileset.rows - 1);
-                if (state.selectedTile === -9 || state.selectedTile < -1) {
+                if (state.selectedTile < -1) {
                     state.tileSel = null;
-                    $('selTile').textContent = state.selectedTile === -9
-                        ? '空（橡皮）'
-                        : '自动 ' + (-state.selectedTile - 1);
+                    $('selTile').textContent = '自动 ' + (-state.selectedTile - 1);
                 } else {
                     const c = state.selectedTile % tileset.cols;
                     const r = Math.floor(state.selectedTile / tileset.cols);
@@ -982,7 +1120,7 @@
 
     /**
      * 落笔绘制：
-     * - 橡皮 / 选中 -9（空）：逐格写入 -1
+     * - 橡皮：逐格写入 -1（空图块恒为 -1）
      * - 自动图块 -2..-8：逐格放置自动图块
      * - 普通图块选区：画笔首笔以落笔点为左上角整体绘制图样；
      *   继续涂抹时按图样尺寸平铺（相对落笔点取模）；矩形/填充同样按落笔相位平铺
@@ -993,7 +1131,7 @@
         if (state.layer === 'events') return; // 事件层不改图块
 
         const st = stroke || { changes: [], tool: tool || 'brush', anchor: null, stamped: false };
-        const eraseLike = mode === 'erase' || state.selectedTile === -9;
+        const eraseLike = mode === 'erase';
         let changed = false;
         const flush = () => {
             if (!changed) return;
@@ -1154,7 +1292,7 @@
             return;
         }
 
-        const autoW = Math.max(8, ts.cols) * 32;
+        const autoW = Math.max(7, ts.cols) * 32;
         const w = autoW;
         const h = 32 + ts.rows * 32;
         cv.width = w;
@@ -1163,12 +1301,12 @@
         ctx.imageSmoothingEnabled = false;
         ctx.clearRect(0, 0, w, h);
 
-        // ---- 第一行：8 个自动图块（封面取各自图块左上角 32×32）----
+        // ---- 第一行：7 个自动图块（封面取各自图块左上角 32×32）----
         ctx.fillStyle = '#ececec';
         ctx.fillRect(0, 0, w, 32);
-        for (let i = 0; i < 8; i++) {
-            // 调色板第 i 格对应 id = -(i+2)；第 8 格（-9）永远是空
-            const img = i < 7 && ts.autos && ts.autos[i + 1];
+        for (let i = 0; i < 7; i++) {
+            // 调色板第 i 格对应 id = -(i+2)，-2…-8
+            const img = ts.autos && ts.autos[i + 1];
             const x = i * 32;
             if (img && window.SeAutoTile) {
                 SeAutoTile.drawCover(ctx, img, x, 0, 32);
@@ -1302,6 +1440,11 @@
 
     CmdPanel.init({
         getEvents: () => (state.current ? state.current.events : []),
+        getStuffs: () => state.stuffs || [],
+        getMaps: () => state.mapinfos,
+        getMapId: () => (state.current ? state.current.id : null),
+        getMapWidth: () => (state.current ? state.current.width : 0),
+        loadMapPreview: (mapId) => loadMapPreview(mapId),
         getSwitches: () => (state.system && state.system.Switches) || [],
         getVariables: () => (state.system && state.system.Variables) || [],
         onChange: () => {
@@ -1441,6 +1584,8 @@
         state.selCmd = null;
         state.previewPath = '';
         state.previewImage = null;
+        state.mapPick = false;
+        if (MapView.setPickMode) MapView.setPickMode(null);
         MapView.setPreview(null);
         if (window.CmdPanel) CmdPanel.clear();
         if (window.MovePalette) MovePalette.render(null);
@@ -1493,14 +1638,28 @@
         // 画面色调
         if (cmd.type === 'PictureModel') {
             const p = cmd.parm || [];
-            MapView.setPreview({
-                kind: 'tint',
-                r: p[1] ?? 0,
-                g: p[2] ?? 0,
-                b: p[3] ?? 0,
-                gray: p[4] ?? 0,
-                duration: p[5] ?? 0
-            });
+            const mode = Number(p[0]) || 0;
+            if (mode === 3) {
+                MapView.setPreview({
+                    kind: 'tint',
+                    r: p[1] ?? 0,
+                    g: p[2] ?? 0,
+                    b: p[3] ?? 0,
+                    gray: p[4] ?? 0,
+                    duration: p[5] ?? 0
+                });
+            } else if (mode === 4) {
+                MapView.setPreview({
+                    kind: 'flash',
+                    r: p[1] ?? 0,
+                    g: p[2] ?? 0,
+                    b: p[3] ?? 0,
+                    strength: p[4] ?? 100,
+                    duration: p[5] ?? 0
+                });
+            } else {
+                MapView.setPreview(null);
+            }
             return;
         }
 
@@ -1769,7 +1928,7 @@
             setStatus('正在写入工程…');
             try {
                 const r = await Save.writeToFolder(state.writeHandle, files);
-                finishSave(`已保存 ${r.written} 个文件${r.backups ? `，备份 ${r.backups} 个 .bak` : ''}`);
+                finishSave(`已保存 ${r.written} 个文件${r.backups ? `，备份 ${r.backups} 个 .bak` : ''}`, false, files);
             } catch (e) {
                 console.error(e);
                 setStatus('保存失败：' + e.message + '（原文件未改动）', true);
@@ -1779,7 +1938,7 @@
 
         try {
             Save.downloadFiles(files, 'seweb-save');
-            finishSave('浏览器不支持直接写盘，已下载；请覆盖到工程 data/ 目录', true);
+            finishSave('浏览器不支持直接写盘，已下载；请覆盖到工程 data/ 目录', true, files);
         } catch (e) {
             setStatus('下载失败：' + e.message, true);
         }
@@ -1806,7 +1965,18 @@
     }
 
     /** 保存成功后把内存里的「磁盘基线」换成本次写出的内容 */
-    function finishSave(msg, keepDraft) {
+    function finishSave(msg, keepDraft, files) {
+        // 同步刚保存/导出的内容到 SeLoader 的内存虚拟文件，避免试玩跳转时读到旧缓存
+        if (Array.isArray(files) && window.SeLoader && typeof SeLoader.putText === 'function') {
+            for (const f of files) {
+                if (!f || typeof f.path !== 'string' || typeof f.text !== 'string') continue;
+                try {
+                    SeLoader.putText(f.path, f.text, f.path.endsWith('.json') ? 'application/json' : 'text/plain');
+                } catch (e) {
+                    console.warn('[app] 同步 SeLoader 缓存失败', f.path, e && e.message);
+                }
+            }
+        }
         const m = state.current;
         if (m) {
             try {
@@ -2009,6 +2179,58 @@
             const cell = pickStartCell(m);
             return { map: m, x: cell.x, y: cell.y, mapName: m.name };
         },
+        /**
+         * 试玩跳转时取地图：当前地图/newFiles 里的内存地图优先，
+         * 没有则返回 null，让引擎回退到磁盘读取。
+         */
+        getMapForPlay(mapId) {
+            const id = mapId | 0;
+            const m = state.current;
+            if (m && (m.id | 0) === id) {
+                return {
+                    id: m.id,
+                    width: m.width,
+                    height: m.height,
+                    tilesetId: m.tilesetId,
+                    layers: m.layers.map((a) => (a && typeof a.slice === 'function') ? a.slice() : a),
+                    events: m.events,
+                    raw: m.raw,
+                    farImage: m.raw && m.raw.FarImg ? m.raw.FarImg : ''
+                };
+            }
+            const info = state.mapinfos.find((x) => x.MapID === id);
+            const path = 'data/' + (info && info.MapPath ? info.MapPath : `map${id}.json`);
+            if (state.newFiles && state.newFiles.has(path)) {
+                try {
+                    const raw = JSON.parse(state.newFiles.get(path));
+                    const width = raw.Width;
+                    const height = raw.Height;
+                    const total = width * height;
+                    const layers = (raw.md || []).map((rle) => decodeRLE(rle, total));
+                    while (layers.length < 3) layers.push(new Int32Array(total).fill(-1));
+                    const events = (raw.MapEventList || []).map((ev) => ({
+                        id: ev.Id,
+                        name: ev.Name || `Ev${ev.Id}`,
+                        x: ev.Pos % width,
+                        y: Math.floor(ev.Pos / width),
+                        pages: ev.PageList || []
+                    }));
+                    return {
+                        id: raw.MapID != null ? raw.MapID : id,
+                        width,
+                        height,
+                        tilesetId: raw.TileID,
+                        layers,
+                        events,
+                        raw,
+                        farImage: raw.FarImg || ''
+                    };
+                } catch (e) {
+                    console.warn('[app] getMapForPlay 解析 newFiles 失败', path, e && e.message);
+                }
+            }
+            return null;
+        },
         /** 给测试/调试用的只读快照 */
         getState() {
             return {
@@ -2033,6 +2255,14 @@
                 redoDepth: history.redoDepth()
             };
         },
+        /** 供测试/调试：当前地图顺序（mapinfos.json 的内存数据） */
+        getMapOrder() {
+            const raw = state.dbs.mapinfos && state.dbs.mapinfos.raw;
+            const list = raw && Array.isArray(raw.MapList) ? raw.MapList : state.mapinfos;
+            return list.map((m) => ({ MapID: m.MapID, Order: m.Order, MapName: m.MapName }));
+        },
+        /** 供测试/调试：上移（-1）/下移（+1）一张地图 */
+        moveMapOrder,
         /** 供测试/调试：手动触发一次撤销 / 重做 */
         undo,
         redo

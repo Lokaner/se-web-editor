@@ -19,6 +19,12 @@
     let smoothness = 0; // 0 = 瞬间到位，>0 = 指数平滑
     let mode = 'follow'; // follow = 跟随目标；free = 停在原地；pan = 脚本平移中
     let pan = null; // { sx, sy, tx, ty, n, i, resolve }
+    let zoom = 1; // 画面缩放（画面指令「特写」），1 = 原始大小
+    let zoomFrom = 1;
+    let zoomTarget = 1;
+    let zoomFrames = 0;
+    let zoomStep = 0;
+    let zoomResolve = null;
 
     // ========== 设置 ==========
 
@@ -47,24 +53,34 @@
 
     // ========== 更新 ==========
 
+    function viewWidth() {
+        return VIEW_WIDTH / zoom;
+    }
+
+    function viewHeight() {
+        return VIEW_HEIGHT / zoom;
+    }
+
     function desired(px, py) {
         const mapW = SeMap.getWidth() * TILE_SIZE;
         const mapH = SeMap.getHeight() * TILE_SIZE;
+        const vw = viewWidth();
+        const vh = viewHeight();
 
         // 目标：摄像机中心 = 目标像素中心
-        let tx = px + TILE_SIZE / 2 - VIEW_WIDTH / 2;
-        let ty = py + TILE_SIZE / 2 - VIEW_HEIGHT / 2;
+        let tx = px + TILE_SIZE / 2 - vw / 2;
+        let ty = py + TILE_SIZE / 2 - vh / 2;
 
         // 钳制
-        if (mapW >= VIEW_WIDTH) {
-            tx = clamp(tx, 0, mapW - VIEW_WIDTH);
+        if (mapW >= vw) {
+            tx = clamp(tx, 0, mapW - vw);
         } else {
-            tx = -(VIEW_WIDTH - mapW) / 2;
+            tx = -(vw - mapW) / 2;
         }
-        if (mapH >= VIEW_HEIGHT) {
-            ty = clamp(ty, 0, mapH - VIEW_HEIGHT);
+        if (mapH >= vh) {
+            ty = clamp(ty, 0, mapH - vh);
         } else {
-            ty = -(VIEW_HEIGHT - mapH) / 2;
+            ty = -(vh - mapH) / 2;
         }
         return { tx, ty };
     }
@@ -72,11 +88,34 @@
     function clampView() {
         const mapW = SeMap.getWidth() * TILE_SIZE;
         const mapH = SeMap.getHeight() * TILE_SIZE;
-        if (mapW >= VIEW_WIDTH) x = clamp(x, 0, mapW - VIEW_WIDTH);
-        if (mapH >= VIEW_HEIGHT) y = clamp(y, 0, mapH - VIEW_HEIGHT);
+        const vw = viewWidth();
+        const vh = viewHeight();
+        if (mapW >= vw) x = clamp(x, 0, mapW - vw);
+        else x = -(vw - mapW) / 2;
+        if (mapH >= vh) y = clamp(y, 0, mapH - vh);
+        else y = -(vh - mapH) / 2;
     }
 
     function update() {
+        // 画面缩放过渡（画面指令「特写」）。缩放时保持画面中心的世界点不动。
+        if (zoomFrames > 0) {
+            const centerX = x + viewWidth() / 2;
+            const centerY = y + viewHeight() / 2;
+            zoomStep++;
+            const k = Math.min(1, zoomStep / zoomFrames);
+            zoom = zoomFrom + (zoomTarget - zoomFrom) * k;
+            x = centerX - viewWidth() / 2;
+            y = centerY - viewHeight() / 2;
+            clampView();
+            if (k >= 1) {
+                zoom = zoomTarget;
+                zoomFrames = 0;
+                const done = zoomResolve;
+                zoomResolve = null;
+                if (done) done();
+            }
+        }
+
         // 脚本平移（画面指令「切换」）
         if (pan) {
             pan.i++;
@@ -170,6 +209,60 @@
     function reset() {
         x = 0;
         y = 0;
+        zoom = 1;
+        zoomFrom = 1;
+        zoomTarget = 1;
+        zoomFrames = 0;
+        zoomStep = 0;
+        if (zoomResolve) {
+            const done = zoomResolve;
+            zoomResolve = null;
+            done();
+        }
+    }
+
+    // ========== 画面缩放（PictureModel 模式 1 特写） ==========
+
+    function getZoom() {
+        return zoom;
+    }
+
+    /**
+     * 缩放到指定倍数
+     * @param {number} value 目标倍数（>0）
+     * @param {number} frames 过渡帧数，0 = 立即
+     * @returns {Promise<void>}
+     */
+    function zoomTo(value, frames) {
+        const targetZoom = clamp(Number(value) || 1, 0.25, 8);
+        if (zoomResolve) {
+            const old = zoomResolve;
+            zoomResolve = null;
+            old();
+        }
+        if (!frames || frames <= 0) {
+            zoom = targetZoom;
+            zoomFrom = targetZoom;
+            zoomTarget = targetZoom;
+            zoomFrames = 0;
+            zoomStep = 0;
+            if (mode === 'follow' && target && typeof target.getPixelPosition === 'function') {
+                const { px, py } = target.getPixelPosition();
+                const { tx, ty } = desired(px, py);
+                x = tx;
+                y = ty;
+            } else {
+                clampView();
+            }
+            return Promise.resolve();
+        }
+        zoomFrom = zoom;
+        zoomTarget = targetZoom;
+        zoomFrames = Math.max(1, frames | 0);
+        zoomStep = 0;
+        return new Promise((resolve) => {
+            zoomResolve = resolve;
+        });
     }
 
     // ========== 工具 ==========
@@ -189,6 +282,8 @@
         follow: follow,
         panTo: panTo,
         stay: stay,
-        getMode: getMode
+        getMode: getMode,
+        getZoom: getZoom,
+        zoomTo: zoomTo
     };
 })();

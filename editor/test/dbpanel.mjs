@@ -334,8 +334,8 @@ check('职业测试条目已删除', careerItems6.length === cn0, careerItems6.l
 
 DBPanel.select('tileset');
 const tsForm6 = els.get('dbForm');
-check('图块组显示「-2（auto[1]）」与「-9（auto[8]）」', hasText(tsForm6, '-2（auto[1]）') && hasText(tsForm6, '-9（auto[8]）'));
-check('图块组标签注明 -9 恒为空', hasText(tsForm6, '-9 恒为空'));
+check('图块组显示「-2（auto[1]）」与「-8（auto[7]）」', hasText(tsForm6, '-2（auto[1]）') && hasText(tsForm6, '-8（auto[7]）'));
+check('图块组标签注明 auto[0] 为占位空位、-1 为空图块', hasText(tsForm6, 'auto[0] 是占位空位') && hasText(tsForm6, '空图块恒为 -1'));
 
 /* ---------------- 结果 ---------------- */
 

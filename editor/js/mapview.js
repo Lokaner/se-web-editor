@@ -35,7 +35,8 @@
         onPaint: null, // (cell, mode) => void
         onStrokeStart: null,
         onStrokeEnd: null,
-        onPhotoMove: null // (x, y) 逻辑坐标
+        onPhotoMove: null, // (x, y) 逻辑坐标
+        pickMode: null // (cell) => void，在地图上选点时占一次点击
     };
 
     let dragging = false;
@@ -72,6 +73,11 @@
     function setSelectedCell(cell) {
         S.selectedCell = cell ? { x: cell.x, y: cell.y } : null;
         redraw();
+    }
+
+    function setPickMode(fn) {
+        S.pickMode = typeof fn === 'function' ? fn : null;
+        if (S.canvas) S.canvas.style.cursor = S.pickMode ? 'crosshair' : '';
     }
 
     /* ---------------- 图片预览 ---------------- */
@@ -129,6 +135,8 @@
         S.tileset = tileset;
         S.selected = null;
         S.selectedCell = null;
+        S.pickMode = null;
+        if (S.canvas) S.canvas.style.cursor = '';
         if (window.EvSprite) EvSprite.prepare(map, redraw);
         fit();
     }
@@ -266,6 +274,7 @@
 
         S.canvas.addEventListener('mousedown', (e) => {
             const cell = screenToTile(e.clientX, e.clientY);
+            if (S.pickMode) return; // 等待在地图上点一个格子：不触发平移/绘制
 
             // ---- 图片预览模式 ----
             if (S.preview) {
@@ -390,6 +399,15 @@
 
         S.canvas.addEventListener('click', (e) => {
             if (!S.map) return;
+            if (S.pickMode) {
+                const cell = screenToTile(e.clientX, e.clientY);
+                if (!cell || !insideMap(cell)) return;
+                const fn = S.pickMode;
+                S.pickMode = null;
+                S.canvas.style.cursor = '';
+                fn(cell);
+                return;
+            }
             if (S.preview) return; // 预览模式下点画布不切换选中事件，避免预览被意外关掉
             const onEvents = S.layer === 'events';
             if (!onEvents && S.paintMode !== 'pan') return; // 绘制模式下不选格子
@@ -775,11 +793,11 @@
 
     /**
      * 画一格图块到 ctx2 的 (dx,dy)，尺寸 size（地图坐标系）
-     * 自动图块（-2…-9）按同层邻接实时合成
+     * 自动图块（-2…-8）按同层邻接实时合成
      */
     function drawTileCell(ctx2, m, ts, data, x, y, dx, dy, size) {
         const id = data[y * m.width + x];
-        if (id === -1 || id === -9) return; // -9 永远为空
+        if (id === -1) return;
 
         if (id < -1) {
             if (!window.SeAutoTile || !ts.autos) return;
@@ -857,6 +875,20 @@
         }
     }
 
+    /** 闪烁预览：显示峰值（进度 0），强度越弱峰值越低、后续衰减越快 */
+    function flashPixels(data, f) {
+        const strength = clamp(f.strength ?? 1, 1, 100);
+        const s = strength / 100;
+        const dr = clamp(f.r ?? 0, -100, 100) * 2.55 * s;
+        const dg = clamp(f.g ?? 0, -100, 100) * 2.55 * s;
+        const db = clamp(f.b ?? 0, -100, 100) * 2.55 * s;
+        for (let i = 0; i < data.length; i += 4) {
+            data[i] = clamp(Math.round(data[i] + dr), 0, 255);
+            data[i + 1] = clamp(Math.round(data[i + 1] + dg), 0, 255);
+            data[i + 2] = clamp(Math.round(data[i + 2] + db), 0, 255);
+        }
+    }
+
     function drawTintPreview(ctx, dpr, lay) {
         // 离屏按设备像素渲染（与图片预览同样清晰），但像素总量封顶，避免大屏逐像素卡顿
         let q = dpr > 0 ? dpr : 1;
@@ -881,11 +913,20 @@
 
         try {
             const img = octx.getImageData(0, 0, w, h);
-            tintPixels(img.data, S.preview);
+            if (S.preview.kind === 'flash') flashPixels(img.data, S.preview);
+            else tintPixels(img.data, S.preview);
             octx.putImageData(img, 0, 0);
         } catch (e) {
             console.warn('[MapView] 逐像素色调失败，退回叠加近似:', e.message);
-            applyTint(octx, { rx: 0, ry: 0, rw: w, rh: h }, S.preview);
+            const fb = S.preview.kind === 'flash'
+                ? {
+                    r: (S.preview.r ?? 0) * (clamp(S.preview.strength ?? 1, 1, 100) / 100),
+                    g: (S.preview.g ?? 0) * (clamp(S.preview.strength ?? 1, 1, 100) / 100),
+                    b: (S.preview.b ?? 0) * (clamp(S.preview.strength ?? 1, 1, 100) / 100),
+                    gray: 0
+                }
+                : S.preview;
+            applyTint(octx, { rx: 0, ry: 0, rw: w, rh: h }, fb);
         }
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -902,12 +943,16 @@
         const t = S.preview;
         ctx.fillStyle = 'rgba(255,255,255,0.9)';
         ctx.font = '11px system-ui, sans-serif';
-        ctx.fillText(`色调 R${t.r} G${t.g} B${t.b} · 灰度 ${t.gray}% · ${t.duration} 帧`, lay.rx, lay.ry - 6);
+        if (t.kind === 'flash') {
+            ctx.fillText(`闪烁 R${t.r} G${t.g} B${t.b} · 强度 ${t.strength} · ${t.duration} 帧（峰值）`, lay.rx, lay.ry - 6);
+        } else {
+            ctx.fillText(`色调 R${t.r} G${t.g} B${t.b} · 灰度 ${t.gray}% · ${t.duration} 帧`, lay.rx, lay.ry - 6);
+        }
     }
 
     function drawPreview(ctx, dpr) {
         const lay = layoutPreview();
-        if (S.preview.kind === 'tint') {
+        if (S.preview.kind === 'tint' || S.preview.kind === 'flash') {
             drawTintPreview(ctx, dpr, lay);
             return;
         }
@@ -1003,6 +1048,7 @@
         centerOn,
         selectEvent,
         setSelectedCell,
+        setPickMode,
         redraw,
         setPaintMode,
         getPaintMode,

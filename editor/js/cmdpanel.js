@@ -51,6 +51,7 @@
             case 'DialogModel': buildDialog(cmd); break;
             case 'VariableModel': buildVariable(cmd); break;
             case 'PictureModel': buildTint(cmd); break;
+            case 'JumpModel': buildJump(cmd); break;
             default: buildSchema(cmd); break;
         }
 
@@ -104,6 +105,42 @@
             { kind: opts.kind || 'image', roots: opts.roots || null, title: opts.title || '选择文件' }
         );
         return mk('span', { class: 'inline-input' }, [input, btn]);
+    }
+
+    /** 事件下拉：本事件(-1) / 主角(0) / 本地图全部事件 */
+    function eventOptions() {
+        const opts = [[-1, '本事件'], [0, '主角']];
+        const events = (ctx && ctx.getEvents && ctx.getEvents()) || [];
+        for (const e of events) {
+            if (!e || e.id === 0 || e.id === -1) continue;
+            opts.push([e.id, e.name || `事件 ${e.id}`]);
+        }
+        return opts;
+    }
+
+    function eventSelect(cur, onChange) {
+        const val = cur == null ? 0 : Number(cur);
+        const opts = eventOptions();
+        if (!opts.some(([id]) => Number(id) === val)) {
+            opts.push([val, val === -1 ? '本事件' : (val === 0 ? '主角' : `事件 ${val}（未找到）`)]);
+        }
+        return selectEl(opts, val, (v) => onChange(Number(v)));
+    }
+
+    /** 克隆模板下拉：从 data/stuffs.json 的模板里选 */
+    function templateSelect(cur, onChange) {
+        const list = (ctx && ctx.getStuffs && ctx.getStuffs()) || [];
+        const opts = list.map((t) => {
+            const id = t && (t.Id ?? t.id);
+            const name = t && (t.Name ?? t.name);
+            return [id, name ? `${name}（#${id}）` : `模板 ${id}`];
+        });
+        const val = cur == null ? 0 : Number(cur);
+        if (!opts.some(([id]) => Number(id) === val)) {
+            opts.unshift([val, `模板 ${val}（未找到）`]);
+        }
+        if (!opts.length) opts.push([0, '（data/stuffs.json 里没有模板）']);
+        return selectEl(opts, val, (v) => onChange(Number(v)));
     }
 
     /* ---------------- 图片 ---------------- */
@@ -244,11 +281,10 @@
         )));
 
         if (isTalk) {
-            form.appendChild(field('说话对象', selectEl(
-                [[0, '主角']].concat((ctx.getEvents() || []).map((e) => [e.id, e.name || `事件 ${e.id}`])),
-                cmd.targetID ?? 0,
-                (v) => { cmd.targetID = Number(v); touch(false); }
-            )));
+            form.appendChild(field('说话对象', eventSelect(cmd.targetID ?? 0, (v) => {
+                cmd.targetID = v;
+                touch(false);
+            })));
         } else {
             form.appendChild(field('显示位置', selectEl(
                 [[1, '顶部显示'], [2, '中部显示'], [3, '底部显示']],
@@ -363,13 +399,57 @@
         const p = ensureParm(cmd, 6);
         const form = $('cmdForm');
         const op = Number(p[0]) || 0;
-        const KNOWN = { 3: '色调', 4: '（模式 4）', 6: '（模式 6）' };
+        const KNOWN = { 1: '特写', 3: '色调', 4: '闪烁', 6: '（模式 6）' };
 
         form.appendChild(field('模式', numInput(p[0], (v) => {
             p[0] = v;
+            if (v === 1 && !(p[5] >= 0)) p[5] = 10;
+            if (v === 4 && !(p[4] >= 1)) p[4] = 100;
             touch(true);
             render(sel);
         }, { min: 0 })));
+
+        if (op === 1) {
+            const level = Number.isInteger(p[1]) ? p[1] : 0;
+            form.appendChild(mk('div', { class: 'group' }, [
+                mk('div', { class: 'group-title', text: '画面特写' }),
+                field('级别', selectEl([[0, '近'], [1, '中'], [2, '远']], Math.max(0, Math.min(2, level)), (v) => {
+                    p[1] = Number(v);
+                    touch(true);
+                })),
+                field('等待结束', check('', !!p[4], (v) => {
+                    p[4] = v ? 1 : 0;
+                    touch(true);
+                })),
+                field('时长(帧)', numInput(p[5] ?? 0, (v) => { p[5] = v; touch(true); }, { min: 0 }))
+            ]));
+            form.appendChild(mk('div', {
+                class: 'muted tiny',
+                text: '级别 0 近 / 1 中 / 2 远。原版倍数尚未实机确认，引擎暂按 2× / 1.5× / 1× 处理。'
+            }));
+            return;
+        }
+
+        if (op === 0) {
+            form.appendChild(mk('div', { class: 'group' }, [
+                mk('div', { class: 'group-title', text: '画面跟随' }),
+                field('目标', eventSelect(p[1] ?? 0, (v) => { p[1] = v; touch(true); })),
+                field('时间(帧)', numInput(p[2] ?? 0, (v) => { p[2] = v; touch(true); }, { min: 0 }))
+            ]));
+            return;
+        }
+
+        if (op === 2) {
+            form.appendChild(mk('div', { class: 'group' }, [
+                mk('div', { class: 'group-title', text: '画面切换' }),
+                field('目标', eventSelect(p[1] ?? 0, (v) => { p[1] = v; touch(true); })),
+                field('X', numInput(p[2] ?? 0, (v) => { p[2] = v; touch(true); }, { min: 0 })),
+                field('Y', numInput(p[3] ?? 0, (v) => { p[3] = v; touch(true); }, { min: 0 })),
+                field('时间(帧)', numInput(p[4] ?? 0, (v) => { p[4] = v; touch(true); }, { min: 0 })),
+                field('等待结束', check('', !!p[5], (v) => { p[5] = v ? 1 : 0; touch(true); }))
+            ]));
+            return;
+        }
 
         if (op === 3) {
             form.appendChild(mk('div', { class: 'group' }, [
@@ -388,6 +468,23 @@
             return;
         }
 
+        if (op === 4) {
+            form.appendChild(mk('div', { class: 'group' }, [
+                mk('div', { class: 'group-title', text: '画面闪烁' }),
+                field('R', numInput(p[1], (v) => { p[1] = v; touch(true); }, { min: -100, max: 100 })),
+                field('G', numInput(p[2], (v) => { p[2] = v; touch(true); }, { min: -100, max: 100 })),
+                field('B', numInput(p[3], (v) => { p[3] = v; touch(true); }, { min: -100, max: 100 })),
+                field('强度', numInput(p[4], (v) => { p[4] = v; touch(true); }, { min: 1, max: 100 })),
+                field('时长(帧)', numInput(p[5], (v) => { p[5] = v; touch(true); }, { min: 0 }))
+            ]));
+
+            form.appendChild(mk('div', {
+                class: 'muted tiny',
+                text: 'RGB 取 -100~100；强度 1~100，越弱衰减越快；时长为帧数。衰减曲线暂按口述实现，待实机确认。'
+            }));
+            return;
+        }
+
         form.appendChild(mk('div', { class: 'group' }, [
             mk('div', { class: 'group-title', text: `模式 ${op}${KNOWN[op] ? ' ' + KNOWN[op] : ''}：参数原样` }),
             field('参数 1', numInput(p[1], (v) => { p[1] = v; touch(true); })),
@@ -400,6 +497,141 @@
         form.appendChild(mk('div', {
             class: 'muted tiny',
             text: '这个模式（非 3）的语义还没确认，先按原参数显示；实测里模式 4 用到全部 5 个槽，模式 6 只用参数 1 和参数 3。'
+        }));
+    }
+
+    /* ---------------- 跳转 / 克隆模板 ---------------- */
+
+    function buildJump(cmd) {
+        const p = ensureParm(cmd, 6);
+        const form = $('cmdForm');
+        const mode = p[0] | 0;
+        const variable = (mode & 1) === 1;
+        const clone = mode >= 2;
+        const main = !clone && (p[1] | 0) === 0;
+        const redraw = () => { touch(true); render(sel); };
+
+        form.appendChild(field('模式', selectEl([
+            [0, '跳转·直接指定'], [1, '跳转·变量指定'],
+            [2, '克隆模板·直接指定'], [3, '克隆模板·变量指定']
+        ], mode >= 0 && mode < 4 ? mode : 0, (v) => {
+            p[0] = Number(v);
+            redraw();
+        })));
+        if (clone) {
+            const stuffs = (ctx && ctx.getStuffs && ctx.getStuffs()) || [];
+            if (stuffs.length) {
+                form.appendChild(field('模板对象', templateSelect(p[1] | 0, (v) => {
+                    p[1] = v;
+                    touch(true);
+                    redraw();
+                })));
+            } else {
+                form.appendChild(field('模板 ID', numInput(p[1] | 0, (v) => {
+                    p[1] = v;
+                    touch(true);
+                    redraw();
+                }, { min: 0 })));
+            }
+        } else {
+            form.appendChild(field('事件对象', eventSelect(p[1] | 0, (v) => {
+                p[1] = v;
+                touch(true);
+                redraw();
+            })));
+        }
+
+        const group = mk('div', { class: 'group' }, [
+            mk('div', { class: 'group-title', text: '坐标与地图' })
+        ]);
+        if (!variable) {
+            const posInput = numInput(p[2] | 0, (v) => {
+                p[2] = v;
+                touch(true);
+            }, { min: 0 });
+            const pickBtn = mk('button', { class: 'btn small', type: 'button', text: '指定' });
+            const curMap = ctx && ctx.getMapId ? ctx.getMapId() : null;
+            const maps = (ctx && ctx.getMaps) ? (ctx.getMaps() || []) : [];
+            const canPick = !!window.MapPicker && !!(ctx && ctx.loadMapPreview) && (main || curMap != null);
+            pickBtn.disabled = !canPick;
+            pickBtn.title = canPick
+                ? (main ? '打开小地图，可切换地图并点选格子作为目标位置' : '打开小地图，点选格子作为目标位置')
+                : '当前环境缺少地图选择器';
+            pickBtn.addEventListener('click', () => {
+                if (!canPick) return;
+                const targetMap = main ? (p[3] | 0) : curMap;
+                window.MapPicker.open({
+                    title: '选择跳转目的地',
+                    maps: main ? maps : [],
+                    showMapList: main,
+                    mapId: targetMap,
+                    fallbackMapId: curMap,
+                    currentPos: p[2] | 0,
+                    loadMap: (id) => ctx.loadMapPreview(id),
+                    onMapChange: main ? (id) => {
+                        p[3] = Number(id);
+                        if (mapIdInput) mapIdInput.value = String(p[3]);
+                        touch(true);
+                    } : null,
+                    onPick: (cell) => {
+                        if (!cell) return;
+                        if (cell.pos != null) {
+                            p[2] = cell.pos;
+                            posInput.value = String(p[2]);
+                        }
+                        if (main && cell.mapId != null && Number(cell.mapId) !== Number(p[3])) {
+                            p[3] = Number(cell.mapId);
+                            if (mapIdInput) mapIdInput.value = String(p[3]);
+                        }
+                        redraw();
+                    }
+                });
+            });
+            group.appendChild(field('目标位置（Pos）', [posInput, pickBtn]));
+            let mapIdInput = null;
+            if (main) {
+                mapIdInput = numInput(p[3] | 0, (v) => {
+                    p[3] = v;
+                    touch(true);
+                }, { min: 0 });
+                group.appendChild(field('地图 ID', mapIdInput));
+            }
+        } else {
+            const single = (p[4] | 0) === -1;
+            group.appendChild(field('坐标形式', selectEl([
+                [0, 'X / Y 变量'], [-1, '单坐标变量']
+            ], single ? -1 : 0, (v) => {
+                const n = Number(v);
+                if (n === -1) p[4] = -1;
+                else if ((p[4] | 0) === -1) p[4] = 0;
+                redraw();
+            })));
+            if (single) {
+                group.appendChild(field('目标位置变量', varSelect(p[2] | 0, (v) => {
+                    p[2] = v;
+                    touch(true);
+                })));
+            } else {
+                group.appendChild(field('X 变量', varSelect(p[2] | 0, (v) => {
+                    p[2] = v;
+                    touch(true);
+                })));
+                group.appendChild(field('Y 变量', varSelect(p[4] | 0, (v) => {
+                    p[4] = v;
+                    touch(true);
+                })));
+            }
+            if (main) {
+                group.appendChild(field('地图变量（值是地图 ID）', varSelect(p[3] | 0, (v) => {
+                    p[3] = v;
+                    touch(true);
+                })));
+            }
+        }
+        form.appendChild(group);
+        form.appendChild(mk('div', {
+            class: 'muted tiny',
+            text: '直接模式：坐标为一个格子编号 Pos；变量模式：X/Y 读两个变量，或选「单坐标变量」把 pos[4] 设为 -1。'
         }));
     }
 
@@ -471,6 +703,8 @@
             }
             case 'var':
                 return varSelect(cur, set);
+            case 'event':
+                return eventSelect(cur == null ? 0 : cur, set);
             case 'path': {
                 const input = textInput(cur == null ? '' : cur, set, '文件名，例如 对话背景.png');
                 const kind = /\.(ogg|mp3|wav|m4a|aac)$/i.test(String(cur || '')) ? 'audio' : 'image';

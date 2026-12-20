@@ -117,7 +117,7 @@ serialize(doc, model):
 | `TileID` 存在于 `tilesets.json` | error |
 | 事件 `Id` 唯一 / 页数 ≥ 1 | error |
 | 指令 `layer` 不超过父层+1，块有闭合 | error |
-| 负数图块 id < -9，或 auto 槽位为空 | warn |
+| 负数图块 id < -8，或 auto 槽位为空 | warn |
 | 未知指令类型 / 未知字段 | warn（保留 opaque） |
 
 错误码示例：`E_MD_LENGTH`、`E_EVENT_POS`、`E_UNCLOSED_BLOCK`、`W_UNKNOWN_TOPIC`。

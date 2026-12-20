@@ -239,6 +239,31 @@
     }
 
     /**
+     * 用文本更新内存虚拟文件（编辑器保存后同步给试玩/跳转使用）
+     * 会同时清掉该路径的 json/text 缓存，避免读到保存前的旧内容。
+     * @param {string} path
+     * @param {string} text
+     * @param {string} [type]
+     */
+    function putText(path, text, type) {
+        const normalized = path.replace(/^\.?\//, '');
+        const mime = type || 'text/plain';
+        let obj;
+        if (typeof File === 'function') {
+            obj = new File([text], normalized.split('/').pop() || 'file', { type: mime });
+        } else if (typeof Blob === 'function') {
+            obj = new Blob([text], { type: mime });
+        } else {
+            obj = { text: () => Promise.resolve(String(text)) };
+        }
+        fileMap.set(normalized, obj);
+        cache.delete('json:' + path);
+        cache.delete('json:' + normalized);
+        cache.delete('text:' + path);
+        cache.delete('text:' + normalized);
+    }
+
+    /**
      * 列出某目录下所有文件路径
      * @param {string} prefix 如 "data/"
      * @returns {string[]}
@@ -294,6 +319,7 @@
         loadImage: loadImage,
         loadAudio: loadAudio,
         exists: exists,
+        putText: putText,
         listFiles: listFiles,
 
         // 只读状态

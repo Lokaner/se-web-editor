@@ -742,6 +742,19 @@ checks.push(['选项分支菜单：编辑按钮禁用',
 EventPanel.openCmdMenu(0, $('cmdList').children[0]);
 checks.push(['选项头菜单：编辑按钮可用', !menuEl().children[2].disabled]);
 
+// 行菜单贴底翻转：下方放不下时向上弹，保证不被视口底边截断
+{
+    const lowRow = $('cmdList').children[1];
+    lowRow.getBoundingClientRect = () => ({ left: 100, top: 560, bottom: 590 });
+    window.innerHeight = 600;
+    menuEl().getBoundingClientRect = () => ({ height: 110 });
+    EventPanel.openCmdMenu(1, lowRow);
+    checks.push(['行菜单：贴近底部时向上翻转', menuEl().style.top === '448px']);
+    delete lowRow.getBoundingClientRect;
+    delete menuEl().getBoundingClientRect;
+    delete window.innerHeight;
+}
+
 // 折叠选项块：所有分支、分支体和结束标记一起收起
 const optFoldBtn = $('cmdList').children[0].children.find((c) => c.textContent === '▾');
 optFoldBtn._h.click();

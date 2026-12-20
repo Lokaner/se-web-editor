@@ -9,12 +9,12 @@
  *   LoopModel      循环执行块内指令；用「更多 → 跳出循环」退出（另有安全上限防死循环）
  *   DialogModel / PhotoModel / PictureModel / AudioModel  交给 window.SeCommandHandlers
  *   AddModel       空行（无操作）
- *   MoreModel      0 等待 / 1 公共事件 / 3 事件中断 / 4 输入数值 / 6 输入点击 / 7 跳出循环
- *   JumpModel      跳转位置（主角）：Pos = y*宽+x，可跨图；克隆模板未做
+ *   MoreModel      0 等待 / 1 公共事件 / 3 事件中断 / 4 输入数值 / 5 暂态代理 / 6 输入点击 / 7 跳出循环
+ *   JumpModel      跳转（0/1 直接/变量）与克隆模板（2/3 直接/变量）；地图与坐标槽位见 doJump
  *
  * 未实现（语义不明，遇到只记一次日志并跳过）：
  *   JumpItemModel / MoveModel / MoveItemModel / SysEveModel / AttrModel
- *   MoreModel 模式 2（动画）/ 5（暂态代理）；PictureModel 的特写/闪烁/震动/天气
+ *   MoreModel 模式 2（动画）；PictureModel 的震动/天气
  *
  * 暴露：window.SeInterpreter = { init, run, reset, bindCanvas, getVars, getSwitches, getVar, setVar }
  */
@@ -35,8 +35,11 @@
 
     let commonEvents = [];       // 公共事件表（commonevent.json 的 CommonevList）
     let commonDepth = 0;         // 公共事件嵌套层数（防互相调用）
+    let stuffs = [];             // 模板事件表（stuffs.json 的 stuffs）
     let jumpBusy = false;        // 跳转换图中
     let runDepth = 0;            // 正在执行的事件层数（并行也算）
+    let commonAutorunBusy = false; // 自动执行公共事件（execute=1）激活中，用于锁住玩家
+    const commonParallelState = new Map(); // 并行公共事件（execute=2）id -> { busy, cooldown }
 
     // 最近执行过的指令（调试面板用），最多保留 80 条
     const MAX_TRACE = 80;
@@ -71,20 +74,32 @@
     let playerMoveDepth = 0;
     let playerMoveLocked = false;
 
+    function resetCommonState() {
+        commonAutorunBusy = false;
+        commonParallelState.clear();
+    }
+
     function setCommonEvents(list) {
         commonEvents = Array.isArray(list) ? list : [];
+        resetCommonState();
+    }
+
+    function setStuffs(list) {
+        stuffs = Array.isArray(list) ? list : [];
     }
 
     function init(system) {
         vars = (system && system.Variables ? system.Variables : []).map((v) => Number(v) || 0);
         switches = (system && system.Switches ? system.Switches : []).map((v) => (v ? 1 : 0));
         steps = 0;
+        resetCommonState();
     }
 
     function reset() {
         steps = 0;
         commonDepth = 0;
         jumpBusy = false;
+        resetCommonState();
         token++;
         if (pendingClick) {
             const p = pendingClick;
@@ -123,6 +138,68 @@
         if (warned.has(type)) return;
         warned.add(type);
         console.warn(`[SeInterpreter] 暂不支持 ${type}，已跳过`);
+    }
+
+    /* ---------------- 公共事件触发（commonevent.json 的 execute） ---------------- */
+
+    /** 公共事件是否满足触发条件：有指令，且 triggerSwitch 未设或对应开关为开 */
+    function commonTriggerReady(ce) {
+        const list = ce && ce.commandList;
+        if (!Array.isArray(list) || !list.length) return false;
+        const sw = Number(ce.triggerSwitch);
+        if (sw >= 0 && getSwitch(sw) !== 1) return false;
+        return true;
+    }
+
+    /** 有自动执行公共事件处于激活状态（含两次循环之间的空档）。SeEvent/SePlayer 用它锁住玩家 */
+    function hasAutorunBusy() {
+        return commonAutorunBusy;
+    }
+
+    /**
+     * 每帧由 SeEvent.update 调用：
+     *   execute=1 自动执行：条件满足期间循环执行、阻塞玩家（同一时刻只跑一条，与地图自动事件同构）
+     *   execute=2 并行处理：条件满足期间循环执行、不阻塞玩家（每条各自 busy / 冷却一帧）
+     * triggerSwitch = -1（或缺省）表示没有开关条件。
+     */
+    function updateCommonEvents() {
+        if (!commonEvents.length) { resetCommonState(); return; }
+        if (!window.SeCommand) return;
+
+        // 自动执行：找出第一条满足条件的
+        let auto = null;
+        for (const ce of commonEvents) {
+            if (ce && ce.execute === 1 && commonTriggerReady(ce)) { auto = ce; break; }
+        }
+        commonAutorunBusy = !!auto;
+        if (auto && !SeCommand.isRunning()) {
+            const list = auto.commandList || [];
+            Promise.resolve(SeCommand.run(list, { commonId: auto.id | 0 }))
+                .catch(() => { /* SeCommand 已记录错误 */ });
+        }
+
+        // 并行处理：条件不满足就清状态，满足则像地图并行事件一样循环（跑完歇一帧）
+        for (const ce of commonEvents) {
+            if (!ce) continue;
+            const key = ce.id | 0;
+            if (ce.execute !== 2 || !commonTriggerReady(ce)) {
+                commonParallelState.delete(key);
+                continue;
+            }
+            let st = commonParallelState.get(key);
+            if (!st) {
+                st = { busy: false, cooldown: 0 };
+                commonParallelState.set(key, st);
+            }
+            if (st.busy) continue;
+            if (st.cooldown > 0) { st.cooldown--; continue; }
+            st.busy = true;
+            Promise.resolve(SeCommand.run(ce.commandList || [], { commonId: key }, { blocking: false }))
+                .finally(() => {
+                    st.busy = false;
+                    st.cooldown = 1;
+                });
+        }
     }
 
     /* ---------------- 变量指令 ---------------- */
@@ -383,7 +460,21 @@
     /** 换图并移动主角（跳转用）。调用方保证 Map/Event/Renderer 已加载 */
     async function loadMapForJump(mapId) {
         if (!window.SeMap || !window.SeTileset) return false;
-        await SeTileset.load('data/tilesets.json');
+        // 编辑器试玩：优先用编辑器内存里的地图（含未保存的第 2/3 层等改动），
+        // 避免跳到别的图再跳回来时读到磁盘旧文件、把未保存图层丢掉。
+        const mem = window.EditorBridge && typeof window.EditorBridge.getMapForPlay === 'function'
+            ? window.EditorBridge.getMapForPlay(mapId)
+            : null;
+        if (mem) {
+            SeMap.loadData(mem);
+            if (window.SeEvent) await SeEvent.load(SeMap.getEvents());
+            if (window.SeRenderer) await SeRenderer.loadAssets();
+            return true;
+        }
+        // 图块组已经加载过就不再重复读 JSON/解码/预载图片，减少换图卡顿
+        if (!(typeof SeTileset.isLoaded === 'function' && SeTileset.isLoaded())) {
+            await SeTileset.load('data/tilesets.json');
+        }
         await SeMap.load(mapId);
         if (window.SeEvent) await SeEvent.load(SeMap.getEvents());
         if (window.SeRenderer) await SeRenderer.loadAssets();
@@ -391,27 +482,71 @@
     }
 
     /**
-     * JumpModel：跳转位置
-     * parm[0] 0 跳转位置 / 1 克隆模板（未实现）
-     * parm[1] 地图 ID（0 表示当前地图）
-     * parm[2] 目标格 Pos = y × 宽度 + x
+     * JumpModel：parm[0] 0/1 跳转（直接/变量），2/3 克隆模板（直接/变量）
+     * parm[1] 事件 id（0 为主角；克隆时为模板 id）；直接模式 parm[2] 是单坐标，
+     * 变量模式 parm[2]/parm[4] 是 x/y 变量，parm[4] === -1 时 parm[2] 为单坐标变量；
+     * parm[3] 是地图 id（变量模式为地图变量号；事件跨图不允许）。
      */
     async function doJump(parm, ctx) {
         const p = parm || [];
         const mode = p[0] | 0;
-        if (mode === 1) {
-            warnOnce('JumpModel(克隆模板)');
+        const variableMode = (mode & 1) === 1;
+        const clone = mode >= 2;
+        let targetId = p[1] | 0;
+        if (!clone && targetId === -1) {
+            const self = getSelfEvent(ctx);
+            if (!self) { warnOnce('JumpModel(本事件不存在)'); return; }
+            targetId = self.id | 0;
+        }
+        if (!window.SeMap) return;
+
+        // 克隆模板：在目标位置生成模板事件（当前地图；p3 不用于跨图）
+        if (clone) {
+            if (!window.SeEvent || typeof SeEvent.addTemplateEvent !== 'function') {
+                warnOnce('JumpModel(克隆模板)');
+                return;
+            }
+            const width = SeMap.getWidth();
+            const coords = resolveJumpCoords(p, variableMode, width);
+            if (!coords) return;
+            let list = stuffs;
+            if (!list.length && window.SeLoader && typeof SeLoader.loadJSON === 'function') {
+                try {
+                    const st = await SeLoader.loadJSON('data/stuffs.json');
+                    setStuffs(st && st.stuffs);
+                    list = stuffs;
+                } catch (e) {
+                    warnOnce('JumpModel(stuffs.json)');
+                }
+            }
+            const tpl = list.find((t) => (t && (t.Id ?? t.id)) === targetId);
+            if (!tpl) {
+                warnOnce('JumpModel(模板不存在 ' + targetId + ')');
+                return;
+            }
+            await SeEvent.addTemplateEvent(tpl, coords.x, coords.y);
             return;
         }
-        if (!window.SeMap || !window.SePlayer) return;
 
+        if (!window.SePlayer) return;
         const curMap = SeMap.getMapId();
-        const mapId = (p[1] | 0) || curMap;
-        const pos = p[2] | 0;
+        const mapId = variableMode ? getVar(p[3] | 0) : (p[3] | 0);
+
+        // 事件跳转只能在当前地图；主角可跨图
+        if (targetId > 0) {
+            if (!window.SeEvent || typeof SeEvent.getById !== 'function') return;
+            const ev = SeEvent.getById(targetId);
+            if (!ev) { warnOnce('JumpModel(事件不存在 ' + targetId + ')'); return; }
+            if (mapId !== curMap) { warnOnce('JumpModel(事件不能跨图)'); return; }
+            const coords = resolveJumpCoords(p, variableMode, SeMap.getWidth());
+            if (!coords) return;
+            SeEvent.setPosition(ev, coords.x, coords.y);
+            return;
+        }
 
         let width = SeMap.getWidth();
         if (mapId !== curMap) {
-            // 目标地图宽度要先读一次，才能把 Pos 拆成 x / y
+            // 目标地图宽度要先读一次，才能把单坐标拆成 x / y
             try {
                 const raw = await SeLoader.loadJSON('data/map' + mapId + '.json');
                 width = raw.Width || width;
@@ -421,16 +556,17 @@
             }
         }
 
+        const coords = resolveJumpCoords(p, variableMode, width);
+        if (!coords) return;
         if (jumpBusy) return;
+        // 传送前清掉输入状态：传送时没有新操作，落地后不继承原来的行走/按住方向
+        if (window.SeInput && typeof SeInput.reset === 'function') SeInput.reset();
         jumpBusy = true;
         try {
             if (mapId !== curMap) {
                 if (!(await loadMapForJump(mapId))) return;
             }
-            const w = SeMap.getWidth() || width;
-            const x = pos % w;
-            const y = Math.floor(pos / w);
-            SePlayer.setPosition(x, y, 'down');
+            SePlayer.setPosition(coords.x, coords.y, 'down');
             if (window.SeCamera) {
                 SeCamera.setTarget(SePlayer);
                 SeCamera.setSmoothness(0);
@@ -441,13 +577,65 @@
         }
     }
 
+    function resolveJumpCoords(p, variableMode, width) {
+        if (!width) return null;
+        if (!variableMode) {
+            const pos = p[2] | 0;
+            return { x: pos % width, y: Math.floor(pos / width) };
+        }
+        if ((p[4] | 0) === -1) {
+            const pos = getVar(p[2] | 0);
+            return { x: ((pos % width) + width) % width, y: Math.floor(pos / width) };
+        }
+        return { x: getVar(p[2] | 0), y: getVar(p[4] | 0) };
+    }
+
 
 
     /* ---------------- 移动指令（MoveModel） ---------------- */
 
     /** 当前「本事件」：默认 ctx.event，暂态代理后可换成 ctx.selfEvent */
     function getSelfEvent(ctx) {
-        return (ctx && ctx.selfEvent) || (ctx && ctx.event) || null;
+        const self = ctx && ctx.selfEvent;
+        if (self && typeof self === 'object') return self;
+        if (self != null && window.SeEvent && typeof SeEvent.getById === 'function') {
+            const ev = SeEvent.getById(self);
+            if (ev) return ev;
+        }
+        return (ctx && ctx.event) || null;
+    }
+
+    /**
+     * MoreModel 模式 5：暂态代理
+     * parm[1] = 事件 id（或变量编号）；parm[2] = 取值方式 0 常量 / 1 变量 / 2 原 id
+     * 把后续「本事件」指向代理目标；后续 targetID=-1 与独立开关都作用于目标事件。
+     */
+    function setTransientProxy(parm, ctx) {
+        if (!ctx || !parm) return;
+        const how = parm[2] | 0;
+        if (how === 2) {
+            ctx.selfEvent = ctx.event || null;
+            return;
+        }
+        let id;
+        if (how === 1) id = getVar(parm[1] | 0);
+        else if (how === 0) {
+            if ((parm[1] | 0) === -1) {
+                ctx.selfEvent = ctx.event || null;
+                return;
+            }
+            id = parm[1] | 0;
+        }
+        else {
+            warnOnce('MoreModel(暂态代理 取值方式 ' + how + ')');
+            return;
+        }
+        const ev = (window.SeEvent && typeof SeEvent.getById === 'function') ? SeEvent.getById(id) : null;
+        if (!ev) {
+            warnOnce('MoreModel(暂态代理目标事件 ' + id + ' 不存在)');
+            return;
+        }
+        ctx.selfEvent = ev;
     }
 
     /**
@@ -828,6 +1016,9 @@
                         // 输入数值
                         const v = await readNumber();
                         setVar(p[1] | 0, v);
+                    } else if (mode === 5) {
+                        // 暂态代理：后续「本事件」指向目标事件
+                        setTransientProxy(p, ctx);
                     } else if (mode === 6) {
                         // 触控输入：卡住直到点地图，把格子绝对坐标写进变量 p[1]
                         const idx = p[1] | 0;
@@ -899,6 +1090,9 @@
         bindCanvas,
         isBusy,
         setCommonEvents,
+        updateCommonEvents,
+        hasAutorunBusy,
+        setStuffs,
         getVars,
         getSwitches,
         getVar,

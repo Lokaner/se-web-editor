@@ -212,22 +212,21 @@
 
     // ========== 加载 ==========
 
-    async function loadImage(path) {
-        if (!path) return null;
+    function loadImage(path) {
+        if (!path) return Promise.resolve(null);
         if (imageCache.has(path)) return imageCache.get(path);
-        let entry = null;
-        try {
-            const image = await SeLoader.loadImage(PATH_CHARACTER + path);
-            entry = {
-                image,
-                frameW: Math.floor(image.width / 4),
-                frameH: Math.floor(image.height / 4),
-            };
-        } catch (e) {
+        // 缓存 Promise（而不是只缓存加载完成的结果）：同一张行走图被多个事件/多页
+        // 同时引用时只加载一次，也减少换图时的串行等待。
+        const p = SeLoader.loadImage(PATH_CHARACTER + path).then((image) => ({
+            image,
+            frameW: Math.floor(image.width / 4),
+            frameH: Math.floor(image.height / 4),
+        }), (e) => {
             console.warn(`[SeEvent] 行走图加载失败: ${path}`);
-        }
-        imageCache.set(path, entry);
-        return entry;
+            return null;
+        });
+        imageCache.set(path, p);
+        return p;
     }
 
     /**
@@ -246,61 +245,79 @@
         const mapWidth = SeMap.getWidth();
         const mapId = (typeof SeMap.getMapId === 'function') ? SeMap.getMapId() : 0;
 
-        for (const raw of eventList) {
+        const built = await Promise.all(eventList.map(async (raw) => {
             const pages = raw.PageList || [];
-            if (!pages.length) continue;
-
+            if (!pages.length) return null;
             const x = raw.Pos % mapWidth;
             const y = Math.floor(raw.Pos / mapWidth);
-            const iswKey = mapId + ':' + raw.Id;
-            const savedIsw = iswitchStore.get(iswKey);
-
-            // 载入所有页的行走图（缓存同一路径）
-            const images = [];
-            for (const pg of pages) {
-                images.push(pg.HeadPath ? await loadImage(pg.HeadPath) : null);
-            }
-
-            const ev = {
-                id: raw.Id,
-                name: raw.Name,
-                x,
-                y,
-                pos: raw.Pos,
-                pages,
-                images,
-                pageIndex: -1,
-                page: null,
-                image: null,
-                frameW: TILE_SIZE,
-                frameH: TILE_SIZE,
-                headIndex: 0,
-                row: 0,
-                col: 0,
-                animFrame: 0,
-                animTimer: 0,
-                parallelBusy: false,
-                parallelCooldown: 0,
-                autorunBusy: false,
-                contactBusy: false,
-                contactCell: null,
-                iswKey,
-                iswitch: savedIsw ? savedIsw.slice() : [0, 0, 0, 0],
-                dir: 'down',
-                moving: false,
-                moveProgress: 0,
-                fromX: x, fromY: y, toX: x, toY: y,
-                walkAnimating: false,
-                moveSpeed: 3,
-                moveFrequency: null,
-                jumpActive: false,
-            };
-            // 初始页：从最后一页往前找
-            applyPage(ev, pickPage(ev), true);
-            events.push(ev);
-        }
+            return buildRuntimeEvent(raw, x, y, mapId, mapWidth);
+        }));
+        events = built.filter(Boolean);
 
         console.log(`[SeEvent] 已加载 ${events.length} 个事件`);
+    }
+
+    /** 把一条原始事件（地图事件或模板）装配成运行期事件 */
+    async function buildRuntimeEvent(raw, x, y, mapId, mapWidth) {
+        const pages = (raw.PageList || []).map((pg) => JSON.parse(JSON.stringify(pg)));
+        const iswKey = mapId + ':' + raw.Id;
+        const savedIsw = iswitchStore.get(iswKey);
+
+        // 载入所有页的行走图（缓存同一路径）
+        const images = await Promise.all(pages.map((pg) => (pg.HeadPath ? loadImage(pg.HeadPath) : null)));
+
+        const ev = {
+            id: raw.Id,
+            name: raw.Name,
+            x,
+            y,
+            pos: y * mapWidth + x,
+            pages,
+            images,
+            pageIndex: -1,
+            page: null,
+            image: null,
+            frameW: TILE_SIZE,
+            frameH: TILE_SIZE,
+            headIndex: 0,
+            row: 0,
+            col: 0,
+            animFrame: 0,
+            animTimer: 0,
+            parallelBusy: false,
+            parallelCooldown: 0,
+            autorunBusy: false,
+            contactBusy: false,
+            contactCell: null,
+            iswKey,
+            iswitch: savedIsw ? savedIsw.slice() : [0, 0, 0, 0],
+            dir: 'down',
+            moving: false,
+            moveProgress: 0,
+            fromX: x, fromY: y, toX: x, toY: y,
+            walkAnimating: false,
+            moveSpeed: 3,
+            moveFrequency: null,
+            jumpActive: false,
+        };
+        // 初始页：从最后一页往前找
+        applyPage(ev, pickPage(ev), true);
+        return ev;
+    }
+
+    /** 克隆模板：用 stuffs 模板生成一个运行期事件（新 id，位置 x/y） */
+    async function addTemplateEvent(template, x, y) {
+        if (!template) return null;
+        const mapWidth = SeMap.getWidth();
+        const mapId = (typeof SeMap.getMapId === 'function') ? SeMap.getMapId() : 0;
+        let nextId = 0;
+        for (const ev of events) if (ev.id >= nextId) nextId = ev.id + 1;
+        const raw = JSON.parse(JSON.stringify(template));
+        raw.Id = nextId;
+        raw.Pos = y * mapWidth + x;
+        const ev = await buildRuntimeEvent(raw, x, y, mapId, mapWidth);
+        events.push(ev);
+        return ev;
     }
 
     // ========== 动画更新 ==========
@@ -450,7 +467,7 @@
     /** 交互（Execute=0）：按 A，面前 pass=0 或脚下 pass=1 */
     function triggerInteractive() {
         if (!window.SeCommand || !window.SePlayer) return;
-        if (SeCommand.isRunning() || SePlayer.isMoving()) return;
+        if (SeCommand.isRunning() || commonAutorunBusy() || SePlayer.isMoving()) return;
         if (!SeInput.isPressed('A')) return;
 
         const pos = SePlayer.getPosition();
@@ -479,17 +496,33 @@
     /** 接触（Execute=1）：玩家走到事件格，或顶着面前的事件走不动 */
     function triggerContact() {
         if (!window.SeCommand || !window.SePlayer) return;
-        if (SeCommand.isRunning() || SePlayer.isMoving()) return;
+        if (SeCommand.isRunning() || commonAutorunBusy()) return;
+
+        const walkedInto = typeof SePlayer.consumeWalkArrival === 'function'
+            ? SePlayer.consumeWalkArrival()
+            : null;
+        if (SePlayer.isMoving() && !walkedInto) return;
 
         const pos = SePlayer.getPosition();
         const dir = SePlayer.getDirection();
         const vec = DIR_VEC[dir];
 
-        const onMe = getByPosition(pos.x, pos.y);
-        const front = getByPosition(pos.x + vec.dx, pos.y + vec.dy);
+        // 只有普通行走“走进”事件格才触发 onMe；传送 / 跳跃落到事件格、从事件格走出去都不触发。
+        const onMe = walkedInto && walkedInto.x === pos.x && walkedInto.y === pos.y
+            ? getByPosition(pos.x, pos.y)
+            : null;
+        const front = SePlayer.isMoving()
+            ? null
+            : getByPosition(pos.x + vec.dx, pos.y + vec.dy);
+        const heldDir = window.SeInput && typeof SeInput.getDirection === 'function'
+            ? SeInput.getDirection()
+            : null;
 
         for (const ev of [onMe, front]) {
             if (!ev || ev.execute !== 1 || ev.pageIndex < 0 || ev.contactBusy) continue;
+            // 面前的事件只有正在往它面前走/顶着它走时才触发；只站着面向它不算接触，
+            // 否则传送落在门前会被下一帧立刻触发回来，形成地图间循环鬼畜。
+            if (ev === front && !(heldDir === dir && front.pass === 0)) continue;
             const key = ev.x + ',' + ev.y;
             if (ev.contactCell === key) continue;   // 同一个格只触发一次
             ev.contactCell = key;
@@ -514,13 +547,14 @@
     /** 自动（Execute=4）：循环执行、阻塞玩家 */
     function triggerAutorun() {
         if (!window.SeCommand) return;
+        const commonBusy = commonAutorunBusy();
         for (const ev of events) {
             const isAuto = ev.execute === 4 && ev.pageIndex >= 0
                 && ev.commandList && ev.commandList.length;
             // 自动页被切走 / 没有页 / 指令空：解除自动状态
             if (!isAuto) { ev.autorunBusy = false; continue; }
             // 这一轮还在跑（或别的阻塞事件在跑）：等下一帧
-            if (SeCommand.isRunning()) continue;
+            if (SeCommand.isRunning() || commonBusy) continue;
             if (ev.autorunBusy && SeCommand.isRunning()) continue;
             ev.autorunBusy = true;
             // autorunBusy 故意跨轮保持：自动事件是循环执行，若每轮结束就清掉，
@@ -558,6 +592,11 @@
 
         advanceMovement();
         updateAnimations();
+
+        // 公共事件触发（自动执行 / 并行处理），先于地图事件，自动公共事件优先占住阻塞执行槽
+        if (window.SeInterpreter && typeof SeInterpreter.updateCommonEvents === 'function') {
+            SeInterpreter.updateCommonEvents();
+        }
 
         triggerParallel();
         triggerAutorun();
@@ -608,9 +647,15 @@
         return events.find(e => e.x === x && e.y === y) || null;
     }
 
-    /** 有自动事件正在跑（含两次循环之间的空档）。SePlayer 用它锁住玩家 */
+    /** 有自动公共事件正在跑（execute=1） */
+    function commonAutorunBusy() {
+        return !!(window.SeInterpreter && typeof SeInterpreter.hasAutorunBusy === 'function'
+            && SeInterpreter.hasAutorunBusy());
+    }
+
+    /** 有自动事件正在跑（含自动公共事件与两次循环之间的空档）。SePlayer 用它锁住玩家 */
     function hasAutorunBusy() {
-        return events.some(e => e.autorunBusy);
+        return events.some(e => e.autorunBusy) || commonAutorunBusy();
     }
 
     /** 调试面板用：有页或正在跑的事件摘要（不含指令内容） */
@@ -637,6 +682,7 @@
         getByPosition,
         getDebug,
         hasAutorunBusy,
+        addTemplateEvent,
         refreshPages,
         onFlagsChanged,
         pickPage,

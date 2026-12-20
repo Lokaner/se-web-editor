@@ -23,7 +23,7 @@
         fields: [
             { key: 'content', label: '文本', kind: 'textarea' },
             { key: 'place', label: '位置', kind: 'select', options: [[0, '自定义'], [1, '顶部'], [2, '中部'], [3, '底部']] },
-            { key: 'targetID', label: '说话人', kind: 'num', min: -1 },
+            { key: 'targetID', label: '说话人', kind: 'event' },
             { key: 'showBg', label: '显示背景', kind: 'bool' },
             { key: 'speed', label: '文字速度', kind: 'num', min: 0 }
         ],
@@ -56,8 +56,25 @@
         make: () => ({ parm: [3, -100, -100, -100, 0, 10] }),
         summary: (c) => {
             const p = c.parm || [];
+            const op = p[0] ?? 0;
+            if (op === 1) {
+                return '特写 ' + (['近', '中', '远'][p[1] | 0] || '近')
+                    + (p[4] ? '（等待）' : '') + ' ' + (p[5] ?? 0) + '帧';
+            }
+            if (op === 4) {
+                return 'R' + (p[1] ?? 0) + ' G' + (p[2] ?? 0) + ' B' + (p[3] ?? 0)
+                    + ' 强度' + (p[4] ?? 0) + ' ' + (p[5] ?? 0) + '帧';
+            }
+            if (op === 0) {
+                const who = (p[1] | 0) === -1 ? '本事件' : ((p[1] | 0) === 0 ? '主角' : '事件' + (p[1] | 0));
+                return '跟随 ' + who + ' ' + (p[2] ?? 0) + '帧';
+            }
+            if (op === 2) {
+                const who = (p[1] | 0) === -1 ? '本事件' : ((p[1] | 0) === 0 ? '主角' : '事件' + (p[1] | 0));
+                return '切换 ' + who + ' ' + (p[2] ?? 0) + ',' + (p[3] ?? 0) + ' ' + (p[4] ?? 0) + '帧';
+            }
             const body = 'R' + (p[1] ?? 0) + ' G' + (p[2] ?? 0) + ' B' + (p[3] ?? 0) + ' 灰' + (p[4] ?? 0) + '%';
-            return (p[0] ?? 0) === 3 ? body : '[' + (p[0] ?? 0) + '] ' + body;
+            return op === 3 ? body : '[' + op + '] ' + body;
         }
     });
 
@@ -148,9 +165,43 @@
 
     def({
         type: 'JumpModel', cn: '跳转', group: '流程',
-        fields: [{ p: 2, label: '目标位置', kind: 'num', min: 0 }],
+        fields: (c) => {
+            const p = (c && c.parm) || [];
+            const mode = p[0] | 0;
+            const variable = (mode & 1) === 1;
+            const clone = mode >= 2;
+            const main = !clone && (p[1] | 0) === 0;
+            const out = [
+                { p: 0, label: '模式', kind: 'select', options: [[0, '跳转·直接'], [1, '跳转·变量'], [2, '克隆模板·直接'], [3, '克隆模板·变量']] },
+                { p: 1, label: clone ? '模板 ID' : '事件对象', kind: clone ? 'num' : 'event' }
+            ];
+            if (!variable) {
+                out.push({ p: 2, label: '目标位置', kind: 'num', min: 0 });
+                if (main) out.push({ p: 3, label: '地图 ID', kind: 'num', min: 0 });
+            } else {
+                const single = (p[4] | 0) === -1;
+                out.push({ p: 2, label: single ? '目标位置变量' : 'X 变量', kind: 'var' });
+                if (!single) out.push({ p: 4, label: 'Y 变量', kind: 'var' });
+                if (main) out.push({ p: 3, label: '地图变量', kind: 'var' });
+            }
+            return out;
+        },
         make: () => ({ parm: PARM.slice() }),
-        summary: (c) => '#' + ((c.parm || [])[2] ?? 0)
+        summary: (c) => {
+            const p = (c && c.parm) || [];
+            const mode = p[0] | 0;
+            const variable = (mode & 1) === 1;
+            const clone = mode >= 2;
+            const id = p[1] | 0;
+            const main = !clone && id === 0;
+            const who = clone ? '克隆模板' + id : (id ? '事件' + id : '主角');
+            let where;
+            if (!variable) where = '#' + (p[2] ?? 0);
+            else if ((p[4] | 0) === -1) where = '单坐标变量' + (p[2] ?? 0);
+            else where = '变量' + (p[2] ?? 0) + ',' + (p[4] ?? 0);
+            if (main) where += ' · ' + (variable ? '地图变量' + (p[3] ?? 0) : '地图' + (p[3] ?? 0));
+            return who + ' → ' + where;
+        }
     });
 
     def({
@@ -166,7 +217,7 @@
     def({
         type: 'MoveModel', cn: '移动', group: '移动', block: true,
         fields: [
-            { key: 'targetID', label: '目标', kind: 'num', min: -1 },
+            { key: 'targetID', label: '目标', kind: 'event' },
             { key: 'loop', label: '循环', kind: 'bool' },
             { key: 'wait', label: '等待完成', kind: 'bool' },
             { key: 'must', label: '强制', kind: 'bool' }
@@ -204,19 +255,27 @@
 
     def({
         type: 'MoreModel', cn: '其他', group: '其他',
-        // 模式 0 = 等待帧数；其余模式（1/5/6/7）语义未确认，保留原参数
+        // 模式 0 = 等待帧数；5 = 暂态代理；6 = 触控输入；其余保留原参数
         fields: (c) => {
             const p = (c && c.parm) || [];
             const mode = p[0] ?? 0;
             if (mode === 0) {
                 return [
-                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [6, '触控输入']] },
+                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [5, '暂态代理'], [6, '触控输入']] },
                     { p: 1, label: '帧数', kind: 'num', min: 0 }
+                ];
+            }
+            if (mode === 5) {
+                const how = p[2] | 0;
+                return [
+                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [5, '暂态代理'], [6, '触控输入']] },
+                    { p: 2, label: '取值方式', kind: 'select', options: [[0, '常量事件 ID'], [1, '变量'], [2, '原事件']] },
+                    { p: 1, label: how === 1 ? '变量编号' : '事件对象', kind: how === 0 ? 'event' : (how === 1 ? 'var' : 'num') }
                 ];
             }
             if (mode === 6) {
                 return [
-                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [6, '触控输入']] },
+                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [5, '暂态代理'], [6, '触控输入']] },
                     { p: 1, label: '存入变量', kind: 'var' }
                 ];
             }
@@ -230,6 +289,11 @@
         summary: (c) => {
             const p = c.parm || [];
             if ((p[0] ?? 0) === 0) return '等待 ' + (p[1] ?? 0) + ' 帧';
+            if (p[0] === 5) {
+                const how = p[2] | 0;
+                if (how === 2) return '暂态代理 → 原事件';
+                return '暂态代理 → ' + (how === 1 ? '变量 ' + (p[1] ?? 0) : '事件 ' + (p[1] ?? 0));
+            }
             if (p[0] === 6) return '触控输入 → 变量 ' + (p[1] ?? 0);
             return '[' + (p[0] ?? 0) + '] ' + (p[1] ?? 0);
         }
@@ -237,9 +301,22 @@
 
     def({
         type: 'SysEveModel', cn: '系统事件', group: '其他',
-        fields: [{ key: 'operate', label: '操作编号', kind: 'num' }],
+        // operate 0–11 由作者口述确认（2026-12-20，见 docs/spec/MODELS.md）
+        fields: [{
+            key: 'operate', label: '操作', kind: 'select',
+            options: [
+                [0, '游戏结束'], [1, '返回标题'], [2, '呼叫菜单'], [3, '呼叫存档'],
+                [4, '隐藏输入'], [5, '显示输入'], [6, '隐藏血条'], [7, '显示血条'],
+                [8, '退出游戏'], [9, '呼叫读档'], [10, '呼叫物品'], [11, '呼叫装备']
+            ]
+        }],
         make: () => ({ operate: 0 }),
-        summary: (c) => '操作 ' + (c.operate ?? '?')
+        summary: (c) => {
+            const names = ['游戏结束', '返回标题', '呼叫菜单', '呼叫存档', '隐藏输入', '显示输入',
+                '隐藏血条', '显示血条', '退出游戏', '呼叫读档', '呼叫物品', '呼叫装备'];
+            const n = c.operate;
+            return names[n] != null ? names[n] : '操作 ' + (n ?? '?');
+        }
     });
 
     def({

@@ -68,6 +68,7 @@ function load(p) {
 }
 load('../../core/move.js');
 load('../js/ui.js');
+load('../js/icons.js');
 load('../js/cmdschema.js');
 load('../js/eventpanel.js');
 load('../js/movepalette.js');

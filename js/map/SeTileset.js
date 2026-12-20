@@ -89,6 +89,11 @@
         return tilesetCache[tilesetId] || null;
     }
 
+    /** 图块组是否已经加载过（换图时避免重复解码/加载） */
+    function isLoaded() {
+        return tilesetCache.length > 0;
+    }
+
     /**
      * 判断某图块在某方向是否可通行
      * tileId = -1 视为空，永远可通行
@@ -104,8 +109,9 @@
         if (!ts) return true; // 图块组不存在
 
         if (tileId < -1) {
-            // 自动图块：-2…-9 → auto[1..8]，用 ac1 里同下标的阻挡位
+            // 自动图块：-2…-8 → auto[1..7]，用 ac1 里同下标的阻挡位
             const slot = -tileId - 1;
+            if (slot < 1 || slot >= 8) return true;
             const flags = ts.ac1[slot];
             if (flags === undefined) return true;
             const mask = DIR_MASK[direction];
@@ -137,6 +143,7 @@
         if (!ts) return 0;
         if (tileId < -1) {
             const slot = -tileId - 1;
+            if (slot < 1 || slot >= 8) return 0;
             const v = ts.ac2[slot];
             return v === undefined ? 0 : v;
         }
@@ -200,6 +207,7 @@
 
         // 加载
         load: load,
+        isLoaded: isLoaded,
 
         // 查询
         get: get,
