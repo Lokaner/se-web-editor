@@ -39,7 +39,7 @@ globalThis.SeCommandHandlers = {
     PhotoModel: { execute: (cmd) => { calls.push('photo:' + (cmd.path || '')); } }
 };
 
-(0, eval)(fs.readFileSync(path.join(root, 'js/command/SeInterpreter.js'), 'utf8'));
+(0, eval)(fs.readFileSync(path.join(root, 'player/command/SeInterpreter.js'), 'utf8'));
 
 /* ---------------- 辅助 ---------------- */
 const C = (parm) => ({ type: 'VariableModel', layer: 0, parm });
@@ -135,6 +135,42 @@ async function pickOption(index) {
     ok('条件不成立不跑真分支', SeInterpreter.getVar(5) === 0);
     ok('条件不成立跑否则分支', SeInterpreter.getVar(6) === 22);
     ok('否则分支之后继续执行', SeInterpreter.getVar(7) === 33);
+
+    // 比较符编码：3 ≥ / 4 ≤ / 5 <（原版标题地图的点击条件为 [≥N] 套 [≤N+1]）
+    const cmpCases = [
+        [2, 4, 3, true], [2, 4, 4, false], [2, 4, 5, false],      // >
+        [3, 4, 4, true], [3, 4, 5, false], [3, 5, 4, true],  // ≥
+        [4, 4, 4, true], [4, 5, 4, false], [4, 4, 5, true],  // ≤
+        [5, 4, 5, true], [5, 5, 4, false],      // <
+        [0, 4, 4, true], [1, 4, 4, false]
+    ];
+    for (const [op, left, value, expected] of cmpCases) {
+        fresh();
+        SeInterpreter.setVar(3, left);
+        await SeInterpreter.run([
+            C([0, 0, 2, 0, 1, 0]),
+            { type: 'DecideModel', layer: 0, parm: [0, 3, op, value, 0, 0] },
+            { type: 'VariableModel', layer: 1, parm: [0, 0, 4, 0, 77, 0] },
+            { type: 'JudgeEndModel', layer: 0 }
+        ], {});
+        ok(`比较符 ${op}: ${left} 对 ${value} 应为 ${expected}`, (SeInterpreter.getVar(4) === 77) === expected,
+            { op, left, value, got: SeInterpreter.getVar(4) });
+    }
+
+    // 原版标题事件模型：点击 63 应命中 [≥62 且 ≤63] 分支并继续执行后续指令
+    fresh();
+    SeInterpreter.setVar(20, 63);
+    await SeInterpreter.run([
+        { type: 'DecideModel', layer: 0, parm: [0, 20, 3, 62, 0, 0] },
+        { type: 'DecideModel', layer: 1, parm: [0, 20, 4, 63, 0, 0] },
+        { type: 'VariableModel', layer: 2, parm: [0, 0, 6, 0, 2, 0] },
+        { type: 'AddModel', layer: 2 },
+        { type: 'JudgeEndModel', layer: 1 },
+        { type: 'JudgeEndModel', layer: 0 },
+        C([0, 0, 7, 0, 9, 0])
+    ], {});
+    ok('标题点击条件 >=62 且 <=63 命中 63', SeInterpreter.getVar(6) === 2);
+    ok('标题点击分支后续指令继续执行', SeInterpreter.getVar(7) === 9);
 }
 
 /* ---------------- 3. 选项 ---------------- */
@@ -210,7 +246,7 @@ async function pickOption(index) {
     ok('未知指令只警告一次', warned.filter((w) => w.includes('NoSuchModel')).length === 1);
 }
 
-/* ---------------- 8. MoreModel：等待帧 / 触控输入 ---------------- */
+/* ---------------- 8. MoreModel：等待帧 / 输入点击 ---------------- */
 {
     fresh();
     await SeInterpreter.run([
@@ -231,10 +267,77 @@ async function pickOption(index) {
     });
     const p = SeInterpreter.run([{ type: 'MoreModel', layer: 0, parm: [6, 3, 0] }], {});
     await new Promise((r) => setTimeout(r, 10));
-    ok('触控输入会卡住等待点击', SeInterpreter.getVar(3) === 0);
+    ok('输入点击会卡住等待点击', SeInterpreter.getVar(3) === 0);
     handler({ clientX: 96, clientY: 64 }); // 格子 (3,2) → 2*10+3
     await p;
     ok('点击后写入格子绝对坐标', SeInterpreter.getVar(3) === 23);
+}
+
+{
+    fresh();
+    // UI 画布逻辑尺寸 1152×720，但地图视口仍是 512×320；CSS 又被放大 2 倍
+    globalThis.SeUI.LOGICAL_WIDTH = 1152;
+    globalThis.SeUI.LOGICAL_HEIGHT = 720;
+    globalThis.SeMap = { getWidth: () => 40, getHeight: () => 30 };
+    globalThis.SeCamera = { getPosition: () => ({ x: 0, y: 0 }) };
+    let handler = null;
+    SeInterpreter.bindCanvas({
+        width: 512,
+        height: 320,
+        addEventListener(t, f) { if (t === 'pointerdown') handler = f; },
+        getBoundingClientRect: () => ({ left: 100, top: 50, width: 1024, height: 640 })
+    });
+    const p = SeInterpreter.run([{ type: 'MoreModel', layer: 0, parm: [6, 4, 0] }], {});
+    await new Promise((r) => setTimeout(r, 10));
+    handler({ clientX: 100 + 192, clientY: 50 + 128, button: 0 }); // CSS (192,128) → 地图 (96,64) → 格子 (3,2)
+    await p;
+    ok('点击输入按地图视口与 CSS 缩放换算', SeInterpreter.getVar(4) === 2 * 40 + 3);
+    globalThis.SeUI.LOGICAL_WIDTH = 512;
+    globalThis.SeUI.LOGICAL_HEIGHT = 320;
+    globalThis.SeCamera = { getPosition: () => ({ x: 0, y: 0 }) };
+}
+
+{
+    fresh();
+    globalThis.SeMap = { getWidth: () => 10, getHeight: () => 8 };
+    globalThis.SeCamera = { getPosition: () => ({ x: 0, y: 0 }), getZoom: () => 2 };
+    let handler = null;
+    SeInterpreter.bindCanvas({
+        width: 512,
+        height: 320,
+        addEventListener(t, f) { if (t === 'pointerdown') handler = f; },
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 512, height: 320 })
+    });
+    const p = SeInterpreter.run([{ type: 'MoreModel', layer: 0, parm: [6, 5, 0] }], {});
+    await new Promise((r) => setTimeout(r, 10));
+    handler({ clientX: 96, clientY: 64, button: 0 }); // zoom 2 → 世界 (48,32) → 格子 (1,1)
+    await p;
+    ok('点击输入按特写缩放换算', SeInterpreter.getVar(5) === 1 * 10 + 1);
+    globalThis.SeCamera = { getPosition: () => ({ x: 0, y: 0 }) };
+}
+
+{
+    fresh();
+    globalThis.SeRuntimeUI = {
+        getInputHidden: () => true,
+        isWorldBlocked: () => false,
+        getMode: () => 'game'
+    };
+    globalThis.SeMap = { getWidth: () => 10, getHeight: () => 8 };
+    globalThis.SeCamera = { getPosition: () => ({ x: 0, y: 0 }) };
+    let handler = null;
+    SeInterpreter.bindCanvas({
+        width: 512,
+        height: 320,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 512, height: 320 }),
+        addEventListener(t, f) { if (t === 'pointerdown') handler = f; }
+    });
+    const p = SeInterpreter.run([{ type: 'MoreModel', layer: 0, parm: [6, 6, 0] }], {});
+    await new Promise((r) => setTimeout(r, 10));
+    handler({ clientX: 64, clientY: 96, button: 0 }); // 格子 (2,3) → 3*10+2
+    await p;
+    ok('隐藏输入时点击输入仍可用', SeInterpreter.getVar(6) === 3 * 10 + 2, SeInterpreter.getVar(6));
+    delete globalThis.SeRuntimeUI;
 }
 
 {
@@ -457,6 +560,220 @@ async function pickOption(index) {
 
     SeInterpreter.setStuffs([]);
     delete globalThis.SeMap; delete globalThis.SePlayer; delete globalThis.SeCamera; delete globalThis.SeEvent;
+}
+
+/* ---------------- 库存（物品 / 武器 / 防具 / 金钱） ---------------- */
+{
+    fresh();
+    const inv0 = SeInterpreter.getInventory();
+    ok('库存初始为空', inv0.items.length === 0 && inv0.weapons.length === 0 &&
+        inv0.armors.length === 0 && inv0.money === 0);
+
+    await SeInterpreter.run([
+        C([4, 0, 2, 3, 0, 0]), // 物品 2 加 3
+        C([4, 0, 2, 2, 0, 0]), // 再加 2 → 5
+        C([4, 1, 2, 4, 0, 0]), // 减 4 → 1
+        C([5, 0, 0, 1, 0, 0]), // 武器 0 加 1
+        C([6, 0, 4, 2, 0, 0]), // 防具 4 加 2
+        C([4, 0, 1, 3, 0, 0]), // 物品 1 加 3
+        C([4, 1, 1, 5, 0, 0]), // 减到负数被夹到 0
+        C([4, 1, 0, 2, 0, 0]), // 未持有的物品减：不执行、不产生负库存
+        C([4, 0, 2, -1, 0, 0]), // 增加负数 = 减少 → 0
+        C([5, 1, 0, 1, 0, 0]), // 武器 0 减到 0
+        C([6, 1, 4, 2, 0, 0]), // 防具 4 减到 0
+        C([7, 0, 25, 0, 0, 0]) // 金钱 +25
+    ], {});
+
+    const inv1 = SeInterpreter.getInventory();
+    ok('物品增减：加/减/夹到 0', inv1.items[2] === 0 && inv1.items[1] === 0 && !inv1.items[0], inv1.items);
+    ok('武器/防具增减并夹到 0', inv1.weapons[0] === 0 && inv1.armors[4] === 0, inv1);
+    ok('金钱增加', inv1.money === 25, inv1.money);
+
+    // 变量开关：[4] = 1 时数量取 parm[3] 指向的变量（var0 = 5），金钱取 parm[2] 指向的变量
+    await SeInterpreter.run([
+        C([4, 0, 3, 0, 1, 0]), // 物品 3 += var0 = 5
+        C([7, 0, 0, 0, 1, 0])  // 金钱 += var0 = 5 → 6? (变量编号仍是 0 以外的按实际)
+    ], {});
+    const inv2 = SeInterpreter.getInventory();
+    ok('变量数量：物品 3 = var0(5)', inv2.items[3] === 5, { items: inv2.items, var0: SeInterpreter.getVar(0) });
+
+    // 直接接口
+    ok('addInventory 返回值', SeInterpreter.addInventory('weapons', 1, 4) === 4);
+    ok('setInventory 整体覆盖', SeInterpreter.setInventory({ items: [1, 2], weapons: [], armors: [3], money: 9 }).money === 9);
+
+    // 状态快照含库存，setState 可恢复
+    const snap = SeInterpreter.getState();
+    ok('getState 提供库存快照', snap.inventory && snap.inventory.items[0] === 1 &&
+        snap.inventory.armors[0] === 3 && snap.inventory.money === 9, snap.inventory);
+    SeInterpreter.setInventory({ items: [], weapons: [], armors: [], money: 0 });
+    SeInterpreter.setState({ vars: [0], switches: [0], inventory: snap.inventory });
+    const inv3 = SeInterpreter.getInventory();
+    ok('setState 恢复库存', inv3.items[0] === 1 && inv3.items[1] === 2 && inv3.armors[0] === 3 && inv3.money === 9, inv3);
+}
+
+/* ---------------- 公共事件触发入口 ---------------- */
+{
+    fresh();
+    let ran = null, running = false;
+    globalThis.SeCommand = {
+        isRunning: () => running,
+        run(list, ctx) {
+            ran = { list, ctx };
+            running = true;
+            return Promise.resolve(1).then(() => { running = false; });
+        }
+    };
+    SeInterpreter.setCommonEvents([
+        { id: 4, name: '设置', commandList: [C([0, 0, 3, 0, 77, 0])] },
+        { id: 9, name: '空', commandList: [] }
+    ]);
+    const started = SeInterpreter.triggerCommonEvent(4);
+    await new Promise((r) => setTimeout(r, 0));
+    ok('triggerCommonEvent 执行公共事件命令列表', started === true && ran !== null &&
+        ran.ctx.commonId === 4 && Array.isArray(ran.list) && ran.list.length === 1,
+        { started, ran });
+    ok('triggerCommonEvent 不可用 id 返回 false', SeInterpreter.triggerCommonEvent(99) === false);
+    ok('空命令公共事件不启动', SeInterpreter.triggerCommonEvent(9) === false);
+    running = true;
+    ok('有命令执行中时不重复触发', SeInterpreter.triggerCommonEvent(4) === false);
+    running = false;
+    SeInterpreter.setCommonEvents([]);
+    delete globalThis.SeCommand;
+}
+
+/* ---------------- 系统操作 SysEveModel ---------------- */
+{
+    fresh();
+    const seen = [];
+    globalThis.SeRuntimeUI = {
+        async systemOperate(op) { seen.push(op); return true; }
+    };
+    await SeInterpreter.run([
+        { type: 'SysEveModel', layer: 0, operate: 4 },
+        { type: 'SysEveModel', layer: 0, operate: 5 },
+        { type: 'SysEveModel', layer: 0, operate: 6 }
+    ], {});
+    ok('SysEveModel 按顺序委托 SeRuntimeUI.systemOperate', seen.join(',') === '4,5,6', seen);
+
+    let resolvePanel = null;
+    const order = [];
+    globalThis.SeRuntimeUI = {
+        systemOperate(op) {
+            order.push('op:' + op);
+            return new Promise((r) => { resolvePanel = r; });
+        }
+    };
+    fresh();
+    const running = SeInterpreter.run([
+        { type: 'SysEveModel', layer: 0, operate: 2 },
+        C([0, 0, 0, 0, 42, 0])
+    ], {});
+    await new Promise((r) => setTimeout(r, 0));
+    ok('SysEveModel 面板操作阻塞后续指令', order.join(',') === 'op:2' && SeInterpreter.getVar(0) === 5,
+        { order, v: SeInterpreter.getVar(0) });
+    resolvePanel(true);
+    await running;
+    ok('SysEveModel 面板关闭后继续后续指令', SeInterpreter.getVar(0) === 42, SeInterpreter.getVar(0));
+
+    let resolveLoad = null;
+    globalThis.SeRuntimeUI = {
+        systemOperate() {
+            return new Promise((r) => { resolveLoad = r; });
+        }
+    };
+    fresh();
+    const oldRun = SeInterpreter.run([
+        { type: 'SysEveModel', layer: 0, operate: 9 },
+        C([0, 0, 0, 0, 99, 0])
+    ], {});
+    await new Promise((r) => setTimeout(r, 0));
+    SeInterpreter.reset();
+    resolveLoad(true);
+    await oldRun;
+    ok('SysEveModel 期间 reset 后旧事件中止', SeInterpreter.getVar(0) === 5, SeInterpreter.getVar(0));
+
+    delete globalThis.SeRuntimeUI;
+    let threw = false;
+    try {
+        await SeInterpreter.run([{ type: 'SysEveModel', layer: 0, operate: 4 }], {});
+    } catch (e) { threw = true; }
+    ok('缺少 SeRuntimeUI 时 SysEveModel 安全跳过', !threw);
+
+    globalThis.SeRuntimeUI = { async systemOperate() { return false; } };
+    threw = false;
+    try {
+        await SeInterpreter.run([{ type: 'SysEveModel', layer: 0, operate: 99 }], {});
+    } catch (e) { threw = true; }
+    ok('未知系统操作安全跳过', !threw);
+    delete globalThis.SeRuntimeUI;
+    SeInterpreter.setCommonEvents([]);
+}
+
+/* ---------------- 商店 ShopModel ---------------- */
+{
+    const seen = [];
+    globalThis.SeRuntimeUI = {
+        async openShop(cmd) { seen.push(cmd && cmd.sele); return true; }
+    };
+    fresh();
+    await SeInterpreter.run([
+        { type: 'ShopModel', layer: 0, sele: 0, stuffs: [] },
+        C([0, 0, 0, 0, 88, 0])
+    ], {});
+    ok('ShopModel 委托 SeRuntimeUI.openShop 并继续执行',
+        seen.join(',') === '0' && SeInterpreter.getVar(0) === 88,
+        { seen, v: SeInterpreter.getVar(0) });
+
+    let resolveShop = null;
+    const order = [];
+    globalThis.SeRuntimeUI = {
+        openShop(cmd) {
+            order.push('shop:' + (cmd && cmd.sele));
+            return new Promise((r) => { resolveShop = r; });
+        }
+    };
+    fresh();
+    const running = SeInterpreter.run([
+        { type: 'ShopModel', layer: 0, sele: 1, stuffs: [] },
+        C([0, 0, 0, 0, 42, 0])
+    ], {});
+    await new Promise((r) => setTimeout(r, 0));
+    ok('ShopModel 阻塞后续指令', order.join(',') === 'shop:1' && SeInterpreter.getVar(0) === 5,
+        { order, v: SeInterpreter.getVar(0) });
+    resolveShop(true);
+    await running;
+    ok('商店关闭后继续后续指令', SeInterpreter.getVar(0) === 42, SeInterpreter.getVar(0));
+
+    let resolveShopReset = null;
+    globalThis.SeRuntimeUI = {
+        openShop() { return new Promise((r) => { resolveShopReset = r; }); }
+    };
+    fresh();
+    const oldShopRun = SeInterpreter.run([
+        { type: 'ShopModel', layer: 0, sele: 0, stuffs: [] },
+        C([0, 0, 0, 0, 99, 0])
+    ], {});
+    await new Promise((r) => setTimeout(r, 0));
+    SeInterpreter.reset();
+    resolveShopReset(true);
+    await oldShopRun;
+    ok('ShopModel 期间 reset 后旧事件中止', SeInterpreter.getVar(0) === 5, SeInterpreter.getVar(0));
+
+    delete globalThis.SeRuntimeUI;
+    let threw = false;
+    try {
+        await SeInterpreter.run([{ type: 'ShopModel', layer: 0, sele: 0, stuffs: [] }], {});
+    } catch (e) { threw = true; }
+    ok('缺少 SeRuntimeUI 时 ShopModel 安全跳过', !threw);
+
+    globalThis.SeRuntimeUI = { async openShop() { return false; } };
+    threw = false;
+    try {
+        await SeInterpreter.run([{ type: 'ShopModel', layer: 0, sele: 0, stuffs: [] }], {});
+    } catch (e) { threw = true; }
+    ok('openShop 返回 false 时 ShopModel 安全跳过', !threw);
+    delete globalThis.SeRuntimeUI;
+    SeInterpreter.setCommonEvents([]);
 }
 
 /* ---------------- 输出 ---------------- */

@@ -11,7 +11,7 @@
 ## 你的边界
 
 - 只改 `docs/**`（`spec/`、`wiki/`、`core/`、`ui/`、`dev/`）。
-- 不改任何代码：`.js` / `.html` / `.css`、`core/`、`js/`、`editor/`、`mobile/` 都不要碰。
+- 不改任何代码：`.js` / `.html` / `.css`、`core/`、`player/`、`editor/`、`mobile/` 都不要碰。
 - 提交前缀 `[docs]`，一次提交只包含 `docs/`。
 
 ## 写作规则

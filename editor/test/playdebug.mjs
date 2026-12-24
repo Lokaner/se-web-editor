@@ -28,6 +28,10 @@ class El {
         this.title = '';
         this._handlers = {};
         this.classList = new ClassList(this);
+        this.style = {};
+        this.checked = false;
+        this.width = 0;
+        this.height = 0;
     }
     get firstChild() { return this.children[0] || null; }
     appendChild(c) { this.children.push(c); c.parentNode = this; return c; }
@@ -38,6 +42,31 @@ class El {
     }
     addEventListener(type, fn) { (this._handlers[type] = this._handlers[type] || []).push(fn); }
     fire(type, ev) { for (const fn of this._handlers[type] || []) fn(ev || {}); }
+    insertBefore(c, ref) {
+        const i = this.children.indexOf(ref);
+        if (i >= 0) this.children.splice(i, 0, c);
+        else this.children.push(c);
+        c.parentNode = this;
+        return c;
+    }
+    getContext() {
+        if (!this._ctx) {
+            const ops = [];
+            this._ctx = {
+                ops,
+                clearRect(...a) { ops.push(['clearRect', ...a]); },
+                fillRect(...a) { ops.push(['fillRect', ...a]); },
+                beginPath() { ops.push(['beginPath']); },
+                moveTo(...a) { ops.push(['moveTo', ...a]); },
+                lineTo(...a) { ops.push(['lineTo', ...a]); },
+                stroke() { ops.push(['stroke']); },
+                save() { ops.push(['save']); },
+                restore() { ops.push(['restore']); },
+                fillText(...a) { ops.push(['fillText', ...a]); }
+            };
+        }
+        return this._ctx;
+    }
     allText() {
         return [this.textContent].concat(this.children.map((c) => c.allText())).join('\n');
     }
@@ -45,7 +74,20 @@ class El {
 
 const overlay = new El('div');
 overlay.id = 'playOverlay';
-const byId = { playOverlay: overlay };
+const playScreen = new El('div');
+playScreen.id = 'playScreen';
+const playCanvas = new El('canvas');
+playCanvas.id = 'playCanvas';
+const playUiCanvas = new El('canvas');
+playUiCanvas.id = 'playUiCanvas';
+playScreen.appendChild(playCanvas);
+playScreen.appendChild(playUiCanvas);
+const byId = {
+    playOverlay: overlay,
+    playScreen,
+    playCanvas,
+    playUiCanvas
+};
 
 globalThis.document = {
     createElement: (tag) => new El(tag),
@@ -79,6 +121,17 @@ globalThis.CmdSchema = {
     get: (type) => ({
         summary: (cmd) => type === 'VariableModel' ? 'v2 += 5' : '对话 你好'
     })
+};
+globalThis.SeConfig = { TILE_SIZE: 32 };
+globalThis.SeMap = {
+    TILE_SIZE: 32,
+    getWidth: () => 10,
+    getHeight: () => 8,
+    canMove: (x, y, dir) => !(x === 0 && y === 0 && dir === 'up')
+};
+globalThis.SeCamera = {
+    getPosition: () => ({ x: 0, y: 0 }),
+    getZoom: () => 1
 };
 
 /* ---------------- 加载 ---------------- */
@@ -129,6 +182,38 @@ ok('toggle 关闭', PD.isOpen() === false && String(root.className).includes('hi
 PD.open();
 PD.close();
 ok('close 隐藏', String(root.className).includes('hidden'));
+
+/* 叠加层选项 */
+PD.open();
+const overlayText = root.allText();
+ok('显示地图叠加选项', overlayText.includes('渲染网格') && overlayText.includes('网格坐标') && overlayText.includes('显示通行许可'));
+ok('叠加选项默认关闭', PD.getOptions().grid === false && PD.getOptions().coords === false && PD.getOptions().pass === false);
+
+PD.setOption('grid', true);
+PD.setOption('pass', true);
+PD.setOption('coords', true);
+ok('setOption 更新状态', PD.getOptions().grid === true && PD.getOptions().pass === true && PD.getOptions().coords === true);
+
+PD.draw();
+const dbgCanvas = playScreen.children.find((c) => c.id === 'playDebugCanvas');
+ok('创建叠加画布', !!dbgCanvas);
+ok('叠加画布位于地图与 UI 之间',
+    playScreen.children[0] === playCanvas && playScreen.children[1] === dbgCanvas && playScreen.children[2] === playUiCanvas);
+const ops = dbgCanvas ? dbgCanvas._ctx.ops : [];
+ok('绘制网格线', ops.some((o) => o[0] === 'lineTo'));
+ok('绘制通行区域', ops.some((o) => o[0] === 'fillRect'));
+ok('绘制坐标文本', ops.some((o) => o[0] === 'fillText' && o[1] === '0,0'));
+
+PD.setOption('grid', false);
+PD.setOption('pass', false);
+PD.setOption('coords', false);
+if (dbgCanvas) dbgCanvas._ctx.ops.length = 0;
+PD.draw();
+ok('关闭选项后只清空叠加层',
+    ops.some((o) => o[0] === 'clearRect') && !ops.some((o) => o[0] === 'lineTo' || o[0] === 'fillText'));
+
+PD.reset();
+ok('reset 清空叠加层', ops.filter((o) => o[0] === 'clearRect').length >= 2);
 
 console.log(`\n${pass} 通过 / ${fail} 失败`);
 process.exit(fail ? 1 : 0);

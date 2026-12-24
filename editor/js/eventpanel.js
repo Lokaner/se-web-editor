@@ -440,7 +440,13 @@
         DecideModel: (c) => `parm ${JSON.stringify(c.parm || [])}`,
         JumpModel: (c) => `parm ${JSON.stringify(c.parm || [])}`,
         MoreModel: (c) => `parm ${JSON.stringify(c.parm || [])}`,
-        MoveModel: (c) => `目标 ${c.targetID}`,
+        MoveModel: (c) => {
+            const parts = ['对象 ' + (c.targetID ?? 0)];
+            if (c.loop) parts.push('循环');
+            if (c.wait) parts.push('等待完成');
+            if (c.must) parts.push('强制');
+            return parts.join(' · ');
+        },
         AudioModel: (c) => c.path || ''
     };
 
@@ -499,6 +505,29 @@
     function deleteCommand() {
         const list = currentCommands();
         if (!list || selCmdIndex == null) return;
+        const mo = isMoveStepRow(list, selCmdIndex);
+        if (mo) {
+            if (!window.confirm('删除这个移动步骤？')) return;
+            const owner = list[mo.owner];
+            const steps = Array.isArray(owner.moveList) ? owner.moveList : (owner.moveList = []);
+            let rank = 0;
+            for (let k = mo.owner + 1; k < selCmdIndex; k++) {
+                const r = list[k];
+                if ((r.layer || 0) === mo.layer
+                    && (r.type === 'MoveItemModel' || r.type === 'JumpItemModel')) rank++;
+            }
+            let seen = 0;
+            let stepIdx = -1;
+            for (let k = 0; k < steps.length; k++) {
+                if (!steps[k] || steps[k].type === 'AddModel') continue;
+                if (seen === rank) { stepIdx = k; break; }
+                seen++;
+            }
+            if (stepIdx >= 0) steps.splice(stepIdx, 1);
+            syncMoveMirror(list, mo.owner);
+            afterStructureChange(null);
+            return;
+        }
         const r = unitRange(list, selCmdIndex);
         if (!r) return;
         const [a, b] = r;
@@ -514,6 +543,26 @@
     function moveCommand(dir) {
         const list = currentCommands();
         if (!list || selCmdIndex == null) return;
+        const moStep = isMoveStepRow(list, selCmdIndex);
+        if (moStep) {
+            const rows = [];
+            for (let k = moStep.owner + 1; k < list.length; k++) {
+                const row = list[k];
+                if ((row.layer || 0) <= moStep.layer - 1) break;
+                if ((row.layer || 0) === moStep.layer
+                    && (row.type === 'MoveItemModel' || row.type === 'JumpItemModel')) rows.push(k);
+            }
+            const r = rows.indexOf(selCmdIndex);
+            if (r < 0) return;
+            if (dir < 0) {
+                if (r === 0) return;
+                landMoveStep(list, selCmdIndex, moStep, rows[r - 1], false);
+            } else {
+                if (r >= rows.length - 1) return;
+                landMoveStep(list, selCmdIndex, moStep, rows[r + 1], true);
+            }
+            return;
+        }
         const r = unitRange(list, selCmdIndex);
         if (!r) return;
         const [a, b] = r;
@@ -713,6 +762,11 @@
                 && (list[k].type === 'MoveItemModel' || list[k].type === 'JumpItemModel')) k++;
             at = k;
             layer = L;
+        } else if (isMoveStepRow(list, selCmdIndex)) {
+            // 选中移动步骤：插到整个移动块之后同层
+            const mo = isMoveStepRow(list, selCmdIndex);
+            at = blockEnd(list, mo.owner) + 1;
+            layer = list[mo.owner].layer || 0;
         } else if (list[selCmdIndex].type === 'ElseModel') {
             // 选中的是分支标记：插进该分支体内（layer+1），不插在块头与分支之间
             at = selCmdIndex + 1;
@@ -786,6 +840,49 @@
         if (!list || !list[index] || list[index].type !== 'ElseModel') return false;
         const h = enclosingBlock(list, index);
         return h >= 0 && list[h].type === 'OptionModel';
+    }
+
+    /**
+     * 移动步骤行的归属：MoveItemModel / JumpItemModel 只有在所属 MoveModel
+     * 块内（layer = 块 layer + 1、紧跟块头）才算步骤行；顶层孤立行返回 null。
+     */
+    function isMoveStepRow(list, index) {
+        const c = list && list[index];
+        if (!c || (c.type !== 'MoveItemModel' && c.type !== 'JumpItemModel')) return null;
+        const L = c.layer || 0;
+        if (L <= 0) return null;
+        for (let h = index - 1; h >= 0; h--) {
+            const row = list[h];
+            const lh = row.layer || 0;
+            if (lh < L - 1) return null;
+            if (lh === L - 1) {
+                if (row.type !== 'MoveModel') return null;
+                if (blockEnd(list, h) < index) return null;
+                return { owner: h, layer: L, start: h + 1, end: blockEnd(list, h) };
+            }
+        }
+        return null;
+    }
+
+    /** 让扁平 CommandList 里移动块的镜像行与 moveList 一致 */
+    function syncMoveMirror(list, ownerIndex) {
+        const MP = window.MovePalette;
+        if (MP && typeof MP.resyncMirror === 'function') return MP.resyncMirror(list, ownerIndex);
+        const M = window.SeCore && window.SeCore.move;
+        const block = list && list[ownerIndex];
+        if (!M || !block || block.type !== 'MoveModel') return 0;
+        const want = M.mirror(block);
+        const L = (block.layer || 0) + 1;
+        let end = ownerIndex + 1;
+        while (end < list.length) {
+            const r = list[end];
+            if ((r.layer || 0) !== L) break;
+            if (r.type !== 'MoveItemModel' && r.type !== 'JumpItemModel') break;
+            end++;
+        }
+        const have = end - (ownerIndex + 1);
+        list.splice(ownerIndex + 1, have, ...want);
+        return want.length - have;
     }
 
     /** 这条指令有没有可编辑参数的字段 */
@@ -987,22 +1084,12 @@
             if (n > 0) branchOf.set(i, 'if');
         }
 
-        // 移动块：紧跟其后的镜像行折叠进块内，按步骤标签显示（docs/ui/move-palette.md）
-        const moveSteps = new Map();   // MoveModel index -> 镜像行列表
+        // 移动块的步骤行（layer+1 的 MoveItemModel / JumpItemModel）独立成行，
+        // 跟随 MoveModel 的折叠，可以参与排序但锁在块内
+        const moveStepOf = new Map();
         for (let i = 0; i < list.length; i++) {
-            if (skip.has(i) || list[i].type !== 'MoveModel') continue;
-            const L = list[i].layer || 0;
-            const steps = [];
-            for (let k = i + 1; k < list.length; k++) {
-                const row = list[k];
-                if ((row.layer || 0) <= L) break;
-                if ((row.layer || 0) === L + 1
-                    && (row.type === 'MoveItemModel' || row.type === 'JumpItemModel')) {
-                    skip.add(k);
-                    steps.push(row);
-                }
-            }
-            moveSteps.set(i, steps);
+            const mo = isMoveStepRow(list, i);
+            if (mo) moveStepOf.set(i, mo);
         }
 
         const rows = [];
@@ -1019,7 +1106,7 @@
                 optionNo: optionNo.has(i) ? optionNo.get(i) : null,
                 branch: branchOf.get(i) || '',
                 depth: baseDepth,
-                steps: moveSteps.get(i) || null
+                moveStep: moveStepOf.get(i) || null
             });
         }
         return rows;
@@ -1123,6 +1210,12 @@
                 }));
                 const label = String(c.content || '');
                 if (label) kids.push(mk('span', { class: 'c-sum', text: label }));
+            } else if (row.moveStep) {
+                kids.push(mk('span', {
+                    class: 'c-type',
+                    text: c.type === 'JumpItemModel' ? '跳步' : '一步'
+                }));
+                kids.push(mk('span', { class: 'c-sum', text: moveStepLabel(c) }));
             } else {
                 const isOption = c.type === 'OptionModel';
                 const paired = isBlock && (isOption || hasElseAt(list, index));
@@ -1131,14 +1224,6 @@
                     text: isOption ? '选项' : (paired ? '如果' : (TYPE_SHORT[c.type] || c.type))
                 }));
                 kids.push(mk('span', { class: 'c-sum', text: summaryOf(c) }));
-            }
-
-            if (row.steps && row.steps.length) {
-                const wrap = mk('span', { class: 'c-move' });
-                row.steps.forEach((s) => {
-                    wrap.appendChild(mk('span', { class: 'c-move-step', text: moveStepLabel(s) }));
-                });
-                kids.push(wrap);
             }
 
             let cls = isBlock ? 'block' : '';
@@ -1306,6 +1391,7 @@
         m.classList.remove('hidden');
         const terminator = unitRange(list, index) === null;   // 块结束 / 否则标记
         const branch = isOptionBranch(list, index);
+        const moveStep = !!isMoveStepRow(list, index);
         const editable = !branch && isEditableCmd(list[index]);
         CMD_MENU.forEach(([key, label]) => {
             const b = mk('button', { class: 'c-cmdmenu-item', type: 'button', text: label });
@@ -1316,6 +1402,10 @@
             if (key === 'edit' && !editable) {
                 b.disabled = true;
                 b.title = branch ? '选项分支不能单独编辑，请在选项头里编辑选项' : '这条指令没有可编辑参数';
+            }
+            if (moveStep && key !== 'delete') {
+                b.disabled = true;
+                b.title = '移动步骤锁在所属移动块内，不能替换 / 编辑 / 单独插入';
             }
             b.addEventListener('click', (e) => {
                 if (e && e.stopPropagation) e.stopPropagation();
@@ -1423,6 +1513,8 @@
         const list = currentCommands();
         if (!list || !list[index]) return null;
         if (type === 'JudgeEndModel' || type === 'ElseModel') return null;
+        const mo = isMoveStepRow(list, index);
+        if (mo) return insertCommandAt(mo.owner, type);
         // 不允许插在块头与第一个分支之间：对分支行插入时落入分支体内开头
         let layer, at;
         if (list[index].type === 'ElseModel') {
@@ -1461,6 +1553,8 @@
         const list = currentCommands();
         if (!list || !list[index]) return null;
         if (type === 'JudgeEndModel' || type === 'ElseModel') return null;
+        const mo = isMoveStepRow(list, index);
+        if (mo) index = mo.owner;
         const r = unitRange(list, index);
         if (!r) return null;
         const at = r[1] + 1;
@@ -1482,6 +1576,7 @@
         const list = currentCommands();
         if (!list || !list[index]) return null;
         if (type === 'JudgeEndModel' || type === 'ElseModel') return null;
+        if (isMoveStepRow(list, index)) return null;
         const r = unitRange(list, index);
         if (!r) return null;
         const [a, b] = r;
@@ -1535,6 +1630,14 @@
         const t = list[targetIndex];
         if (!t) return null;
         const L = t.layer || 0;
+        const targetMo = isMoveStepRow(list, targetIndex);
+        if (targetMo) {
+            const h = targetMo.owner;
+            const r = unitRange(list, h);
+            return after
+                ? { layer: list[h].layer || 0, at: (r ? r[1] : h) + 1 }
+                : { layer: list[h].layer || 0, at: h };
+        }
         if (t.type === 'JudgeEndModel') {
             return after
                 ? { layer: L, at: targetIndex + 1 }
@@ -1591,6 +1694,8 @@
         if (list[a].type === 'AddModel') { renderCommands(); return false; }
         if (targetIndex == null || !list[targetIndex]) { renderCommands(); return false; }
         if (targetIndex >= a && targetIndex <= b) { renderCommands(); return false; }
+        const srcMo = isMoveStepRow(list, from);
+        if (srcMo) return landMoveStep(list, from, srcMo, targetIndex, after);
         const drop = resolveDrop(list, targetIndex, after);
         if (!drop) { renderCommands(); return false; }
         const L0 = list[a].layer || 0;
@@ -1607,6 +1712,58 @@
         if (ctx.onCommandSelect) {
             // 排序只是挪位置，不要顺手把「指令」面板弹出来
             ctx.onCommandSelect({ eventId: selEventId, pageIndex: selPage, index: selCmdIndex, cmd: block[0] }, { focus: false });
+        }
+        return true;
+    }
+
+    /** 在所属 MoveModel 内重排步骤：改写 moveList 并同步镜像行 */
+    function landMoveStep(list, from, mo, targetIndex, after) {
+        const owner = list[mo.owner];
+        if (!owner || owner.type !== 'MoveModel') { renderCommands(); return false; }
+        const tmo = isMoveStepRow(list, targetIndex);
+        if (!tmo || tmo.owner !== mo.owner) {
+            setHint('移动步骤锁在所属移动块内，不能拖出或换到别的块');
+            renderCommands();
+            return false;
+        }
+        const steps = Array.isArray(owner.moveList) ? owner.moveList : (owner.moveList = []);
+        const L = (owner.layer || 0) + 1;
+        const rows = [];
+        for (let k = mo.owner + 1; k < list.length; k++) {
+            const row = list[k];
+            if ((row.layer || 0) <= (owner.layer || 0)) break;
+            if ((row.layer || 0) === L
+                && (row.type === 'MoveItemModel' || row.type === 'JumpItemModel')) rows.push(k);
+        }
+        const nonAddIdx = [];
+        for (let i = 0; i < steps.length; i++) {
+            if (steps[i] && steps[i].type !== 'AddModel') nonAddIdx.push(i);
+        }
+        const stepObjs = nonAddIdx.map((i) => steps[i]);
+        const srcRank = rows.indexOf(from);
+        const dstRank = rows.indexOf(targetIndex);
+        if (srcRank < 0 || dstRank < 0 || srcRank >= stepObjs.length || dstRank >= stepObjs.length) {
+            renderCommands();
+            return false;
+        }
+        let pos = after ? dstRank + 1 : dstRank;
+        const moved = stepObjs[srcRank];
+        stepObjs.splice(srcRank, 1);
+        if (srcRank < pos) pos -= 1;
+        stepObjs.splice(pos, 0, moved);
+        nonAddIdx.forEach((si, r) => { steps[si] = stepObjs[r]; });
+        syncMoveMirror(list, mo.owner);
+        const selIndex = mo.owner + 1 + pos;
+        const targetCmd = list[selIndex] || moved;
+        selCmdIndex = selIndex;
+        touch();
+        renderCommands();
+        if (ctx.onStructureChange) ctx.onStructureChange();
+        if (ctx.onCommandSelect) {
+            ctx.onCommandSelect(
+                { eventId: selEventId, pageIndex: selPage, index: selIndex, cmd: targetCmd },
+                { focus: false }
+            );
         }
         return true;
     }
@@ -1662,6 +1819,20 @@
         // 落点在源块内部（含结束标记）时不给提示，避免看起来能拆块
         const range = unitRange(currentCommands() || [], reorderFrom);
         dragSlot = slotFromRects(y, rects);
+        const listNow = currentCommands() || [];
+        const srcMo = isMoveStepRow(listNow, reorderFrom);
+        if (srcMo) {
+            const pos = [];
+            lastRows.forEach((r, i) => {
+                const m = isMoveStepRow(listNow, r.index);
+                if (m && m.owner === srcMo.owner) pos.push(i);
+            });
+            if (pos.length) {
+                const lo = pos[0];
+                const hi = pos[pos.length - 1];
+                if (dragSlot < lo || dragSlot > hi + 1) dragSlot = -2;
+            }
+        }
         if (range && dragSlot > 0 && dragSlot < lastRows.length) {
             const at = lastRows[dragSlot].index;
             if (at > range[0] && at <= range[1]) dragSlot = -2;   // -2 = 拖在块里，松手不落
@@ -1696,6 +1867,26 @@
         const rows = lastRows.length ? lastRows : [];
         if (!rows.length) { reorderFrom = null; renderCommands(); return false; }
         const k = Math.min(slot, rows.length);
+        const listNow = currentCommands() || [];
+        const srcMo = isMoveStepRow(listNow, reorderFrom);
+        if (srcMo) {
+            const pos = [];
+            rows.forEach((r, i) => {
+                const m = isMoveStepRow(listNow, r.index);
+                if (m && m.owner === srcMo.owner) pos.push(i);
+            });
+            if (!pos.length) { reorderFrom = null; renderCommands(); return false; }
+            const lo = pos[0];
+            const hi = pos[pos.length - 1];
+            if (k < lo || k > hi + 1) {
+                reorderFrom = null;
+                renderCommands();
+                setHint('移动步骤锁在所属移动块内，不能拖出');
+                return false;
+            }
+            if (k === hi + 1) return landReorder(rows[hi].index, true);
+            return landReorder(rows[k].index, false);
+        }
         const target = k < rows.length ? rows[k].index : rows[rows.length - 1].index;
         return landReorder(target, k >= rows.length);
     }
@@ -1708,7 +1899,7 @@
             Pass: 0, FreezeDir: 0, TopLayer: 0, run: 0, idle: 0,
             MoveType: 0, MoveSpeed: 3, MoveFrequency: 0,
             HeadIndex: 0, HeadPath: '',
-            CommandList: [],
+            CommandList: [{ type: 'AddModel', layer: 0 }],
             MoveRout: { targetID: -1, loop: 0, wait: 0, must: 0, moveList: [], layer: 0, type: 'MoveModel' }
         };
     }

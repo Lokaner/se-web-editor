@@ -9,7 +9,9 @@
  *   3 色调：parm[1..3] 红/绿/蓝（-100..100），parm[4] 灰（0..100），parm[5] 时间（帧）
  *   4 闪烁：parm[1..3] 红/绿/蓝（-100..100），parm[4] 强度（1..100，越弱衰减越快），
  *           parm[5] 时间（帧）；衰减曲线为按口述的暂定模型，待实机确认
- *   5 震动 / 6 天气：槽位未确认，暂不处理
+ *   5 震动：parm[1] 固定 0，parm[2] 速度（1..9），parm[3] 强度（1..9），
+ *           parm[4] 平滑（0..3），parm[5] 时间（帧）；仅世界层横向位移，UI 不动
+ *   6 天气：槽位未确认，暂不处理
  *
  * 槽位 0/1/2 是「部分确认」的推断（只有模式 3 是工程数据确认的）。
  * 暴露：window.SeCommandHandlers.PictureModel
@@ -121,6 +123,21 @@
                 SeRenderer.setFlash(f, frames);
             } else {
                 warn('渲染器不支持闪烁，已跳过');
+            }
+            return;
+        }
+
+        if (mode === 5) {
+            const s = {
+                speed: p[2] ?? 5,
+                strength: p[3] ?? 4,
+                smooth: p[4] ?? 2
+            };
+            const frames = framesOf(p[5]);
+            if (window.SeRenderer && typeof SeRenderer.setShake === 'function') {
+                SeRenderer.setShake(s, frames);
+            } else {
+                warn('渲染器不支持震动，已跳过');
             }
             return;
         }

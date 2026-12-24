@@ -1,6 +1,6 @@
 # ui/map-editor —— 地图与图块
 
-`editor/js/{mapview,tileset,tiledit}.js` + `js/{SeMap,SeTileset,SeAutoTile,SeRenderer}.js`
+`editor/js/{mapview,tileset,tiledit}.js` + `player/{SeMap,SeTileset,SeAutoTile,SeRenderer}.js`
 
 ## 编辑视图（`mapview.js`）
 
@@ -17,9 +17,9 @@
 - `passageText(id)`、`cover(id)`（`c2`）；
 - `autoSlot(id)`：负数 id → 自动槽位。
 
-通行位：`上 1 / 右 2 / 下 8 / 左 4`（0=可通行）。位定义在 `js/core/SeConfig.js` 的 `DIR_MASK`。
+通行位：`上 1 / 右 2 / 下 8 / 左 4`（0=可通行）。位定义在 `player/core/SeConfig.js` 的 `DIR_MASK`。
 
-## 自动图块（`js/map/SeAutoTile.js`）
+## 自动图块（`player/map/SeAutoTile.js`）
 
 负数 id 表示自动图块：`id = -(slot + 1)`（`-2 → auto[1]` … `-8 → auto[7]`），`-1` 是唯一空图块（橡皮擦本质画 `-1`），`auto[0]` 为占位空位，没有 `-9` 自动图块。
 

@@ -31,7 +31,7 @@ sandbox.SeConfig = {
 sandbox.addEventListener = (name, fn) => {
     (listeners[name] = listeners[name] || []).push(fn);
 };
-vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js', 'input', 'SeInput.js'), 'utf8'), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'player', 'input', 'SeInput.js'), 'utf8'), sandbox);
 const SeInput = sandbox.SeInput;
 SeInput.init();
 

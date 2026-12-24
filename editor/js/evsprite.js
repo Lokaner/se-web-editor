@@ -1,7 +1,7 @@
 /**
  * evsprite.js — 事件行走图：按游戏里的姿势把事件第一页的形象画到格子上
  *
- * 规则与运行时（js/actor/SeEvent.js）保持一致：
+ * 规则与运行时（player/actor/SeEvent.js）保持一致：
  *   4×4 帧表，frameW = 宽/4、frameH = 高/4
  *   headIndex 0–15 → 列 = headIndex % 4，行 = 行 = floor(headIndex / 4)
  *   贴图位置 dy = y*32 + 32 - FOOT_OFFSET - frameH（FOOT_OFFSET = 32/4 = 8）

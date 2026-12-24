@@ -13,6 +13,8 @@
     'use strict';
 
     const DRAFT_PREFIX = 'seweb:draft:';
+    // PLUGIN API：导出目标区分（compatible 保持现有兼容格式；full 追加 UI.json 与插件 sidecar）
+    const EXPORT_TARGETS = Object.freeze({ compatible: 'compatible', full: 'full' });
 
     /* ================= 导出器 ================= */
 
@@ -152,13 +154,28 @@
      * @param {{def:Object, raw:Object, rawText:string, path:string, style?:Object}} entry
      * @returns {{obj:Object, text:string, changed:boolean}}
      */
-    function buildDbJson(entry) {
+    function buildDbJson(entry, target) {
         if (!entry || !entry.raw) throw new Error('设置还没载入');
         const ser = global.SeSerialize;
         if (!ser) throw new Error('缺少 serialize.js');
+        const mode = target === 'full' ? 'full' : 'compatible';
         const style = entry.style || ser.detect(entry.rawText || '');
-        const text = ser.dump(entry.raw, style);
-        return { obj: entry.raw, text, changed: text !== entry.rawText };
+        let data = entry.raw;
+        let sidecar = null;
+        const plugin = global.SePlugin;
+        if (plugin && plugin.schema && typeof plugin.schema.applyExportStrategy === 'function' && entry.def && entry.def.key) {
+            try {
+                const r = plugin.schema.applyExportStrategy(entry.def.key, entry.raw, mode);
+                if (r && r.raw !== undefined) data = r.raw;
+                if (r && r.sidecar) sidecar = r.sidecar;
+            } catch (e) {
+                console.warn('[Save] 插件导出策略失败：' + entry.def.key, e);
+            }
+        }
+        const text = ser.dump(data, style);
+        const out = { obj: data, text, changed: text !== entry.rawText };
+        if (sidecar) out.sidecar = sidecar;
+        return out;
     }
 
     /**
@@ -169,6 +186,7 @@
     function planSaveAll(input) {
         const files = [];
         const it = input || {};
+        const target = it.target === 'full' ? 'full' : 'compatible';
         if (it.map) {
             try {
                 files.push(...planSave(it.map));
@@ -181,9 +199,36 @@
         for (const key of Object.keys(dbs)) {
             const entry = dbs[key];
             if (!entry) continue;
-            const r = buildDbJson(entry);
-            if (!r.changed) continue;
+            const r = buildDbJson(entry, target);
+            if (!r.changed && !r.sidecar) continue;
             files.push({ path: entry.path, text: r.text, backupText: entry.rawText });
+            if (r.sidecar) {
+                let scText = r.sidecar.text;
+                if (typeof scText !== 'string') {
+                    const ser = global.SeSerialize;
+                    const scData = r.sidecar.data;
+                    scText = (ser && typeof ser.dump === 'function')
+                        ? ser.dump(scData, entry.style || ser.detect(entry.rawText || ''))
+                        : JSON.stringify(scData, null, 2);
+                }
+                files.push({ path: r.sidecar.path, text: scText, backupText: null });
+            }
+        }
+        // PLUGIN API：完整导出附带 UI.json（兼容导出不生成，保持旧行为）
+        if (target === 'full') {
+            const plugin = global.SePlugin;
+            if (plugin && plugin.ui && typeof plugin.ui.createUIDocument === 'function') {
+                try {
+                    const doc = plugin.ui.createUIDocument();
+                    files.push({
+                        path: it.uiPath || 'UI.json',
+                        text: JSON.stringify(doc, null, 2) + '\n',
+                        backupText: null
+                    });
+                } catch (e) {
+                    console.warn('[Save] 生成 UI.json 失败', e);
+                }
+            }
         }
         return files;
     }
@@ -459,6 +504,7 @@
     /* ================= 对外暴露 ================= */
 
     global.Save = {
+        EXPORT_TARGETS,
         // 导出器
         encodeRLE,
         decodeRLE,

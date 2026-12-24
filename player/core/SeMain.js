@@ -64,6 +64,31 @@
             SeTouch.init('touchCanvas');
             await SeTouch.loadSkin();
 
+            // 8.5 运行期 UI（标题 / HUD / 菜单 / 存读档）
+            async function resetGame() {
+                if (window.SeCommand && SeCommand.reset) SeCommand.reset();
+                if (window.SeAudio && SeAudio.stopAll) SeAudio.stopAll();
+                if (window.SeRenderer && SeRenderer.resetTint) SeRenderer.resetTint();
+                if (window.SeRenderer && SeRenderer.resetShake) SeRenderer.resetShake();
+                if (window.SeUI && SeUI.clearElements) SeUI.clearElements();
+                if (window.SeTouch && SeTouch.reset) SeTouch.reset();
+                SeInterpreter.init(system);
+                const ok = await SeInterpreter.loadMap(system.StartMapID);
+                if (!ok) throw new Error('起始地图加载失败');
+                await SePlayer.init(system, roleJson.roleList);
+                SeCamera.setTarget(SePlayer);
+                SeCamera.setSmoothness(0);
+                SeCamera.reset();
+            }
+            if (window.SeRuntimeUI && typeof SeRuntimeUI.init === 'function') {
+                await SeRuntimeUI.init({
+                    system: system,
+                    roleList: roleJson.roleList,
+                    showTitle: true,
+                    onResetGame: resetGame
+                });
+            }
+
             // 9. 启动循环
             SeRunner.start();
             console.log('游戏已启动');

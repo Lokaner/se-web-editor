@@ -6,7 +6,7 @@ import vm from 'node:vm';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 globalThis.window = globalThis;
-vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', 'render', 'SeTint.js'), 'utf8'), { filename: 'SeTint.js' });
+vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'player', 'render', 'SeTint.js'), 'utf8'), { filename: 'SeTint.js' });
 
 const T = globalThis.SeTint;
 let pass = 0, fail = 0;

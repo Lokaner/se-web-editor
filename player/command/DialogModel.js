@@ -314,41 +314,63 @@
     // ==================== 普通模式 ====================
 
     function drawNormal(ctx, chars, displayed, place, showBg) {
+        const runtime = window.SeRuntimeUI;
+        const layout = runtime && runtime.getLayout ? runtime.getLayout() : null;
+        const dl = layout ? layout.dialog : {
+            x: DIALOG.x,
+            w: DIALOG.w,
+            h: DIALOG.h,
+            padX: DIALOG.paddingX,
+            padY: DIALOG.paddingY,
+            maxLines: DIALOG.maxLines,
+            fontSize: DIALOG.fontSize,
+            lineHeight: DIALOG.lineHeight
+        };
+        const W = SeUI.LOGICAL_WIDTH;
+        const H = SeUI.LOGICAL_HEIGHT;
+        const fontSize = dl.fontSize !== undefined ? dl.fontSize : dl.font;
+        const lineHeight = dl.lineHeight !== undefined ? dl.lineHeight : dl.lineH;
         let y;
-        if (place === 1) y = DIALOG.yTop;
-        else if (place === 2) y = DIALOG.yMiddle;
-        else y = DIALOG.yBottom;
+        if (place === 1) y = layout ? dl.padY + 8 : DIALOG.yTop;
+        else if (place === 2) y = (H - dl.h) / 2;
+        else y = dl.y;
 
-        const x = DIALOG.x;
-        const w = DIALOG.w;
-        const h = DIALOG.h;
+        const x = dl.x;
+        const w = dl.w;
+        const h = dl.h;
 
         if (showBg) {
             const skin = SeUI.getSkin();
             const tile = CFG.UI_TILES.dialogBox;
-            if (skin && tile) {
+            if (skin && tile && SeUI.drawNineSlice) {
                 SeUI.drawNineSlice(ctx, skin, tile, x, y, w, h);
             } else {
-                ctx.fillStyle = 'rgba(0,0,0,0.85)';
-                ctx.fillRect(x, y, w, h);
-                ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-                ctx.lineWidth = 3;
-                ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+                if (runtime && runtime.drawPanel) {
+                    runtime.drawPanel(ctx, 'box', x, y, w, h);
+                } else {
+                    ctx.fillStyle = 'rgba(0,0,0,0.85)';
+                    ctx.fillRect(x, y, w, h);
+                    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+                    ctx.lineWidth = 3;
+                    ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+                }
             }
         }
 
         ctx.save();
         ctx.textBaseline = 'top';
+        ctx.font = fontSize + 'px sans-serif';
 
-        const maxWidth = w - DIALOG.paddingX * 2;
-        const lines = wrapChars(ctx, chars, maxWidth, DIALOG.fontSize, DIALOG.fontFamily);
+        const maxWidth = w - dl.padX * 2;
+        const lines = wrapChars(ctx, chars, maxWidth, fontSize, 'sans-serif');
+        const defaultColor = layout && CFG.UI_COLORS ? CFG.UI_COLORS.dialogue : DIALOG.textColor;
 
         drawChars(
             ctx, lines, displayed,
-            x + DIALOG.paddingX, y + DIALOG.paddingY,
-            DIALOG.lineHeight, DIALOG.maxLines,
-            DIALOG.fontSize, DIALOG.fontFamily,
-            DIALOG.textColor
+            x + dl.padX, y + dl.padY,
+            lineHeight, dl.maxLines || 3,
+            fontSize, 'sans-serif',
+            defaultColor
         );
 
         ctx.restore();
@@ -357,6 +379,23 @@
     // ==================== 对话模式（气泡） ====================
 
     function drawBubble(ctx, chars, displayed, targetID, context) {
+        const runtime = window.SeRuntimeUI;
+        const layout = runtime && runtime.getLayout ? runtime.getLayout() : null;
+        const bl = layout ? layout.bubble : {
+            minW: 0,
+            maxW: BUBBLE.maxWidth,
+            minH: 0,
+            padX: BUBBLE.paddingX,
+            padY: BUBBLE.paddingY,
+            lineHeight: BUBBLE.lineHeight,
+            fontSize: BUBBLE.fontSize,
+            maxLines: BUBBLE.maxLines,
+            gap: BUBBLE.gap,
+            tailW: 16,
+            tailH: 12,
+            tailInset: 0
+        };
+        const colors = CFG.UI_COLORS || {};
         // 1. 找目标世界坐标
         let worldX, worldY;
         if (targetID === 0 || targetID === undefined) {
@@ -391,13 +430,20 @@
         const cam = SeCamera.getPosition();
         const screenX = worldX - cam.x;
         const screenY = worldY - cam.y;
+        // 地图画布（512×320）→ UI 逻辑画布（1152×720）
+        const uiScaleX = SeUI.LOGICAL_WIDTH / CFG.VIEW_WIDTH;
+        const uiScaleY = SeUI.LOGICAL_HEIGHT / CFG.VIEW_HEIGHT;
+        const tipX = screenX * uiScaleX;
+        const tipY = screenY * uiScaleY;
 
         // 3. 测量文本尺寸（按完整文本，避免打字中尺寸变化）
         ctx.save();
         ctx.textBaseline = 'top';
+        const fontSize = bl.fontSize !== undefined ? bl.fontSize : bl.font;
+        const lineHeight = bl.lineHeight !== undefined ? bl.lineHeight : bl.lineH;
 
-        const maxTextWidth = BUBBLE.maxWidth - BUBBLE.paddingX * 2;
-        const lines = wrapChars(ctx, chars, maxTextWidth, BUBBLE.fontSize, BUBBLE.fontFamily);
+        const maxTextWidth = bl.maxW - bl.padX * 2;
+        const lines = wrapChars(ctx, chars, maxTextWidth, fontSize, 'sans-serif');
 
         // 计算文字实际最大宽度
         let textW = 0;
@@ -405,35 +451,39 @@
             const runs = buildRuns(line);
             let lw = 0;
             for (const run of runs) {
-                ctx.font = buildFont(run, BUBBLE.fontSize, BUBBLE.fontFamily);
+                ctx.font = buildFont(run, fontSize, 'sans-serif');
                 lw += ctx.measureText(run.text).width;
             }
             if (lw > textW) textW = lw;
         }
 
-        const bubbleW = Math.ceil(textW + BUBBLE.paddingX * 2);
-        const bubbleH = lines.length * BUBBLE.lineHeight + BUBBLE.paddingY * 2;
+        let bubbleW = Math.ceil(textW + bl.padX * 2);
+        if (bubbleW < bl.minW) bubbleW = bl.minW;
+        if (bubbleW > bl.maxW) bubbleW = bl.maxW;
+        let bubbleH = Math.max(bl.minH, lines.length * lineHeight + bl.padY * 2);
 
-        // 4. 气泡居中在头顶，底部贴着头顶
-        let bx = screenX - bubbleW / 2;
-        let by = screenY - bubbleH - BUBBLE.gap;
+        // 4. 尾尖指向目标（气泡尾在左下，距左边 tailInset）
+        let bx = tipX - (bl.tailInset + bl.tailW / 2);
+        let by = tipY - bubbleH - bl.tailH - bl.gap;
 
         // 5. 钳制到屏幕内
-        const margin = 8;
+        const margin = Math.max(6, 8 * (layout ? layout.scale : 1));
         if (bx < margin) bx = margin;
         if (bx + bubbleW > SeUI.LOGICAL_WIDTH - margin) {
             bx = SeUI.LOGICAL_WIDTH - margin - bubbleW;
         }
         if (by < margin) by = margin;
-        if (by + bubbleH > SeUI.LOGICAL_HEIGHT - margin) {
-            by = SeUI.LOGICAL_HEIGHT - margin - bubbleH;
+        if (by + bubbleH + bl.tailH > SeUI.LOGICAL_HEIGHT - margin) {
+            by = SeUI.LOGICAL_HEIGHT - margin - bubbleH - bl.tailH;
         }
 
         // 6. 画气泡背景（九宫格）
         const skin = SeUI.getSkin();
         const boxTile = CFG.UI_TILES.bubbleBox;
-        if (skin && boxTile) {
+        if (skin && boxTile && SeUI.drawNineSlice) {
             SeUI.drawNineSlice(ctx, skin, boxTile, bx, by, bubbleW, bubbleH);
+        } else if (runtime && runtime.drawPanel) {
+            runtime.drawPanel(ctx, 'mini', bx, by, bubbleW, bubbleH);
         } else {
             ctx.fillStyle = 'rgba(0,0,0,0.85)';
             ctx.fillRect(bx, by, bubbleW, bubbleH);
@@ -446,18 +496,26 @@
         const tailTile = CFG.UI_TILES.bubbleTail;
         if (skin && tailTile) {
             const [tsx, tsy, tsw, tsh] = tailTile;
-            const tx = bx + bubbleW / 2 - tsw / 2;
+            const tx = bx + bl.tailInset;
             const ty = by + bubbleH;
-            ctx.drawImage(skin, tsx, tsy, tsw, tsh, tx, ty, tsw, tsh);
+            ctx.drawImage(skin, tsx, tsy, tsw, tsh, tx, ty, bl.tailW, bl.tailH);
+        } else {
+            ctx.fillStyle = colors.bubbleText || '#00c0e3';
+            ctx.beginPath();
+            ctx.moveTo(bx + bl.tailInset, by + bubbleH);
+            ctx.lineTo(bx + bl.tailInset + bl.tailW, by + bubbleH);
+            ctx.lineTo(bx + bl.tailInset + bl.tailW / 2, by + bubbleH + bl.tailH);
+            ctx.closePath();
+            ctx.fill();
         }
 
         // 8. 画文字
         drawChars(
             ctx, lines, displayed,
-            bx + BUBBLE.paddingX, by + BUBBLE.paddingY,
-            BUBBLE.lineHeight, BUBBLE.maxLines,
-            BUBBLE.fontSize, BUBBLE.fontFamily,
-            BUBBLE.textColor
+            bx + bl.padX, by + bl.padY,
+            lineHeight, bl.maxLines || 3,
+            fontSize, 'sans-serif',
+            colors.bubbleText || BUBBLE.textColor
         );
 
         ctx.restore();

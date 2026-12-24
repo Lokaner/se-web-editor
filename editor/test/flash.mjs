@@ -29,7 +29,7 @@ globalThis.SePlayer = { getSprite: () => null };
 globalThis.SeEvent = { getSprites: () => [] };
 globalThis.SeCamera = { getPosition: () => ({ x: 0, y: 0 }) };
 
-for (const f of ['js/render/SeTint.js', 'js/render/SeRenderer.js', 'js/command/PictureModel.js']) {
+for (const f of ['player/render/SeTint.js', 'player/render/SeRenderer.js', 'player/command/PictureModel.js']) {
     vm.runInThisContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), { filename: f });
 }
 

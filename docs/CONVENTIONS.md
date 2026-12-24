@@ -10,9 +10,8 @@
 | `docs/wiki/` | 文档对话 | 逐个数据库文件的实测页（Weapons / Armors / Items / Careers …） |
 | `docs/core/` `docs/ui/` `docs/dev/` | 文档对话维护，其余三方只读引用 | 模块实现说明 |
 | `core/` | core 对话 | 纯逻辑：文本序列化、指令树、解析/序列化 |
-| `js/` | core 对话 | 运行时引擎：解释器、事件、渲染、自动图块、指令处理器 |
+| `player/` | core 对话 | 运行时引擎：解释器、事件、渲染、自动图块、指令处理器；含 `player/README.md` 使用指南（无独立播放器网页） |
 | `tools/seweb/` | core 对话 | Se ↔ SeWeb 桥接 |
-| `index.html`（根） | core 对话 | 播放器入口 |
 | `editor/` | UI-桌面对话 | 编辑器外壳、面板、组件、`editor/test/` |
 | `mobile/` | UI-移动对话 | 移动端界面与 `mobile/test/` |
 
@@ -30,7 +29,7 @@
 
 ### 2. core 对话 `[core]`
 
-- 负责 `core/**`、`js/**`、`seweb/**`、根 `index.html`。
+- 负责 `core/**`、`player/**`、`seweb/**`。
 - 对外只暴露：`window.SeCore.serialize` / `commandTree` / `parse`，以及 `SeInterpreter`、`SeEvent`、`SeRenderer` 等既有模块。
 - 新增/修改 API：**先更新 `docs/core/*.md`**，再改代码，并补 `core/test/*`。
 - 不碰 `editor/**`、`mobile/**`。
@@ -39,13 +38,13 @@
 
 - 负责 `editor/**`（含 `editor/test/`）、`editor/index.html`、`editor/README.md`、`editor/css/**`。
 - 只通过 `window.SeCore` / `window.SeXxx` 调用逻辑，不复制 core 的算法。
-- 不碰 `core/**`、`js/**`、`seweb/**`、`mobile/**`、`docs/**`。
+- 不碰 `core/**`、`player/**`、`seweb/**`、`mobile/**`、`docs/**`。
 
 ### 4. UI-移动对话 `[ui-mobile]`
 
 - 负责 `mobile/**`（含 `mobile/test/`）、`mobile/index.html`、`mobile/README.md`。
 - 移动端**只读引用** `editor/js/` 里的共享模块；要改它们的行为，提出需求由 UI-桌面对话或 core 落地。
-- 不碰 `editor/**`、`core/**`、`js/**`、`seweb/**`、`docs/**`。
+- 不碰 `editor/**`、`core/**`、`player/**`、`seweb/**`、`docs/**`。
 
 ## 三、交接契约
 

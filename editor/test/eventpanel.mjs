@@ -257,12 +257,27 @@ const before = map.events.length;
 $('btnAddEvent')._h.click();
 checks.push(['新增事件生效', map.events.length === before + 1]);
 checks.push(['新增后自动选中', !$('eventEditor').classList.contains('hidden')]);
+const addedEv = map.events[map.events.length - 1];
+checks.push(['新建事件自带空行', addedEv.pages.length === 1
+    && addedEv.pages[0].CommandList.length === 1
+    && addedEv.pages[0].CommandList[0].type === 'AddModel'
+    && addedEv.pages[0].CommandList[0].layer === 0]);
+checks.push(['新建事件指令区显示「插入指令」空行', $('cmdList').children.length === 1
+    && String($('cmdList').children[0].className).indexOf('c-blank') >= 0
+    && $('cmdList').children[0].children.some((c) => c.textContent === '插入指令')]);
 
 // 新增事件页
 const ev = map.events.find((e) => e.id === EventPanel.getSelectedId());
 const p0 = ev.pages.length;
 $('btnAddPage')._h.click();
 checks.push(['新增事件页生效', ev.pages.length === p0 + 1]);
+const addedPage = ev.pages[ev.pages.length - 1];
+checks.push(['新增事件页自带空行', addedPage.CommandList.length === 1
+    && addedPage.CommandList[0].type === 'AddModel'
+    && addedPage.CommandList[0].layer === 0]);
+checks.push(['新增事件页指令区显示「插入指令」空行', $('cmdList').children.length === 1
+    && String($('cmdList').children[0].className).indexOf('c-blank') >= 0
+    && $('cmdList').children[0].children.some((c) => c.textContent === '插入指令')]);
 
 // 字段编辑触发 onChange
 const changedBefore = changes;
@@ -353,8 +368,8 @@ checks.push(['替换：弹窗是 14 个类别（类别 + 简述）', pickerItems
 checks.push(['替换：弹窗无空行/分支标记/移动步骤',
     !pickerItems().some((el) => el.children.some((c) => ['空行', '分支结束', '选项分支', '跳转标记', '移动一步']
         .indexOf(c.textContent) >= 0))]);
-checks.push(['替换：尚未支持的商店置灰',
-    pickerItems().some((el) => el.children.some((c) => c.textContent === '商店') && el.disabled)]);
+checks.push(['替换：商店指令已可选',
+    pickerItems().some((el) => el.children.some((c) => c.textContent === '商店') && !el.disabled)]);
 pickInline('进行一些运算');
 checks.push(['替换：换成变量并保留 layer',
     menuList.length === 3 && menuList[1].type === 'VariableModel' && menuList[1].layer === 0]);

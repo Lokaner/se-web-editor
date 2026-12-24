@@ -242,7 +242,8 @@
         // 自动事件在两次循环之间会短暂 isRunning=false，用 autorunBusy 补上这段空档，
         // 否则玩家能在每个循环边界「溜」一格
         const autorun = !!(window.SeEvent && typeof SeEvent.hasAutorunBusy === 'function' && SeEvent.hasAutorunBusy());
-        const blocking = !!(window.SeCommand && SeCommand.isRunning()) || autorun || scriptLock;
+        const uiBlocking = !!(window.SeRuntimeUI && typeof SeRuntimeUI.isWorldBlocked === 'function' && SeRuntimeUI.isWorldBlocked());
+        const blocking = !!(window.SeCommand && SeCommand.isRunning()) || autorun || uiBlocking || scriptLock;
 
         // 已经开始的一格必须走完：事件中途开始阻塞也照样走完，不卡在半格
         if (moving) {

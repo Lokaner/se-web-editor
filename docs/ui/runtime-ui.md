@@ -78,7 +78,7 @@
 - **气泡验证**：气泡底实测 `(0,192,226)` ≈ `mini` 源色 `(0,192,227)`；气泡尾为青色，与 `triangle` 对应（已确认）。
 - 本皮肤中 `hp2` 与 `hp1` 同色 `(222,60,60)`，`hp3` 为紫色 `(182,30,163)`；`hpbg1`/`hpbg2`/`hpbg3` 为 `(204,204,204)`，满血时被血条填充盖住。
 - 补充截图（2026-12-20）中：`box` 用作普通对话框与选项框底，`mini` 用作气泡底，`triangle` 用作气泡尾；`check`/`cross` 尚未在截图中对应到。
-- **Web 端实现**：本仓库 `js/core/SeConfig.js` 已按截图统一为 `dialogBox = box`、`bubbleBox = mini`、`bubbleTail = triangle`（`editor/test/skin.mjs` 覆盖）。
+- **Web 端实现**：本仓库 `player/core/SeConfig.js` 已按截图统一为 `dialogBox = box`、`bubbleBox = mini`、`bubbleTail = triangle`（`editor/test/skin.mjs` 覆盖）。
 - 标题菜单底框（第 2 节）颜色不与上述切片直接吻合，所用资源待确认。
 
 ## 2. 标题画面（title）

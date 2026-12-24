@@ -845,7 +845,7 @@
     let tintCanvas = null;
 
     /**
- * 逐像素上色（与引擎 js/render/SeTint.js、游戏 wiki 的顺序一致）：
+ * 逐像素上色（与引擎 player/render/SeTint.js、游戏 wiki 的顺序一致）：
      *   1. RGB：-100~100 → ±255 通道偏移，先加偏移、**暂不裁剪**
      *   2. 灰度：用加完偏移（未裁剪）的像素算 Rec.601 亮度，往亮度靠拢 gray%
      *   3. 四舍五入并裁剪到 0~255

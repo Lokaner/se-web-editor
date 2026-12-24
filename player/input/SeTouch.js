@@ -54,7 +54,11 @@
 
     // 是否响应触摸/鼠标（编辑器试玩关闭时置 false）
     let active = true;
+    // 隐藏输入：既停止绘制，也停止响应触摸/鼠标
+    let hidden = false;
     let listenersBound = false;
+    // 整体透明度：普通游戏 0.5，菜单/面板遮罩下压暗，标题 0
+    let visualAlpha = 0.5;
 
     // ========== 初始化 ==========
 
@@ -115,7 +119,7 @@
      * 返回 'up' / 'down' / 'left' / 'right' 或 null
      */
     function hitDpad(x, y) {
-        const d = TOUCH.dpad;
+        const d = getCurrentLayout().dpad;
         if (x < d.x || x > d.x + d.size) return null;
         if (y < d.y || y > d.y + d.size) return null;
 
@@ -136,7 +140,7 @@
      * 返回 key 或 null
      */
     function hitButton(x, y) {
-        for (const b of TOUCH.buttons) {
+        for (const b of getCurrentLayout().buttons) {
             if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
                 return b.key;
             }
@@ -144,10 +148,21 @@
         return null;
     }
 
+    function getCurrentLayout() {
+        if (typeof CFG.getTouchLayout === 'function' && canvas) {
+            return CFG.getTouchLayout(canvas.width, canvas.height);
+        }
+        const d = TOUCH.dpad;
+        return {
+            dpad: { x: d.x, y: d.y, size: d.size },
+            buttons: TOUCH.buttons
+        };
+    }
+
     // ========== 触摸事件 ==========
 
     function onTouchStart(e) {
-        if (!active) return;
+        if (!active || hidden) return;
         e.preventDefault();
         for (const touch of e.changedTouches) {
             const {
@@ -163,7 +178,7 @@
     }
 
     function onTouchEnd(e) {
-        if (!active) return;
+        if (!active || hidden) return;
         e.preventDefault();
         for (const touch of e.changedTouches) {
             const target = touchMap[touch.identifier];
@@ -187,7 +202,7 @@
     // ========== 鼠标事件（PC 调试） ==========
 
     function onMouseDown(e) {
-        if (!active) return;
+        if (!active || hidden) return;
         const {
             x,
             y
@@ -200,7 +215,7 @@
     }
 
     function onMouseUp(e) {
-        if (!active) return;
+        if (!active || hidden) return;
         if (mouseTarget) {
             releaseTarget(mouseTarget);
             mouseTarget = null;
@@ -271,14 +286,18 @@
         if (!ctx || !skinImg) return;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+        if (visualAlpha <= 0 || hidden) return;
+        ctx.save();
+        ctx.globalAlpha = visualAlpha;
         drawDpad();
         drawButtons();
+        ctx.restore();
     }
 
     // ---------- 方向键 ----------
 
     function drawDpad() {
-        const d = TOUCH.dpad;
+        const d = getCurrentLayout().dpad;
 
         // 1. 底图（整张正方形）
         if (UI_TILES.dpadSkin) {
@@ -304,10 +323,10 @@
      * @param {number} frame 当前帧（0 ~ duration）
      */
     function drawRipple(dir, frame) {
-        const d = TOUCH.dpad;
+        const d = getCurrentLayout().dpad;
         const t = frame / TOUCH.rippleDuration; // 0~1
         const scale = 1 + (TOUCH.rippleScale - 1) * t;
-        const alpha = TOUCH.rippleAlpha * (1 - t);
+        const alpha = visualAlpha * TOUCH.rippleAlpha * (1 - t);
 
         // 三角形的三个顶点
         const tri = getTrianglePoints(dir, d.x, d.y, d.size);
@@ -411,7 +430,7 @@
     // ---------- ABXY ----------
 
     function drawButtons() {
-        for (const b of TOUCH.buttons) {
+        for (const b of getCurrentLayout().buttons) {
             const s = btnStates[b.key];
             const tile = UI_TILES[b.skin];
             if (!tile) continue;
@@ -435,24 +454,65 @@
         }
     }
 
+    /** 松开全部触摸/鼠标按住的键，并通知 SeInput 清除触摸按键 */
+    function releaseAll() {
+        for (const dir in dpadState) {
+            const s = dpadState[dir];
+            if (s.pressed) {
+                s.pressed = false;
+                if (window.SeInput && typeof SeInput.setTouchButton === 'function') {
+                    SeInput.setTouchButton(dir, false);
+                }
+            }
+            s.ripple = -1;
+        }
+        for (const key in btnStates) {
+            const s = btnStates[key];
+            if (s.pressed) {
+                s.pressed = false;
+                if (window.SeInput && typeof SeInput.setTouchButton === 'function') {
+                    SeInput.setTouchButton(key, false);
+                }
+            }
+            s.scale = 1;
+        }
+        for (const k of Object.keys(touchMap)) delete touchMap[k];
+        mouseTarget = null;
+    }
+
+    /** 隐藏输入：立即清掉按住状态并释放按键，隐藏期间不绘制也不响应 */
+    function setHidden(v) {
+        const next = !!v;
+        if (next === hidden) return;
+        hidden = next;
+        if (hidden) releaseAll();
+    }
+
+    function isHidden() {
+        return hidden;
+    }
+
     /**
      * 开关触摸/鼠标响应（编辑器试玩关闭时置 false）
      * @param {boolean} v
      */
     function setActive(v) {
         active = !!v;
-        if (!active) {
-            mouseTarget = null;
-            for (const k of Object.keys(touchMap)) delete touchMap[k];
-        }
+        if (!active) releaseAll();
     }
 
     /** 传送后清掉触摸/鼠标按住的键位显示与触摸映射，避免继承传送前的按住状态 */
     function reset() {
-        for (const dir in dpadState) dpadState[dir].pressed = false;
-        for (const key in btnStates) btnStates[key].pressed = false;
-        for (const k of Object.keys(touchMap)) delete touchMap[k];
-        mouseTarget = null;
+        releaseAll();
+    }
+
+    /** 整体透明度（0 隐藏 / 0.5 普通 / 更低表示压暗） */
+    function setVisualAlpha(v) {
+        visualAlpha = Math.max(0, Math.min(1, Number(v)));
+    }
+
+    function getVisualAlpha() {
+        return visualAlpha;
     }
 
     // ========== 对外暴露 ==========
@@ -463,6 +523,10 @@
         update: update,
         draw: draw,
         setActive: setActive,
-        reset: reset
+        reset: reset,
+        setHidden: setHidden,
+        isHidden: isHidden,
+        setVisualAlpha: setVisualAlpha,
+        getVisualAlpha: getVisualAlpha
     };
 })();

@@ -3,7 +3,8 @@
  * 事件指令解释器：把 PageList[x].CommandList 的扁平指令跑成流程
  *
  * 已实现（语义来自真实数据 + wiki 指令 JSON 一览）：
- *   VariableModel  变量 赋值/加/减（常量或另一个变量）、开关、独立开关
+ *   VariableModel  变量 赋值/加/减（常量或另一个变量）、开关、独立开关、
+ *                  增减物品/武器/防具/金钱（kind 4/5/6/7；库存状态供背包界面读取）
  *   DecideModel    条件成立才执行块内指令（块以同层 JudgeEndModel 结束），支持同层 ElseModel「否则」
  *   OptionModel    选项菜单：ElseModel.content 是选项文字，选中后只跑对应分支
  *   LoopModel      循环执行块内指令；用「更多 → 跳出循环」退出（另有安全上限防死循环）
@@ -26,12 +27,19 @@
 
     let vars = [];               // 变量表（system.Variables）
     let switches = [];           // 开关表（system.Switches）
+    let items = [];              // 持有物品数量（下标 = 物品 id，goodslist）
+    let weapons = [];            // 持有武器数量（下标 = 武器 id）
+    let armors = [];             // 持有防具数量（下标 = 防具 id）
+    let money = 0;               // 持有金钱
     let steps = 0;
     const warned = new Set();
 
     let token = 0;               // 每次 reset 递增，用来取消「等待中」的等待/点击
     let pendingClick = null;     // 等待地图点击时挂起的 resolve
     let clickCanvas = null;      // 已绑定的画布（播放器 / 试玩浮层）
+    let clickHandler = null;     // 当前 pointerdown 监听函数（换画布时移除旧监听）
+    let clickListenerRoot = null;
+    let clickListenerCapture = false;
 
     let commonEvents = [];       // 公共事件表（commonevent.json 的 CommonevList）
     let commonDepth = 0;         // 公共事件嵌套层数（防互相调用）
@@ -61,7 +69,7 @@
     // 特殊控制流（用异常做栈展开）
     const ABORT = { __se: 'abort' };   // 事件中断（MoreModel 模式 3）
     const BREAK = { __se: 'break' };   // 跳出循环（MoreModel 模式 7）
-    // 移动方向工具（不依赖 core/move.js，播放器根目录 index.html 不加载 core）
+    // 移动方向工具（不依赖 core/move.js，播放器运行时可不加载编辑器核心）
     const MOVE_DIRS = ['down', 'left', 'right', 'up'];
     const MOVE_VEC = {
         up: { dx: 0, dy: -1 }, down: { dx: 0, dy: 1 },
@@ -91,6 +99,10 @@
     function init(system) {
         vars = (system && system.Variables ? system.Variables : []).map((v) => Number(v) || 0);
         switches = (system && system.Switches ? system.Switches : []).map((v) => (v ? 1 : 0));
+        items = [];
+        weapons = [];
+        armors = [];
+        money = 0;
         steps = 0;
         resetCommonState();
     }
@@ -125,6 +137,74 @@
         if (i >= switches.length) switches.length = i + 1;
         switches[i] = v ? 1 : 0;
         notifyEventFlags();
+    }
+
+    /** 持久状态快照（变量 / 开关 / 库存）；复制，避免引用被后续修改 */
+    function getState() {
+        return {
+            vars: vars.slice(),
+            switches: switches.slice(),
+            inventory: getInventory()
+        };
+    }
+
+    function setState(state) {
+        if (state) {
+            if (Array.isArray(state.vars)) vars = state.vars.map((v) => Math.trunc(Number(v) || 0));
+            if (Array.isArray(state.switches)) switches = state.switches.map((v) => (v ? 1 : 0));
+            if (state.inventory && typeof state.inventory === 'object') setInventory(state.inventory);
+        }
+        notifyEventFlags();
+        return getState();
+    }
+
+    /* ---------------- 库存（物品 / 武器 / 防具 / 金钱） ---------------- */
+
+    function invArray(kind) {
+        let k = kind;
+        if (typeof k === 'number') k = ({ 4: 'items', 5: 'weapons', 6: 'armors' })[k];
+        if (k === 'items' || k === 'item' || k === 'itemCount') return items;
+        if (k === 'weapons' || k === 'weapon' || k === 'weaponCount') return weapons;
+        if (k === 'armors' || k === 'armor' || k === 'armorCount') return armors;
+        return null;
+    }
+
+    function getInventory() {
+        return { items: items.slice(), weapons: weapons.slice(), armors: armors.slice(), money: money };
+    }
+
+    function setInventory(inv) {
+        if (!inv || typeof inv !== 'object') return getInventory();
+        const copy = (a) => (Array.isArray(a) ? a.map((v) => Math.trunc(Number(v) || 0)) : []);
+        items = copy(inv.items);
+        weapons = copy(inv.weapons);
+        armors = copy(inv.armors);
+        money = Math.trunc(Number(inv.money) || 0);
+        return getInventory();
+    }
+
+    /** 直接增减库存（界面用：快捷使用消耗物品等）；返回该对象的新数量 */
+    function addInventory(kind, id, delta) {
+        const arr = invArray(kind);
+        id = Math.trunc(Number(id));
+        const d = Math.trunc(Number(delta) || 0);
+        if (!arr || !Number.isFinite(id) || id < 0) return 0;
+        while (arr.length <= id) arr.push(0);
+        const before = Math.trunc(Number(arr[id]) || 0);
+        const next = before + d;
+        arr[id] = next;
+        return next;
+    }
+
+    /** 执行指定公共事件（物品 eventid 使用效果等）；返回是否已触发 */
+    function triggerCommonEvent(id) {
+        const ce = commonEvents.find((c) => (c.id | 0) === (id | 0));
+        if (!ce || !Array.isArray(ce.commandList) || !ce.commandList.length) return false;
+        if (!window.SeCommand || typeof SeCommand.run !== 'function') return false;
+        if (typeof SeCommand.isRunning === 'function' && SeCommand.isRunning()) return false;
+        Promise.resolve(SeCommand.run(ce.commandList, { commonId: id | 0 }))
+            .catch(() => { /* SeCommand 已记录错误 */ });
+        return true;
     }
 
     /** 变量/开关改动后立即让事件重判当前页（切页会重置动画） */
@@ -228,6 +308,37 @@
             return;
         }
 
+        // 增减物品 / 武器 / 防具：parm = [4|5|6, 0加/1减, 对象 id, 数量(变量开关为1时为变量 id), 变量开关, 0]
+        if (kind === 4 || kind === 5 || kind === 6) {
+            const arr = kind === 4 ? items : (kind === 5 ? weapons : armors);
+            const targetId = id | 0;
+            if (targetId < 0) return;
+            while (arr.length <= targetId) arr.push(0);
+            const qty = parm[4] === 1 ? getVar(parm[3] | 0) : (Number(parm[3]) || 0);
+            const cur = Math.trunc(Number(arr[targetId]) || 0);
+            if (op === 1) {
+                // 减少：没有该对象时不执行
+                if (cur <= 0) return;
+                arr[targetId] = Math.max(0, cur - qty);
+            } else {
+                // 增加：数量为负会变成减少（网站口径）
+                arr[targetId] = cur + qty;
+            }
+            return;
+        }
+
+        // 金钱：[7, 0加/1减, 数量(变量开关为1时为变量 id), 0, 变量开关, 0]
+        if (kind === 7) {
+            const qty = parm[4] === 1 ? getVar(parm[2] | 0) : (Number(parm[2]) || 0);
+            if (op === 1) {
+                if (money <= 0) return;
+                money = Math.max(0, money - qty);
+            } else {
+                money += qty;
+            }
+            return;
+        }
+
         if (kind !== 0) { warnOnce('VariableModel(kind=' + kind + ')'); return; }
 
         const valType = parm[3];
@@ -244,13 +355,16 @@
     /* ---------------- 条件指令 ---------------- */
 
     // parm = [种类, 变量id, 比较符, 值, ?, ?]
+    // 结论来自原版标题地图的真实条件：点击变量成对判断 [≥N, ≤N+1] 才能覆盖
+    // 菜单的两格宽度（标题图与分支行为也逐行吻合），故 3 = ≥、4 = ≤，
+    // 剩余 5 = <（本地样本未使用 5）。
     const CMP = [
         (a, b) => a === b,
         (a, b) => a !== b,
         (a, b) => a > b,
-        (a, b) => a < b,
         (a, b) => a >= b,
-        (a, b) => a <= b
+        (a, b) => a <= b,
+        (a, b) => a < b
     ];
 
     function testDecide(parm) {
@@ -279,28 +393,77 @@
     function choose(labels) {
         return new Promise((resolve) => {
             let index = 0;
+            let scroll = 0;
             let cooldown = 2; // 跳过「刚关掉对话框的那一次 A」
             let settled = false;
+
+            function pressed(k) {
+                return SeInput.isPressed(k) || SeInput.isPressed(k.toUpperCase());
+            }
+            function consume(k) {
+                SeInput.consume(k);
+                SeInput.consume(k.toUpperCase());
+            }
+            function keepVisible() {
+                const runtime = window.SeRuntimeUI;
+                const layout = runtime && runtime.getLayout ? runtime.getLayout() : null;
+                const maxRows = layout ? layout.options.maxRows : 5;
+                if (index < scroll) scroll = index;
+                if (index >= scroll + maxRows) scroll = index - maxRows + 1;
+                if (scroll < 0) scroll = 0;
+            }
 
             const el = {
                 layer: 200,
                 update() {
                     if (settled) return;
                     if (cooldown > 0) { cooldown--; return; }
-                    if (SeInput.isPressed('UP')) {
-                        SeInput.consume('UP');
+                    if (pressed('up')) {
+                        consume('up');
                         index = (index + labels.length - 1) % labels.length;
-                    } else if (SeInput.isPressed('DOWN')) {
-                        SeInput.consume('DOWN');
+                        keepVisible();
+                    } else if (pressed('down')) {
+                        consume('down');
                         index = (index + 1) % labels.length;
-                    } else if (SeInput.isPressed('A')) {
-                        SeInput.consume('A');
+                        keepVisible();
+                    } else if (pressed('A')) {
+                        consume('A');
                         settled = true;
                         SeUI.removeElement(el);
                         resolve(index);
                     }
                 },
                 draw(ctx) {
+                    const runtime = window.SeRuntimeUI;
+                    const layout = runtime && runtime.getLayout && runtime.drawPanel ? runtime.getLayout() : null;
+                    if (layout) {
+                        const opt = layout.options;
+                        const font = opt.font || 25;
+                        const maxRows = opt.maxRows || 6;
+                        const visible = Math.min(labels.length, maxRows);
+                        const start = Math.max(0, Math.min(scroll, labels.length - visible));
+                        const boxH = visible * opt.rowH;
+                        const x = opt.x;
+                        const y = opt.bottom - boxH;
+
+                        runtime.drawPanel(ctx, 'box', x, y, opt.w, boxH);
+                        ctx.save();
+                        ctx.font = font + 'px sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        for (let r = 0; r < visible; r++) {
+                            const i = start + r;
+                            const rowY = y + r * opt.rowH;
+                            if (i === index) {
+                                runtime.drawPanel(ctx, 'select', x + opt.padX, rowY + opt.padY,
+                                    opt.w - opt.padX * 2, opt.rowH - opt.padY * 2);
+                            }
+                            ctx.fillStyle = layout ? (window.SeConfig && SeConfig.UI_COLORS ? SeConfig.UI_COLORS.white : '#fff') : '#fff';
+                            ctx.fillText(labels[i], x + opt.w / 2, rowY + opt.rowH / 2);
+                        }
+                        ctx.restore();
+                        return;
+                    }
                     const W = SeUI.LOGICAL_WIDTH;
                     const H = SeUI.LOGICAL_HEIGHT;
                     const padX = 16;
@@ -375,11 +538,13 @@
     function tileAt(lx, ly) {
         if (!window.SeMap || !window.SeCamera) return null;
         const cam = SeCamera.getPosition();
+        const zoom = (typeof SeCamera.getZoom === 'function' && SeCamera.getZoom() > 0) ? SeCamera.getZoom() : 1;
         const TS = (window.SeConfig && SeConfig.TILE_SIZE) || 32;
         const w = SeMap.getWidth();
         const h = SeMap.getHeight();
-        const x = Math.floor((cam.x + lx) / TS);
-        const y = Math.floor((cam.y + ly) / TS);
+        // 画面「特写」缩放时世界层按 zoom 放大，屏幕坐标先还原成世界坐标
+        const x = Math.floor((cam.x + lx / zoom) / TS);
+        const y = Math.floor((cam.y + ly / zoom) / TS);
         if (x < 0 || y < 0 || x >= w || y >= h) return null;
         return { x, y, abs: y * w + x };
     }
@@ -396,21 +561,39 @@
     /** 绑定点击来源（播放器 / 试玩浮层的 canvas 可能被 CSS 缩放，要换算回逻辑坐标） */
     function bindCanvas(canvas) {
         if (!canvas || clickCanvas === canvas) return;
+        if (clickCanvas && clickHandler && clickListenerRoot &&
+            typeof clickListenerRoot.removeEventListener === 'function') {
+            clickListenerRoot.removeEventListener('pointerdown', clickHandler, clickListenerCapture);
+        }
         clickCanvas = canvas;
-        const W = (window.SeUI && SeUI.LOGICAL_WIDTH) || 512;
-        const H = (window.SeUI && SeUI.LOGICAL_HEIGHT) || 320;
         const handler = (e) => {
             if (!pendingClick) return;
+            if (typeof e.button === 'number' && e.button !== 0) return;
             const r = canvas.getBoundingClientRect();
             if (!r || !r.width || !r.height) return;
+            // 点击坐标换算到地图画布像素（512×320 视口），不能用 UI 逻辑画布尺寸
+            const W = (canvas.width > 0 ? canvas.width : 0) ||
+                (window.SeRenderer && SeRenderer.VIEW_WIDTH) ||
+                (window.SeConfig && SeConfig.VIEW_WIDTH) || 512;
+            const H = (canvas.height > 0 ? canvas.height : 0) ||
+                (window.SeRenderer && SeRenderer.VIEW_HEIGHT) ||
+                (window.SeConfig && SeConfig.VIEW_HEIGHT) || 320;
             const lx = (e.clientX - r.left) * (W / r.width);
             const ly = (e.clientY - r.top) * (H / r.height);
             if (lx < 0 || ly < 0 || lx >= W || ly >= H) return;   // 点在画面外
             handleClick(lx, ly);
         };
         // 监听 window：UI / 触控画布盖在上面时，点击仍能收到
-        if (window.addEventListener) window.addEventListener('pointerdown', handler, true);
-        else canvas.addEventListener('pointerdown', handler);
+        clickHandler = handler;
+        if (window.addEventListener) {
+            clickListenerRoot = window;
+            clickListenerCapture = true;
+            window.addEventListener('pointerdown', handler, true);
+        } else {
+            clickListenerRoot = canvas;
+            clickListenerCapture = false;
+            canvas.addEventListener('pointerdown', handler);
+        }
     }
 
     /* ---------------- 输入数值 / 公共事件 / 跳转 ---------------- */
@@ -907,6 +1090,188 @@
         await h.execute(cmd, ctx);
     }
 
+    /** 系统操作：委托运行期 UI，面板类操作会阻塞事件直到面板关闭 */
+    async function runSysEve(cmd) {
+        const op = Number(cmd && cmd.operate) | 0;
+        const ui = window.SeRuntimeUI;
+        if (!ui || typeof ui.systemOperate !== 'function') {
+            warnOnce('SysEveModel');
+            return;
+        }
+        const my = token;
+        const handled = await ui.systemOperate(op);
+        if (handled === false) {
+            warnOnce('SysEveModel(operate=' + op + ')');
+        }
+        // 返回标题 / 读档 / 结束画面会重置解释器（token 变化），旧事件必须立刻中止
+        if (my !== token) throw ABORT;
+    }
+
+    /** 商店：委托运行期 UI，阻塞事件直到玩家关闭商店 */
+    async function runShop(cmd) {
+        const ui = window.SeRuntimeUI;
+        if (!ui || typeof ui.openShop !== 'function') {
+            warnOnce('ShopModel');
+            return;
+        }
+        const my = token;
+        const handled = await ui.openShop(cmd);
+        if (handled === false) warnOnce('ShopModel');
+        // 商店里可能通过公共事件触发返回标题/读档等重置解释器的操作，旧事件必须立刻中止
+        if (my !== token) throw ABORT;
+    }
+
+    // PLUGIN API：内建指令执行器表；runRange 不再写死 switch，插件可通过
+    // SePlugin.commands.registerCommand({ id, execute }) 追加或覆盖执行器。
+    const BUILTIN_EXECUTORS = Object.create(null);
+
+    BUILTIN_EXECUTORS.VariableModel = async function (cmd, ctx) {
+        runVariable(cmd.parm, ctx);
+    };
+
+    BUILTIN_EXECUTORS.AddModel = async function () { /* 空行占位 */ };
+
+    BUILTIN_EXECUTORS.DecideModel = async function (cmd, ctx, flow) {
+        const list = flow.list;
+        const i = flow.i;
+        const layer = flow.layer;
+        const end = findBlockEnd(list, i, layer);
+        let elseIdx = -1;
+        for (let j = i + 1; j < end; j++) {
+            if (list[j].type === 'ElseModel' && (list[j].layer || 0) === layer) {
+                elseIdx = j;
+                break;
+            }
+        }
+        if (testDecide(cmd.parm)) {
+            await runRange(list, i + 1, elseIdx >= 0 ? elseIdx : end, layer + 1, ctx);
+        } else if (elseIdx >= 0) {
+            await runRange(list, elseIdx + 1, end, layer + 1, ctx);
+        }
+        flow.next = end;
+    };
+
+    BUILTIN_EXECUTORS.OptionModel = async function (cmd, ctx, flow) {
+        const list = flow.list;
+        const i = flow.i;
+        const layer = flow.layer;
+        const end = findBlockEnd(list, i, layer);
+        const labels = (cmd.optionlist || []).slice();
+        const starts = [];
+        for (let j = i + 1; j < end; j++) {
+            const c = list[j];
+            if (c.type === 'ElseModel' && (c.layer || 0) === layer) starts.push(j);
+        }
+        if (starts.length === 0) {
+            await runRange(list, i + 1, end, layer + 1, ctx);
+        } else {
+            const texts = labels.length === starts.length
+                ? labels
+                : starts.map((s) => (list[s].content || '选项' + (starts.indexOf(s) + 1)));
+            const pick = await choose(texts);
+            const branchStart = starts[pick] + 1;
+            const branchEnd = pick + 1 < starts.length ? starts[pick + 1] : end;
+            await runRange(list, branchStart, branchEnd, layer + 1, ctx);
+        }
+        flow.next = end;
+    };
+
+    BUILTIN_EXECUTORS.LoopModel = async function (cmd, ctx, flow) {
+        const list = flow.list;
+        const i = flow.i;
+        const layer = flow.layer;
+        const end = findBlockEnd(list, i, layer);
+        let iters = 0;
+        while (iters < MAX_LOOP_ITERS && steps <= MAX_STEPS) {
+            try {
+                await runRange(list, i + 1, end, layer + 1, ctx);
+            } catch (e) {
+                if (e === BREAK) break;
+                throw e;
+            }
+            iters++;
+        }
+        if (iters >= MAX_LOOP_ITERS) {
+            console.warn(`[SeInterpreter] 循环达到上限 ${MAX_LOOP_ITERS} 次，已中止`);
+        }
+        flow.next = end;
+    };
+
+    BUILTIN_EXECUTORS.MoreModel = async function (cmd, ctx) {
+        const p = cmd.parm || [];
+        const mode = p[0] ?? 0;
+        if (mode === 0) {
+            const frames = Math.max(0, Math.min(600, p[1] | 0));
+            if (frames === 0) warnOnce('MoreModel 等待 0 帧：不会阻塞玩家');
+            const done = await waitFrames(frames, ctx);
+            if (!done) return 'return';
+        } else if (mode === 1) {
+            await runCommon(p[1] | 0, ctx);
+        } else if (mode === 3) {
+            throw ABORT;
+        } else if (mode === 4) {
+            const v = await readNumber();
+            setVar(p[1] | 0, v);
+        } else if (mode === 5) {
+            setTransientProxy(p, ctx);
+        } else if (mode === 6) {
+            const idx = p[1] | 0;
+            const abs = await waitClick();
+            if (abs == null) return 'return';
+            setVar(idx, abs);
+        } else if (mode === 7) {
+            throw BREAK;
+        } else {
+            warnOnce('MoreModel(mode=' + mode + ')');
+        }
+    };
+
+    BUILTIN_EXECUTORS.SysEveModel = async function (cmd) {
+        await runSysEve(cmd);
+    };
+
+    BUILTIN_EXECUTORS.ShopModel = async function (cmd) {
+        await runShop(cmd);
+    };
+
+    BUILTIN_EXECUTORS.JumpModel = async function (cmd, ctx) {
+        await doJump(cmd.parm, ctx);
+    };
+
+    BUILTIN_EXECUTORS.MoveModel = async function (cmd, ctx) {
+        await runMoveBlock(cmd, ctx);
+    };
+
+    BUILTIN_EXECUTORS.MoveItemModel = async function () { /* 已并入 MoveModel */ };
+    BUILTIN_EXECUTORS.JumpItemModel = async function () { /* 已并入 MoveModel */ };
+
+    BUILTIN_EXECUTORS.DialogModel = async function (cmd, ctx) { await callHandler(cmd, ctx); };
+    BUILTIN_EXECUTORS.PhotoModel = async function (cmd, ctx) { await callHandler(cmd, ctx); };
+    BUILTIN_EXECUTORS.PictureModel = async function (cmd, ctx) { await callHandler(cmd, ctx); };
+    BUILTIN_EXECUTORS.AudioModel = async function (cmd, ctx) { await callHandler(cmd, ctx); };
+
+    BUILTIN_EXECUTORS.ElseModel = async function () { return 'return'; };
+    BUILTIN_EXECUTORS.JudgeEndModel = async function () { return 'return'; };
+
+    /** PLUGIN API：把内建执行器登记到命令注册表，插件后注册即可覆盖 */
+    function registerBuiltinExecutors() {
+        const p = window.SePlugin && window.SePlugin.commands;
+        if (!p || typeof p.registerCommand !== 'function') return;
+        for (const type of Object.keys(BUILTIN_EXECUTORS)) {
+            try {
+                p.registerCommand({ id: type, execute: BUILTIN_EXECUTORS[type] });
+            } catch (e) {
+                console.warn('[SeInterpreter] 注册内建指令执行器失败: ' + type, e);
+            }
+        }
+    }
+
+    function pluginCommandEntry(type) {
+        const p = window.SePlugin && window.SePlugin.commands;
+        if (!p || typeof p.get !== 'function') return null;
+        try { return p.get(type); } catch (e) { return null; }
+    }
+
     async function runRange(list, from, to, layer, ctx) {
         for (let i = from; i < to; i++) {
             if (steps++ > MAX_STEPS) {
@@ -928,140 +1293,20 @@
 
             recordTrace(cmd);
 
-            switch (cmd.type) {
-                case 'VariableModel':
-                    runVariable(cmd.parm, ctx);
-                    break;
-
-                case 'AddModel':
-                    break;
-
-                case 'DecideModel': {
-                    const end = findBlockEnd(list, i, layer);
-                    // 同层的 ElseModel 是这条条件的「否则」分支标记
-                    let elseIdx = -1;
-                    for (let j = i + 1; j < end; j++) {
-                        if (list[j].type === 'ElseModel' && (list[j].layer || 0) === layer) {
-                            elseIdx = j;
-                            break;
-                        }
-                    }
-                    if (testDecide(cmd.parm)) {
-                        await runRange(list, i + 1, elseIdx >= 0 ? elseIdx : end, layer + 1, ctx);
-                    } else if (elseIdx >= 0) {
-                        await runRange(list, elseIdx + 1, end, layer + 1, ctx);
-                    }
-                    i = end;
-                    break;
-                }
-
-                case 'OptionModel': {
-                    const end = findBlockEnd(list, i, layer);
-                    const labels = (cmd.optionlist || []).slice();
-                    const starts = [];
-                    for (let j = i + 1; j < end; j++) {
-                        const c = list[j];
-                        if (c.type === 'ElseModel' && (c.layer || 0) === layer) starts.push(j);
-                    }
-                    if (starts.length === 0) {
-                        await runRange(list, i + 1, end, layer + 1, ctx);
-                    } else {
-                        const texts = labels.length === starts.length
-                            ? labels
-                            : starts.map((s) => (list[s].content || '选项' + (starts.indexOf(s) + 1)));
-                        const pick = await choose(texts);
-                        const branchStart = starts[pick] + 1;
-                        const branchEnd = pick + 1 < starts.length ? starts[pick + 1] : end;
-                        await runRange(list, branchStart, branchEnd, layer + 1, ctx);
-                    }
-                    i = end;
-                    break;
-                }
-
-                case 'LoopModel': {
-                    const end = findBlockEnd(list, i, layer);
-                    let iters = 0;
-                    while (iters < MAX_LOOP_ITERS && steps <= MAX_STEPS) {
-                        try {
-                            await runRange(list, i + 1, end, layer + 1, ctx);
-                        } catch (e) {
-                            if (e === BREAK) break;   // 更多 → 跳出循环
-                            throw e;
-                        }
-                        iters++;
-                    }
-                    if (iters >= MAX_LOOP_ITERS) {
-                        console.warn(`[SeInterpreter] 循环达到上限 ${MAX_LOOP_ITERS} 次，已中止`);
-                    }
-                    i = end;
-                    break;
-                }
-
-                case 'MoreModel': {
-                    const p = cmd.parm || [];
-                    const mode = p[0] ?? 0;
-                    if (mode === 0) {
-                        // 等待帧数（0 帧 = 不等待，也就不会阻塞玩家）
-                        const frames = Math.max(0, Math.min(600, p[1] | 0));
-                        if (frames === 0) warnOnce('MoreModel 等待 0 帧：不会阻塞玩家');
-                        const done = await waitFrames(frames, ctx);
-                        if (!done) return;                 // 已被停止/重置
-                    } else if (mode === 1) {
-                        // 公共事件
-                        await runCommon(p[1] | 0, ctx);
-                    } else if (mode === 3) {
-                        // 事件中断：立刻结束本次事件
-                        throw ABORT;
-                    } else if (mode === 4) {
-                        // 输入数值
-                        const v = await readNumber();
-                        setVar(p[1] | 0, v);
-                    } else if (mode === 5) {
-                        // 暂态代理：后续「本事件」指向目标事件
-                        setTransientProxy(p, ctx);
-                    } else if (mode === 6) {
-                        // 触控输入：卡住直到点地图，把格子绝对坐标写进变量 p[1]
-                        const idx = p[1] | 0;
-                        const abs = await waitClick();
-                        if (abs == null) return;           // 已被停止/重置
-                        setVar(idx, abs);
-                    } else if (mode === 7) {
-                        // 跳出循环
-                        throw BREAK;
-                    } else {
-                        warnOnce('MoreModel(mode=' + mode + ')');
-                    }
-                    break;
-                }
-
-                case 'JumpModel':
-                    await doJump(cmd.parm, ctx);
-                    break;
-
-                case 'MoveModel':
-                    await runMoveBlock(cmd, ctx);
-                    break;
-
-                case 'MoveItemModel':
-                case 'JumpItemModel':
-                    // 镜像行：已并入 MoveModel.moveList，解释器不单独执行
-                    break;
-
-                case 'DialogModel':
-                case 'PhotoModel':
-                case 'PictureModel':
-                case 'AudioModel':
-                    await callHandler(cmd, ctx);
-                    break;
-
-                case 'ElseModel':
-                case 'JudgeEndModel':
-                    return; // 由外层处理
-
-                default:
-                    warnOnce(cmd.type);
-                    break;
+            const flow = { list, i, layer, ctx, next: i, token };
+            let outcome;
+            const pluginEntry = pluginCommandEntry(cmd.type);
+            if (pluginEntry && typeof pluginEntry.execute === 'function') {
+                outcome = await pluginEntry.execute(cmd, ctx, flow);
+            } else if (typeof BUILTIN_EXECUTORS[cmd.type] === 'function') {
+                outcome = await BUILTIN_EXECUTORS[cmd.type](cmd, ctx, flow);
+            } else if (window.SeCommandHandlers && window.SeCommandHandlers[cmd.type]) {
+                await callHandler(cmd, ctx);
+            } else {
+                warnOnce(cmd.type);
             }
+            if (outcome === 'return') return;
+            i = flow.next;
         }
     }
 
@@ -1083,6 +1328,8 @@
     /** 是否有事件正在执行（用于把「改开关后重判页面」攒到事件结束后再做） */
     function isBusy() { return runDepth > 0; }
 
+    registerBuiltinExecutors();
+
     window.SeInterpreter = {
         init,
         reset,
@@ -1100,6 +1347,13 @@
         getTrace,
         clearTrace,
         getSwitch,
-        setSwitch
+        setSwitch,
+        getState,
+        setState,
+        getInventory,
+        setInventory,
+        addInventory,
+        triggerCommonEvent,
+        loadMap: loadMapForJump
     };
 })();

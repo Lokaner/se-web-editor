@@ -13,7 +13,7 @@
  */
 import fs from 'node:fs';
 
-const jsDir = new URL('../../js/', import.meta.url);
+const jsDir = new URL('../../player/', import.meta.url);
 
 /* ---------------- Canvas / DOM 桩 ---------------- */
 

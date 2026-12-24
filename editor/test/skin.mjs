@@ -1,6 +1,6 @@
 /**
  * skin.mjs — Skin.png 切片表回归
- * 对照 playtown-k 文档里的 20 个槽位，确保 js/core/SeConfig.js 的 UI_TILES 没有漂移。
+ * 对照 playtown-k 文档里的 20 个槽位，确保 player/core/SeConfig.js 的 UI_TILES 没有漂移。
  */
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -11,7 +11,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const sandbox = { console, window: {}, document: {} };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/core/SeConfig.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'player/core/SeConfig.js'), 'utf8'), sandbox);
 const T = sandbox.SeConfig.UI_TILES;
 
 let pass = 0, fail = 0;
@@ -38,8 +38,8 @@ for (const [k, v] of Object.entries(DOC)) {
 ok('全部落在 512×512 内', Object.values(DOC).every(([x, y, w, h]) => x >= 0 && y >= 0 && x + w <= 512 && y + h <= 512));
 
 console.log('aliases');
-ok('dialogBox 用 bg（不是旧的 0,0,96,96）', T.dialogBox[0] === 326 && T.dialogBox[1] === 0 && T.dialogBox[2] === 100);
-ok('bubbleBox 用 box', T.bubbleBox[0] === 326 && T.bubbleBox[1] === 102);
+ok('dialogBox 用 box（不透明对话框底）', T.dialogBox[0] === 326 && T.dialogBox[1] === 102);
+ok('bubbleBox 用 mini（青色气泡底）', T.bubbleBox[0] === 326 && T.bubbleBox[1] === 204);
 ok('bubbleTail 用 triangle', T.bubbleTail[2] === 16 && T.bubbleTail[3] === 12);
 ok('dpadSkin 用 dir 222×222', T.dpadSkin[2] === 222 && T.dpadSkin[3] === 222);
 ok('A=○ / B=□ / X=× / Y=△',

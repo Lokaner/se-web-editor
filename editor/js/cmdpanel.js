@@ -52,6 +52,7 @@
             case 'VariableModel': buildVariable(cmd); break;
             case 'PictureModel': buildTint(cmd); break;
             case 'JumpModel': buildJump(cmd); break;
+            case 'ShopModel': buildShop(cmd); break;
             default: buildSchema(cmd); break;
         }
 
@@ -356,6 +357,75 @@
         const iwState = selectEl([[1, '开启'], [0, '关闭']], p[1] ?? 0, (v) => { p[1] = Number(v); touch(false); });
         const iwIdx = selectEl([[0, 'A'], [1, 'B'], [2, 'C'], [3, 'D']], p[2] ?? 0, (v) => { p[2] = Number(v); touch(false); });
 
+        /* 种类 4/5/6： [4|5|6, 0 增加 / 1 减少, 对象 id, 数量(变量开关为 1 时为变量号), 变量开关, 0] */
+        const resourceNames = () => {
+            const kind = p[0];
+            const get = kind === 4 ? ctx.getItems : (kind === 5 ? ctx.getWeapons : ctx.getArmors);
+            return get ? (get() || []) : [];
+        };
+        const resourceLabel = () => {
+            const kind = p[0];
+            return kind === 4 ? '物品' : (kind === 5 ? '武器' : '防具');
+        };
+        const resourceText = (i) => {
+            if (!(i >= 0)) return '（选择）';
+            const list = resourceNames();
+            const it = list[i];
+            return '#' + i + '  ' + ((it && it.name) || (resourceLabel() + ' ' + i));
+        };
+        const resOp = selectEl([[0, '增加'], [1, '减少']], p[1] ?? 0, (v) => { p[1] = Number(v); touch(false); });
+        const resBtn = mk('button', { class: 'btn var-btn wide', type: 'button' });
+        resBtn.textContent = resourceText(p[2] ?? 0);
+        resBtn.addEventListener('click', () => {
+            if (!window.Picker) return;
+            const label = resourceLabel();
+            Picker.open({
+                title: '选择' + label,
+                hint: label + '编号与名字来自数据库',
+                current: p[2],
+                items: resourceNames().map((it, i) => ({
+                    value: i,
+                    label: (it && it.name) || (label + ' ' + i),
+                    note: '#' + i
+                })),
+                onPick: (v) => { p[2] = v; resBtn.textContent = resourceText(v); touch(false); }
+            });
+        });
+        const resQty = numInput(p[3], (v) => { p[3] = v; touch(false); });
+        const resQtyVar = mk('button', { class: 'btn var-btn wide hidden', type: 'button' });
+        resQtyVar.textContent = varLabel(p[3] ?? 0);
+        resQtyVar.addEventListener('click', () => {
+            if (!window.Picker) return;
+            Picker.variables(varNames(), p[3], (v) => { p[3] = v; resQtyVar.textContent = varLabel(v); touch(false); });
+        });
+        const resSrc = selectEl([[0, '常量'], [1, '变量']], p[4] ?? 0, (v) => { p[4] = Number(v); syncResQty(); touch(false); });
+        const syncResQty = () => {
+            const isVar = p[4] === 1;
+            resQtyVar.textContent = varLabel(p[3] ?? 0);
+            resQty.classList.toggle('hidden', isVar);
+            resQtyVar.classList.toggle('hidden', !isVar);
+        };
+        syncResQty();
+
+        /* 种类 7： [7, 0 增加 / 1 减少, 数量(变量开关为 1 时为变量号), 0, 变量开关, 0] */
+        const moneyOp = selectEl([[0, '增加'], [1, '减少']], p[1] ?? 0, (v) => { p[1] = Number(v); touch(false); });
+        const moneyQty = numInput(p[2], (v) => { p[2] = v; touch(false); });
+        const moneyQtyVar = mk('button', { class: 'btn var-btn wide hidden', type: 'button' });
+        moneyQtyVar.textContent = varLabel(p[2] ?? 0);
+        moneyQtyVar.addEventListener('click', () => {
+            if (!window.Picker) return;
+            Picker.variables(varNames(), p[2], (v) => { p[2] = v; moneyQtyVar.textContent = varLabel(v); touch(false); });
+        });
+        const moneySrc = selectEl([[0, '常量'], [1, '变量']], p[4] ?? 0, (v) => { p[4] = Number(v); syncMoneyQty(); touch(false); });
+        const syncMoneyQty = () => {
+            const isVar = p[4] === 1;
+            moneyQtyVar.textContent = varLabel(p[2] ?? 0);
+            moneyQty.classList.toggle('hidden', isVar);
+            moneyQtyVar.classList.toggle('hidden', !isVar);
+        };
+        syncMoneyQty();
+
+        const resourceFieldLabel = resourceLabel();
         const rows = {
             op: field('运算', opSel),
             target: field('变量', varBtn),
@@ -364,7 +434,14 @@
             swState: field('状态', swState),
             sw: field('开关', swBtn),
             iwState: field('状态', iwState),
-            iwIdx: field('独立开关', iwIdx)
+            iwIdx: field('独立开关', iwIdx),
+            resOp: field('操作', resOp),
+            resTarget: field(resourceFieldLabel, resBtn),
+            resQty: field('数量', [resQty, resQtyVar]),
+            resSrc: field('数量来源', resSrc),
+            moneyOp: field('操作', moneyOp),
+            moneyQty: field('数量', [moneyQty, moneyQtyVar]),
+            moneySrc: field('数量来源', moneySrc)
         };
 
         const syncKind = () => {
@@ -374,11 +451,16 @@
             rows.sw.classList.toggle('hidden', kind !== 1);
             rows.iwState.classList.toggle('hidden', kind !== 2);
             rows.iwIdx.classList.toggle('hidden', kind !== 2);
+            const isRes = kind === 4 || kind === 5 || kind === 6;
+            for (const key of ['resOp', 'resTarget', 'resQty', 'resSrc']) rows[key].classList.toggle('hidden', !isRes);
+            rows.moneyOp.classList.toggle('hidden', kind !== 7);
+            rows.moneyQty.classList.toggle('hidden', kind !== 7);
+            rows.moneySrc.classList.toggle('hidden', kind !== 7);
         };
         syncKind();
 
         form.appendChild(field('对象', selectEl(
-            [[0, '变量'], [1, '开关'], [2, '独立开关']],
+            [[0, '变量'], [1, '开关'], [2, '独立开关'], [4, '物品'], [5, '武器'], [6, '防具'], [7, '金钱']],
             p[0] ?? 0,
             (v) => {
                 p[0] = Number(v); p[1] = 0; p[2] = 0; p[3] = 0; p[4] = 0;
@@ -394,17 +476,144 @@
         form.appendChild(rows.sw);
         form.appendChild(rows.iwState);
         form.appendChild(rows.iwIdx);
+        const kindNow = p[0] ?? 0;
+        if (kindNow === 4 || kindNow === 5 || kindNow === 6) {
+            form.appendChild(rows.resOp);
+            form.appendChild(rows.resTarget);
+            form.appendChild(rows.resQty);
+            form.appendChild(rows.resSrc);
+        } else if (kindNow === 7) {
+            form.appendChild(rows.moneyOp);
+            form.appendChild(rows.moneyQty);
+            form.appendChild(rows.moneySrc);
+        }
     }
+    /**
+     * 商店指令（ShopModel）表单。
+     * stuffs 每项保持 SE 结构 { para: [type(0物品/1武器/2防具), id, price] }；
+     * price：-1 原价、0 非卖品、其它数值自定义单价。所有修改原地写入 cmd，保存时原样回写。
+     */
+    function buildShop(cmd) {
+        const form = $('cmdForm');
+        if (!Array.isArray(cmd.stuffs)) cmd.stuffs = [];
+        cmd.sele = Number.isFinite(Number(cmd.sele)) ? Number(cmd.sele) : 0;
+
+        form.appendChild(field('模式', selectEl(
+            [[0, '买卖'], [1, '只买'], [2, '只卖']],
+            cmd.sele,
+            (v) => { cmd.sele = Number(v); touch(true); render(sel); }
+        )));
+        form.appendChild(mk('div', {
+            class: 'muted tiny',
+            text: '价格：-1 使用原价（prince），0 非卖品，其它数值为自定义单价。'
+        }));
+
+        const list = mk('div', { class: 'shop-list' });
+        const resourceGetters = {
+            0: () => (ctx && ctx.getItems ? ctx.getItems() : []) || [],
+            1: () => (ctx && ctx.getWeapons ? ctx.getWeapons() : []) || [],
+            2: () => (ctx && ctx.getArmors ? ctx.getArmors() : []) || []
+        };
+        const kindNames = ['物品', '武器', '防具'];
+        const paraOf = (entry) => {
+            if (!entry || typeof entry !== 'object') return [0, 0, -1];
+            if (!Array.isArray(entry.para)) {
+                entry.para = [Number(entry.type) || 0, Number(entry.id) || 0,
+                    entry.price == null ? -1 : Number(entry.price)];
+            }
+            while (entry.para.length < 3) entry.para.push(0);
+            entry.para[0] = Number(entry.para[0]) || 0;
+            entry.para[1] = Number(entry.para[1]) || 0;
+            entry.para[2] = entry.para[2] == null ? -1 : Number(entry.para[2]);
+            return entry.para;
+        };
+
+        for (let i = 0; i < cmd.stuffs.length; i++) {
+            const entry = cmd.stuffs[i];
+            const para = paraOf(entry);
+            const kindName = () => kindNames[para[0]] || '物品';
+            const resourceText = () => {
+                const arr = resourceGetters[para[0]] ? resourceGetters[para[0]]() : [];
+                const it = arr[para[1]];
+                return '#' + para[1] + '  ' + ((it && it.name) || (kindName() + ' ' + para[1]));
+            };
+            const typeSel = selectEl([[0, '物品'], [1, '武器'], [2, '防具']], para[0], (v) => {
+                para[0] = Number(v);
+                para[1] = 0;
+                touch(true);
+                render(sel);
+            });
+            const objBtn = mk('button', { class: 'btn var-btn wide', type: 'button', text: resourceText() });
+            objBtn.addEventListener('click', () => {
+                if (!window.Picker) return;
+                const label = kindName();
+                const arr = resourceGetters[para[0]] ? resourceGetters[para[0]]() : [];
+                Picker.open({
+                    title: '选择' + label,
+                    hint: label + '编号与名字来自数据库',
+                    current: para[1],
+                    items: arr.map((it, idx) => ({
+                        value: idx,
+                        label: (it && it.name) || (label + ' ' + idx),
+                        note: '#' + idx
+                    })),
+                    onPick: (v) => {
+                        para[1] = Number(v) || 0;
+                        objBtn.textContent = resourceText();
+                        touch(true);
+                    }
+                });
+            });
+            const priceInput = numInput(para[2], (v) => {
+                para[2] = Number(v) || 0;
+                touch(true);
+            }, { min: -1 });
+            priceInput.title = '价格：-1 使用原价（prince），0 非卖品，其它数值为自定义单价';
+            const delBtn = mk('button', { class: 'btn', type: 'button', text: '删除' });
+            delBtn.addEventListener('click', () => {
+                cmd.stuffs.splice(i, 1);
+                touch(true);
+                render(sel);
+            });
+            list.appendChild(mk('div', { class: 'group shop-row' }, [
+                mk('div', { class: 'group-title', text: '商品 ' + (i + 1) }),
+                field('类型', typeSel),
+                field('对象', objBtn),
+                field('价格', priceInput),
+                mk('div', { class: 'row mt6' }, [delBtn])
+            ]));
+        }
+        if (!cmd.stuffs.length) {
+            list.appendChild(mk('div', { class: 'muted tiny', text: '还没有商品，点击下方按钮添加。' }));
+        }
+        form.appendChild(list);
+
+        const addBtn = mk('button', { class: 'btn', type: 'button', text: '添加商品' });
+        addBtn.addEventListener('click', () => {
+            cmd.stuffs.push({ para: [0, 0, -1] });
+            touch(true);
+            render(sel);
+        });
+        form.appendChild(mk('div', { class: 'row mt6' }, [addBtn]));
+    }
+
     function buildTint(cmd) {
         const p = ensureParm(cmd, 6);
         const form = $('cmdForm');
         const op = Number(p[0]) || 0;
-        const KNOWN = { 1: '特写', 3: '色调', 4: '闪烁', 6: '（模式 6）' };
+        const KNOWN = { 1: '特写', 3: '色调', 4: '闪烁', 5: '震动', 6: '（模式 6）' };
 
         form.appendChild(field('模式', numInput(p[0], (v) => {
             p[0] = v;
             if (v === 1 && !(p[5] >= 0)) p[5] = 10;
             if (v === 4 && !(p[4] >= 1)) p[4] = 100;
+            if (v === 5) {
+                if (!(p[2] >= 1 && p[2] <= 9)) p[2] = 5;
+                if (!(p[3] >= 1 && p[3] <= 9)) p[3] = 4;
+                if (!(p[4] >= 0 && p[4] <= 3)) p[4] = 2;
+                if (!(p[5] > 0)) p[5] = 27;
+                p[1] = 0;
+            }
             touch(true);
             render(sel);
         }, { min: 0 })));
@@ -481,6 +690,27 @@
             form.appendChild(mk('div', {
                 class: 'muted tiny',
                 text: 'RGB 取 -100~100；强度 1~100，越弱衰减越快；时长为帧数。衰减曲线暂按口述实现，待实机确认。'
+            }));
+            return;
+        }
+
+        if (op === 5) {
+            const smooth = Math.max(0, Math.min(3, Number(p[4]) || 0));
+            form.appendChild(mk('div', { class: 'group' }, [
+                mk('div', { class: 'group-title', text: '画面震动' }),
+                field('速度', numInput(p[2] ?? 5, (v) => { p[2] = v; touch(true); }, { min: 1, max: 9 })),
+                field('强度', numInput(p[3] ?? 4, (v) => { p[3] = v; touch(true); }, { min: 1, max: 9 })),
+                field('平滑', selectEl(
+                    [[0, '0 三角波'], [1, '1'], [2, '2'], [3, '3 圆波']],
+                    smooth,
+                    (v) => { p[4] = Number(v); touch(true); }
+                )),
+                field('时间(帧)', numInput(p[5] ?? 27, (v) => { p[5] = v; touch(true); }, { min: 0 }))
+            ]));
+
+            form.appendChild(mk('div', {
+                class: 'muted tiny',
+                text: '仅世界层横向震动，UI 层不动。速度 1~9（每秒往复次数）；强度 1~9（每级 2 像素振幅）；平滑 0 偏三角波、3 偏圆波；时间为持续帧数。'
             }));
             return;
         }

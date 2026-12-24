@@ -5,7 +5,7 @@
  *   1. 并行事件（Execute=3）带「等待」时，玩家仍然移动、走路动画持续
  *   2. 很长的并行指令会分帧执行（不会整段挤在一帧里把画面卡住）
  *
- * 用真实 js/actor/SeEvent.js + SePlayer.js 与 js/command/SeCommand.js + SeInterpreter.js，桩掉渲染/资源/输入。
+ * 用真实 player/actor/SeEvent.js + SePlayer.js 与 player/command/SeCommand.js + SeInterpreter.js，桩掉渲染/资源/输入。
  * 运行：node editor/test/parallelwalk.mjs
  */
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
-const SE = path.join(ROOT, 'js');
+const SE = path.join(ROOT, 'player');
 
 let pass = 0, fail = 0;
 function ok(name, cond, extra) {

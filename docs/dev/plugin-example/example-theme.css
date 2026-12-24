@@ -1,0 +1,15 @@
+/* 示例主题：只覆盖编辑器外壳的 CSS 变量，作用域限定在 html[data-theme] 下 */
+html[data-theme="example-notes-dark"] {
+    --bg: #14161c;
+    --surface: #1d2028;
+    --sunken: #171a20;
+    --hover: #262b35;
+    --line: #303643;
+    --line-soft: #262b35;
+    --line-strong: #3c4454;
+    --text: #e6e8ee;
+    --text-2: #b3b9c6;
+    --muted: #7d8594;
+    --ink: #f0f2f7;
+    --ink-2: #cfd4df;
+}

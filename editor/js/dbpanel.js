@@ -205,6 +205,7 @@
             case 'texts':
                 return UI.field(f.label, textsEditor(f, item));
             case 'names':
+                if (f.manage) return UI.field(f.label, namesManagerButton(f, item));
                 return UI.field(f.label, namesEditor(f, item));
             case 'bools':
                 return UI.field(f.label, boolsEditor(f, item));
@@ -350,6 +351,120 @@
         add.addEventListener('click', () => { arr.push(''); commit(); renderForm(); });
         box.appendChild(add);
         return box;
+    }
+
+    /* ---------------- 变量 / 开关 名字管理器 ---------------- */
+
+    let managerOverlay = null;
+    let managerKeyHandler = null;
+
+    function closeNamesManager() {
+        if (managerKeyHandler && document.removeEventListener) {
+            document.removeEventListener('keydown', managerKeyHandler, true);
+        }
+        managerKeyHandler = null;
+        if (managerOverlay) {
+            if (managerOverlay.remove) managerOverlay.remove();
+            else if (managerOverlay.parent && managerOverlay.parent.removeChild) {
+                managerOverlay.parent.removeChild(managerOverlay);
+            }
+        }
+        managerOverlay = null;
+    }
+
+    function namesManagerButton(f, item) {
+        const box = UI.mk('div', { class: 'inline-input' });
+        const count = UI.mk('span', { class: 'muted tiny' });
+        const updateCount = () => {
+            const arr = Array.isArray(item[f.k]) ? item[f.k] : [];
+            count.textContent = `共 ${arr.length} 个`;
+        };
+        updateCount();
+        const btn = UI.mk('button', { type: 'button', class: 'btn', text: f.manage });
+        btn.addEventListener('click', () => openNamesManager(f, item, updateCount));
+        box.appendChild(btn);
+        box.appendChild(count);
+        return box;
+    }
+
+    function openNamesManager(f, item, onChange) {
+        closeNamesManager();
+        if (!Array.isArray(item[f.k])) item[f.k] = [];
+        const arr = item[f.k];
+        const title = f.manage || '管理名字表';
+
+        const overlay = document.createElement('div');
+        overlay.className = 'picker-overlay';
+        const box = document.createElement('div');
+        box.className = 'picker-box db-names-box';
+
+        const head = UI.mk('div', { class: 'picker-head' }, [
+            UI.mk('span', { class: 'picker-title', text: title }),
+            UI.mk('button', { type: 'button', class: 'picker-close btn tiny', text: '×' })
+        ]);
+        head.children[head.children.length - 1].addEventListener('click', closeNamesManager);
+        box.appendChild(head);
+
+        const hint = UI.mk('div', { class: 'picker-hint' });
+        const list = UI.mk('div', { class: 'db-names-list' });
+        const addRow = UI.mk('div', { class: 'db-names-add' });
+        const addInput = UI.textInput('', () => {}, '新名称（留空 = 未命名）');
+        addInput.value = '';
+        const addBtn = UI.mk('button', { type: 'button', class: 'btn', text: '+ 新增' });
+        addRow.appendChild(addInput);
+        addRow.appendChild(addBtn);
+        box.appendChild(hint);
+        box.appendChild(list);
+        box.appendChild(addRow);
+        overlay.appendChild(box);
+
+        function paint() {
+            hint.textContent = `共 ${arr.length} 个；名字按数组下标保存，下标就是游戏里的开关 / 变量编号`;
+            list.innerHTML = '';
+            if (!arr.length) {
+                list.appendChild(UI.mk('div', { class: 'db-names-empty muted small', text: '还没有条目，点下面「+ 新增」添加一条' }));
+                return;
+            }
+            arr.forEach((v, i) => {
+                const row = UI.mk('div', { class: 'db-names-row' }, [
+                    UI.mk('span', { class: 'db-names-idx', text: '#' + i })
+                ]);
+                row.appendChild(UI.textInput(v, (nv) => {
+                    arr[i] = nv;
+                    commit();
+                    if (onChange) onChange();
+                }, '名字（留空 = 未命名）'));
+                const del = UI.mk('button', { type: 'button', class: 'btn tiny danger', text: '×' });
+                del.addEventListener('click', () => {
+                    arr.splice(i, 1);
+                    commit();
+                    if (onChange) onChange();
+                    paint();
+                });
+                row.appendChild(del);
+                list.appendChild(row);
+            });
+        }
+
+        addBtn.addEventListener('click', () => {
+            arr.push(String(addInput.value || '').trim());
+            addInput.value = '';
+            commit();
+            if (onChange) onChange();
+            paint();
+            list.scrollTop = list.scrollHeight || 0;
+        });
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) closeNamesManager();
+        });
+        managerKeyHandler = (e) => {
+            if (e.key === 'Escape') closeNamesManager();
+        };
+        if (document.addEventListener) document.addEventListener('keydown', managerKeyHandler, true);
+
+        managerOverlay = overlay;
+        paint();
+        document.body.appendChild(overlay);
     }
 
     function boolsEditor(f, item) {

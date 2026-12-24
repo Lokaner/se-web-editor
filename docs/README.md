@@ -44,6 +44,7 @@
 
 | 层 | 文档 | 负责 |
 |---|---|---|
+| runtime | [player/README.md](../player/README.md) | 播放器运行时与使用指南：加载哪些脚本、如何选择工程并启动 |
 | core | [serialize](core/serialize.md) | JS 对象 → Se 风格 JSON 文本 |
 | core | [command-tree](core/command-tree.md) | 扁平指令数组 ↔ 指令树 |
 | core | [separse](core/separse.md) | data/*.json ↔ 规范化文档模型 |
@@ -54,7 +55,9 @@
 | ui | [move-palette](ui/move-palette.md) | 移动指令的 5×5 调色板（core 给出的 UI 契约） |
 | ui | [database](ui/database.md) | 数据库面板与各组件 |
 | ui | [playtest](ui/playtest.md) | 试玩、调试面板、执行器 |
+| ui | [runtime-ui](ui/runtime-ui.md) | 运行期界面布局（20 张横/竖屏实机截图实测坐标；含对话框、气泡、选项框） |
 | dev | [testing](dev/testing.md) | 测试套件与常用命令 |
+| dev | [plugin-api](dev/plugin-api.md) | 插件开发参考：受控 API、命令/schema/UI/主题扩展、生命周期、示例与当前占位 |
 
 ## 分层约定
 
@@ -79,4 +82,5 @@
 - 全部 27 个 `data/*.json` 经 core 往返**字节一致**；
 - 2319 条真实指令树往返 100%；
 - 原有 30 套 editor + 2 套 mobile 测试全绿；
-- 15 个 `data/*.json` 已有字段级 wiki（见上表），**没有实测证据的语义**集中登记在 [OPEN_QUESTIONS](spec/OPEN_QUESTIONS.md)（Q1/Q3/Q11/Q14 仍待确认，其余已结案），实现方按需查阅，不要把「待确认」当结论用。
+- 15 个 `data/*.json` 已有字段级 wiki（见上表），**没有实测证据的语义**集中登记在 [OPEN_QUESTIONS](spec/OPEN_QUESTIONS.md)（Q1/Q3/Q11/Q14 仍待确认，其余已结案），实现方按需查阅，不要把「待确认」当结论用；
+- 运行期界面布局按作者 2026-12-20 的 20 张实机截图（横屏与竖屏）实测记录在 [runtime-ui](ui/runtime-ui.md)（标题、HUD、菜单、装备、存档/读档、退出、普通对话框、气泡、选项框；竖屏其他面板仍待补图）。

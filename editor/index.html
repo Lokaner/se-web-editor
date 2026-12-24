@@ -12,13 +12,15 @@
 <body>
     <header class="topbar">
         <span class="brand">SeWeb</span>
-        <button id="btnOpen" class="btn primary">打开工程</button>
-        <button id="btnRestore" class="btn hidden" title="上次打开过的工程，点一下即可恢复访问（Chrome / Edge）">恢复上次工程</button>
+        <button id="btnOpen" class="btn primary" title="选择工作区文件夹（内含 projects/ 项目与 plugins/ 插件）">打开工作区</button>
+        <button id="btnNewProject" class="btn" disabled title="在工作区里新建一个空白示例项目">新建项目</button>
+        <button id="btnRestore" class="btn hidden" title="上次打开过的工作区/工程，点一下即可恢复访问（Chrome / Edge）">恢复上次工作区</button>
         <button id="btnPlay" class="btn" disabled title="从当前地图开始试玩">▶ 试玩</button>
         <button id="btnSave" class="btn primary" disabled title="写回工程（优先直接写入，否则下载）">保存</button>
         <button id="btnExport" class="btn" disabled title="导出为文件/ZIP，不动原工程">导出</button>
         <span class="vrule"></span>
         <select id="mapSelect" class="select" disabled><option value="">地图</option></select>
+        <div id="pluginSlotToolbarRight" class="plugin-slot" data-plugin-slot="toolbar-right"></div>
         <span class="spacer"></span>
         <span id="projectName" class="muted small"></span>
     </header>
@@ -80,6 +82,7 @@
 
                     <div class="pane-empty hidden" id="emptyLeft">点上方标签选择一个面板</div>
                 </div>
+                <div id="pluginSlotSidebarLeft" class="plugin-slot plugin-slot-side" data-plugin-slot="sidebar-left"></div>
             </div>
             <button class="side-rail" id="railLeft" type="button" title="收起左栏">
                 <span class="rail-icon">‹</span>
@@ -93,8 +96,9 @@
         <div id="stage" class="stage">
             <canvas id="mapCanvas"></canvas>
             <div id="emptyHint" class="empty-hint">
-                <div class="empty-title">打开一个 Se 游戏工程文件夹</div>
-                <div class="muted small">该文件夹下应有 <b>data/</b> 与 <b>image/</b></div>
+                <div class="empty-title">打开一个工作区</div>
+                <div class="muted small">工作区里用 <b>projects/</b> 放项目（含 <b>data/</b> 与 <b>image/</b>），用 <b>plugins/</b> 放插件</div>
+                <div class="muted small">打开后从列表选择项目，或点「新建项目」创建一个示例空白项目</div>
             </div>
 
             <div class="zoomctl">
@@ -103,6 +107,7 @@
                 <button id="btnZoomIn" class="btn tiny" title="放大">+</button>
                 <button id="btnFit" class="btn tiny" title="适应窗口">适应</button>
             </div>
+            <div id="pluginSlotStageOverlay" class="plugin-slot plugin-slot-overlay" data-plugin-slot="stage-overlay"></div>
         </div>
 
         <div class="gutter" data-gutter="right" title="拖动调整右栏宽度 · 双击恢复默认"></div>
@@ -303,6 +308,8 @@
 
                     <div class="pane-empty" id="emptyRight">点上方标签选择一个面板</div>
                 </div>
+                <div id="pluginSlotSidebarRight" class="plugin-slot plugin-slot-side" data-plugin-slot="sidebar-right"></div>
+                <div id="pluginSlotInspectorExtra" class="plugin-slot plugin-slot-side" data-plugin-slot="inspector-extra"></div>
             </div>
         </aside>
     </main>
@@ -310,13 +317,14 @@
     <footer class="statusbar">
         <span id="status">就绪</span>
         <span class="spacer"></span>
+        <div id="pluginSlotStatusbar" class="plugin-slot" data-plugin-slot="statusbar"></div>
         <span id="saveMode" class="muted tiny hide-sm"></span>
         <span class="muted tiny hide-sm">滚轮缩放 · 拖拽平移</span>
     </footer>
 
     <div id="toast" class="toast hidden"></div>
 
-    <!-- 试玩浮层：把 index.html 的播放器整套搬进来 -->
+    <!-- 试玩浮层：把播放器运行时（player/）整套搬进来 -->
     <div id="playOverlay" class="play-overlay hidden">
         <div class="play-frame">
             <div class="play-bar">
@@ -338,26 +346,83 @@
         </div>
     </div>
 
+    <!-- 工作区选择 / 新建项目 -->
+    <div id="workspaceDialog" class="ws-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="wsTitle">
+        <div class="ws-box">
+            <div class="ws-head">
+                <div class="ws-head-main">
+                    <div class="ws-title" id="wsTitle">工作区</div>
+                    <div class="ws-sub muted small" id="wsSub"></div>
+                </div>
+                <button id="wsClose" class="btn tiny" title="关闭">关闭</button>
+            </div>
+            <div class="ws-body">
+                <div class="ws-section-head">
+                    <span>项目</span>
+                    <button id="wsNewBtn" class="btn tiny primary" title="在工作区里创建一个示例项目">＋ 新建项目</button>
+                </div>
+                <div id="wsProjects" class="ws-projects"></div>
+                <div class="ws-section-head">
+                    <span>插件</span>
+                    <span id="wsPluginCount" class="ws-muted small"></span>
+                </div>
+                <div id="wsPlugins" class="ws-plugins"></div>
+                <div id="wsWarnings" class="ws-warnings small"></div>
+            </div>
+            <div class="ws-foot">
+                <button id="wsPickAgain" class="btn small">切换工作区…</button>
+                <button id="wsLegacy" class="btn small" title="不使用工作区，直接打开一个包含 data/ 与 image/ 的工程文件夹">打开单个工程（旧方式）</button>
+                <span class="spacer"></span>
+                <span class="muted tiny">工作区约定：projects/ 放项目，plugins/ 放插件</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="newProjectDialog" class="ws-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="npTitle">
+        <div class="ws-box ws-box-small">
+            <div class="ws-head">
+                <div class="ws-head-main">
+                    <div class="ws-title" id="npTitle">新建项目</div>
+                    <div class="ws-sub muted small" id="npSub">会复制一份内置的示例项目作为起点</div>
+                </div>
+                <button id="npClose" class="btn tiny">关闭</button>
+            </div>
+            <div class="ws-body ws-np-body">
+                <label class="ws-label" for="npName">项目名称</label>
+                <input id="npName" class="input" type="text" maxlength="40" placeholder="例如：我的游戏" autocomplete="off" spellcheck="false">
+                <div id="npHint" class="ws-hint muted small"></div>
+                <div id="npTemplate" class="ws-template"></div>
+            </div>
+            <div class="ws-foot">
+                <span class="spacer"></span>
+                <button id="npCancel" class="btn small">取消</button>
+                <button id="npCreate" class="btn small primary">创建并打开</button>
+            </div>
+        </div>
+    </div>
+
     <!-- 播放器（不含 SeMain，循环交给 SeRunner，由 play.js 控制启停） -->
-    <script src="../js/core/SeConfig.js"></script>
-    <script src="../js/render/SeTint.js"></script>
-    <script src="../js/core/SeLoader.js"></script>
-    <script src="../js/map/SeTileset.js"></script>
-    <script src="../js/map/SeAutoTile.js"></script>
-    <script src="../js/map/SeMap.js"></script>
-    <script src="../js/render/SeCamera.js"></script>
-    <script src="../js/actor/SeEvent.js"></script>
-    <script src="../js/render/SeRenderer.js"></script>
-    <script src="../js/input/SeInput.js"></script>
-    <script src="../js/actor/SePlayer.js"></script>
-    <script src="../js/ui/SeUI.js"></script>
-    <script src="../js/input/SeTouch.js"></script>
-    <script src="../js/command/PhotoModel.js"></script>
-    <script src="../js/command/PictureModel.js"></script>
-    <script src="../js/command/AudioModel.js"></script>
-    <script src="../js/command/DialogModel.js"></script>
-    <script src="../js/command/SeCommand.js"></script>
-    <script src="../js/command/SeInterpreter.js"></script>
+    <script src="../player/core/SeConfig.js"></script>
+    <script src="../player/core/SePlugin.js"></script>
+    <script src="../player/render/SeTint.js"></script>
+    <script src="../player/core/SeLoader.js"></script>
+    <script src="../player/map/SeTileset.js"></script>
+    <script src="../player/map/SeAutoTile.js"></script>
+    <script src="../player/map/SeMap.js"></script>
+    <script src="../player/render/SeCamera.js"></script>
+    <script src="../player/actor/SeEvent.js"></script>
+    <script src="../player/render/SeRenderer.js"></script>
+    <script src="../player/input/SeInput.js"></script>
+    <script src="../player/actor/SePlayer.js"></script>
+    <script src="../player/ui/SeUI.js"></script>
+    <script src="../player/input/SeTouch.js"></script>
+    <script src="../player/ui/SeRuntimeUI.js"></script>
+    <script src="../player/command/PhotoModel.js"></script>
+    <script src="../player/command/PictureModel.js"></script>
+    <script src="../player/command/AudioModel.js"></script>
+    <script src="../player/command/DialogModel.js"></script>
+    <script src="../player/command/SeCommand.js"></script>
+    <script src="../player/command/SeInterpreter.js"></script>
 
     <!-- 编辑器 -->
 <script src="js/ui.js"></script>
@@ -366,6 +431,8 @@
     <script src="js/mappicker.js"></script>
     <script src="js/filepicker.js"></script>
     <script src="js/dirhandle.js"></script>
+    <script src="js/project-template.js"></script>
+    <script src="js/workspace.js"></script>
     <script src="js/tileset.js"></script>
     <script src="js/mapview.js"></script>
 <script src="js/evsprite.js"></script>
@@ -385,7 +452,7 @@
     <script src="js/tiledit.js"></script>
     <script src="js/history.js"></script>
     <script src="js/app.js"></script>
-    <script src="../js/core/SeRunner.js"></script>
+    <script src="../player/core/SeRunner.js"></script>
     <script src="js/playdebug.js"></script>
     <script src="js/play.js"></script>
 </body>

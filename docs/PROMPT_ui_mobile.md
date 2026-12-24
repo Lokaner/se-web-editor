@@ -11,7 +11,7 @@
 ## 你的边界
 
 - 负责 `mobile/**`：`index.html`、`css/`、`js/`、`test/`、`README.md`。
-- 不碰 `editor/**`、`core/**`、`js/**`（运行时引擎）、`seweb/**`、`docs/**`。
+- 不碰 `editor/**`、`core/**`、`player/**`（运行时引擎）、`seweb/**`、`docs/**`。
 - 移动端**只读引用** `editor/js/` 的共享模块（`tileset.js`、`dbmodel.js`、`cmdschema.js`、`save.js`、`serialize.js`、`picker.js`、`filepicker.js`）与 `core/*`。
 - 需要共享模块改行为：提出需求，由 UI-桌面对话落地；不要直接改 `editor/js`。
 - 提交前缀 `[ui-mobile]`，一次提交只含 `mobile/`。

@@ -62,6 +62,10 @@
         elements.length = 0;
     }
 
+    function hasElements() {
+        return elements.length > 0;
+    }
+
     // ========== 每帧 ==========
 
     function update() {
@@ -75,24 +79,32 @@
         if (!ctx) return;
         ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
+        const runtimeUI = window.SeRuntimeUI;
+        if (runtimeUI && runtimeUI.drawUnder) runtimeUI.drawUnder(ctx);
+
         const sorted = elements.slice().sort((a, b) => (a.layer || 0) - (b.layer || 0));
         for (const el of sorted) {
             if (el.draw) el.draw(ctx);
         }
+
+        if (runtimeUI && runtimeUI.drawOver) runtimeUI.drawOver(ctx);
     }
 
     // ========== 公共工具 ==========
 
     function drawNineSlice(ctx, img, tile, dx, dy, dw, dh) {
         const [sx, sy, sw, sh, mx, my] = tile;
+        // 目标尺寸小于两倍边距时（如小页签、血条），压缩目标角宽，避免上下/左右角重叠变形
+        const rmx = Math.min(mx, dw / 2);
+        const rmy = Math.min(my, dh / 2);
         const srcX = [sx, sx + mx, sx + sw - mx];
         const srcY = [sy, sy + my, sy + sh - my];
         const srcW = [mx, sw - mx * 2, mx];
         const srcH = [my, sh - my * 2, my];
-        const dstX = [dx, dx + mx, dx + dw - mx];
-        const dstY = [dy, dy + my, dy + dh - my];
-        const dstW = [mx, dw - mx * 2, mx];
-        const dstH = [my, dh - my * 2, my];
+        const dstX = [dx, dx + rmx, dx + dw - rmx];
+        const dstY = [dy, dy + rmy, dy + dh - rmy];
+        const dstW = [rmx, dw - rmx * 2, rmx];
+        const dstH = [rmy, dh - rmy * 2, rmy];
 
         for (let row = 0; row < 3; row++) {
             for (let col = 0; col < 3; col++) {
@@ -119,6 +131,7 @@
         addElement,
         removeElement,
         clearElements,
+        hasElements,
         update,
         draw,
 

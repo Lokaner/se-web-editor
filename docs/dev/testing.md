@@ -20,6 +20,13 @@ for f in editor/test/*.mjs; do node "$f" [dataDir]; done
 
 覆盖：DOM 引用、地图渲染、事件面板、指令面板、数据库面板、保存/导出、试玩启动、执行器、事件页、自动事件、调试面板、撤销、自动图块、图块编辑、浮窗、调色板。
 
+插件相关：
+
+```bash
+node editor/test/plugin.mjs          # 72 项，插件注册表/导出策略/UI 插槽/主题
+node editor/test/plugin-example.mjs  # 10 项，docs/dev/plugin-example 示例插件
+```
+
 ## mobile
 
 ```bash

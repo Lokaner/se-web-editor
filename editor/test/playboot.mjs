@@ -1,7 +1,7 @@
 /**
  * playboot.mjs — 试玩启动链路的无头冒烟测试
  *
- * 用真实的播放器模块（js/Se*.js）+ 真实工程数据，模拟 DOM/Canvas，
+ * 用真实的播放器模块（player/Se*.js）+ 真实工程数据，模拟 DOM/Canvas，
  * 跑完 Playtest.start() 的整条 boot 链，再驱动几帧，最后 stop()。
  *
  * 用法：node editor/test/playboot.mjs "<data 目录>"
@@ -158,7 +158,7 @@ globalThis.SeLoader = {
 
 /* ---------------- 加载播放器模块 ---------------- */
 
-const jsDir = new URL('../../js/', import.meta.url);
+const jsDir = new URL('../../player/', import.meta.url);
 const modules = [
     'core/SeConfig.js', 'map/SeTileset.js', 'map/SeMap.js', 'render/SeCamera.js', 'actor/SeEvent.js',
     'render/SeRenderer.js', 'input/SeInput.js', 'actor/SePlayer.js', 'ui/SeUI.js', 'input/SeTouch.js',

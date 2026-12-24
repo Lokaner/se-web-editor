@@ -8,23 +8,20 @@
 
 ---
 
-## 三个入口
+## 两个入口
 
 | 入口 | 文件 | 用途 |
 |---|---|---|
-| 🎮 **播放器** | `index.html` | 选一个游戏文件夹 → 直接在地图上跑起来 |
 | ✏️ **编辑器** | `editor/index.html` | 打开工程 → 改地图 / 事件 / 指令 / 数据库 → 保存或导出 |
 | 📱 **手机端编辑器** | `mobile/index.html` | 全屏页式 UI，无浮窗，触屏友好 |
 
+播放器运行时在 `player/`，**不再提供独立的播放器网页**。在自己的页面里按需加载 `player/` 的脚本即可播放项目文件夹，见 [`player/README.md`](player/README.md)。
+
 ## 快速开始
 
-### 1. 玩
+### 1. 跑播放器
 
-```
-双击 index.html → 点「选择游戏文件夹」→ 选包含 data/ image/ audio/ 的游戏根目录
-```
-
-需要浏览器支持目录选择（Chrome / Edge 均可）。**不需要本地服务器**，`file://` 直接打开即可——播放器用 `<input webkitdirectory>` 建立"虚拟路径 → File 对象"的映射，绕开 `file://` 下 `fetch` 的 CORS 限制。
+见 [`player/README.md`](player/README.md)：说明需要加载哪些脚本、`SeLoader` / `SeMain` / `SeRunner` 怎么调用，以及工程文件夹需要包含 `data/`、`image/`、`audio/`。
 
 ### 2. 改
 
@@ -37,7 +34,7 @@
 ### 3. 跑测试
 
 ```bash
-# 无头测试（需要 Node 18+）：core/test 4 套、editor/test 30 套、mobile/test 2 套
+# 无头测试（需要 Node 18+）：core/test 4 套、editor/test 46 套、mobile/test 2 套
 node core/test/serialize.mjs
 node core/test/command-tree.mjs
 node core/test/separse.mjs
@@ -56,13 +53,14 @@ node mobile/test/check-dom.mjs
 
 ```
 .
-├── index.html              # 播放器入口
-├── js/                     # 播放器运行时（window.SeXxx + IIFE，无构建）
+├── player/                 # 播放器运行时（window.SeXxx + IIFE，无构建；无独立网页）
+│   ├── README.md           #   播放器使用指南
 │   ├── core/               #   配置 / 读取 / 启动 / 主循环
 │   │   ├── SeConfig.js
 │   │   ├── SeLoader.js
 │   │   ├── SeRunner.js
-│   │   └── SeMain.js
+│   │   ├── SeMain.js
+│   │   └── SePlugin.js
 │   ├── map/                #   地图 / 图块组 / 自动图块
 │   │   ├── SeMap.js
 │   │   ├── SeTileset.js
@@ -78,7 +76,8 @@ node mobile/test/check-dom.mjs
 │   │   ├── SePlayer.js
 │   │   └── SeEvent.js
 │   ├── ui/                 #   界面元素栈
-│   │   └── SeUI.js
+│   │   ├── SeUI.js
+│   │   └── SeRuntimeUI.js
 │   └── command/            #   指令执行器 + 各 Model 处理器
 │       ├── SeCommand.js
 │       ├── SeInterpreter.js
@@ -107,6 +106,7 @@ node mobile/test/check-dom.mjs
 | 文档 | 内容 |
 |---|---|
 | [`PROJECT_NOTES.md`](PROJECT_NOTES.md) | 运行机制、数据格式速查、模块 API、渲染管线、已知问题与 TODO |
+| [`player/README.md`](player/README.md) | 播放器使用指南：在页面里加载哪些运行时脚本、如何选择工程并启动 |
 | [`docs/README.md`](docs/README.md) | 文档总索引与分层说明 |
 | [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | 文档 / core / UI 三个对话的职责边界与交接规则 |
 | [`docs/spec/SE_SPEC.md`](docs/spec/SE_SPEC.md) | 引擎逆向规格：类结构、字段语义、UI 面板反推 |

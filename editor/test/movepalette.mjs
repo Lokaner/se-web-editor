@@ -142,11 +142,14 @@ EventPanel.init({ getSwitches: () => [], getVariables: () => [], onChange: () =>
 EventPanel.render(map);
 EventPanel.selectById(1);
 
-ok('树：镜像行折叠（4 条指令 → 3 行）', $('cmdList').children.length === 3);
+ok('树：移动步骤独立成行（4 条指令 → 4 行）', $('cmdList').children.length === 4);
 {
   const moveRow = $('cmdList').children[1];
-  ok('树：移动块显示目标与步数', findAll(moveRow, 'c-sum')[0].textContent === '目标3 · 1 步');
-  ok('树：移动块显示步骤标签', findAll(moveRow, 'c-move-step').map((c) => c.textContent).join('|') === M.def(0).label);
+  const stepRow = $('cmdList').children[2];
+  ok('树：移动块只显示属性', findAll(moveRow, 'c-sum')[0].textContent === '对象 3');
+  ok('树：移动块不显示步骤摘要', findAll(moveRow, 'c-move-step').length === 0);
+  ok('树：步骤作为块内独立行', stepRow.children[0].textContent === '一步'
+    && stepRow.children[1].textContent === M.def(0).label);
 }
 
 /* ---------------- 调色板 ---------------- */
@@ -168,6 +171,12 @@ window.MovePalette.render(sel);
 ok('选中移动块：25 格', findAll(host, 'mp-grid')[0].children.length === 25);
 ok('选中移动块：取消置灰', !host.classList.contains('disabled') && cellOf(1).disabled === false);
 ok('调色板计数：目标 3 · 1 步', findAll(host, 'mp-count')[0].textContent === '目标 3 · 1 步');
+ok('调色板视觉顺序', findAll(host, 'mp-grid')[0].children.map((c) => c.attrs.title).join('|')
+  === [M.def(0).label, M.def(1).label, M.def(2).label, M.def(3).label, '速度（5 档）',
+    M.def(4).label, M.def(5).label, M.def(6).label, M.def(7).label, '频率（5 档）',
+    M.def(8).label, M.def(9).label, M.def(10).label, M.def(11).label, M.def(18).label,
+    M.def(12).label, M.def(13).label, M.def(14).label, M.def(15).label, M.def(29).label,
+    M.def(16).label, M.def(17).label, M.def(32).label, M.def(38).label, M.def(35).label].join('|'));
 ok('格子：第 8 格是动作 code 7', cellOf(8).attrs.title === M.def(7).label);
 
 // 1) 动作格
@@ -225,10 +234,9 @@ $('mpPopOk')._h.click();
     (list.slice(2).filter((s) => s.layer === 1 && s.type !== 'AddModel').length));
 }
 
-// 7) 步数统计不含占位空行
-ok('树：步数不算占位空行',
-  findAll($('cmdList').children[1], 'c-sum')[0].textContent ===
-  '目标3 · ' + block.moveList.filter((s) => s.type !== 'AddModel').length + ' 步');
+// 7) 移动块只显示属性
+ok('树：属性摘要不含步数',
+  findAll($('cmdList').children[1], 'c-sum')[0].textContent === '对象 3');
 
 // 8) 全部步骤都有合法键序
 ok('步骤键序：普通步骤 code,layer,type',
@@ -248,6 +256,71 @@ ok('步骤键序：末尾占位空行恰好一个',
   ok('插入：选中移动块时插在整块之后（layer 0）',
     list.length === before + 1 && after && after.type === 'DialogModel' && after.layer === 0 &&
     list[1].type === 'MoveModel');
+}
+
+// 10) 移动块折叠 / 步骤锁定 / 块内排序
+{
+  const b2 = {
+    targetID: 2, loop: 1, wait: 0, must: 0, layer: 0, type: 'MoveModel',
+    moveList: [M.makeItem(3, 0), M.makeItem(7, 0), M.makeAdd(0)]
+  };
+  const pg2 = {
+    Execute: 0, TriggerSwitch: -1, TriggerVarate: -1, Value: 0, TriggerInward: -1,
+    Pass: 0, FreezeDir: 0, TopLayer: 0, run: 0, idle: 0,
+    MoveType: 0, MoveSpeed: 3, MoveFrequency: 0,
+    HeadIndex: 0, HeadPath: '',
+    CommandList: [
+      { type: 'DialogModel', layer: 0, place: 3, content: '开始', targetID: 0, showBg: 0, speed: 2 },
+      b2,
+      M.makeItem(3, 1),
+      M.makeItem(7, 1),
+      { type: 'DialogModel', layer: 0, place: 3, content: '结束', targetID: 0, showBg: 0, speed: 2 }
+    ]
+  };
+  const map2 = { width: 10, height: 8, events: [{ id: 1, name: '甲', x: 1, y: 2, pages: [pg2] }] };
+  const l2 = pg2.CommandList;
+  EventPanel.render(map2);
+  EventPanel.selectById(1);
+  ok('移动块折叠测试：5 行', $('cmdList').children.length === 5);
+  ok('移动块属性含对象/循环',
+    findAll($('cmdList').children[1], 'c-sum')[0].textContent === '对象 2 · 循环');
+  const foldBtn = findAll($('cmdList').children[1], 'c-fold')[0];
+  foldBtn._h.click();
+  ok('折叠移动块：步骤行一起收起', $('cmdList').children.length === 3);
+  findAll($('cmdList').children[1], 'c-fold')[0]._h.click();
+  ok('展开移动块：步骤行恢复', $('cmdList').children.length === 5);
+  // 步骤行菜单：只有删除可用
+  EventPanel.openCmdMenu(2, $('cmdList').children[2]);
+  const menu = body.children.find((c) => String(c.className).indexOf('c-cmdmenu') >= 0);
+  const items = menu ? menu.children : [];
+  ok('步骤行菜单：替换/编辑/插入禁用',
+    items.length === 4 && items[0].disabled !== true
+    && items[1].disabled === true && items[2].disabled === true && items[3].disabled === true);
+  // 块内排序：步骤 3,7 → 7,3，同步镜像与 moveList
+  ok('步骤排序：进入顺序模式', EventPanel.enterReorder(2) === true);
+  ok('步骤排序：落到下一行之后', EventPanel.reorderTo(3, true) === true);
+  ok('步骤排序：moveList 顺序重写',
+    b2.moveList.filter((s) => s.type !== 'AddModel').map((s) => s.code).join(',') === '7,3');
+  ok('步骤排序：镜像行同步',
+    l2[2].code === 7 && l2[3].code === 3 && l2[2].layer === 1 && l2[3].layer === 1);
+  // 不能拖出移动块
+  ok('步骤排序：进入顺序模式（锁定测试）', EventPanel.enterReorder(2) === true);
+  ok('步骤排序：拖到块外被拒绝', EventPanel.reorderTo(0, false) === false);
+  ok('步骤排序：拖出后顺序不变',
+    b2.moveList.filter((s) => s.type !== 'AddModel').map((s) => s.code).join(',') === '7,3');
+  ok('步骤排序：拖出后 step 行仍在块内', l2[2].layer === 1 && l2[3].layer === 1);
+  // 槽位拖出也拒绝；拖到步骤末槽位可行
+  ok('步骤排序：槽位进顺序模式', EventPanel.enterReorder(2) === true);
+  ok('步骤排序：槽位拖出被拒绝', EventPanel.reorderToSlot(0) === false);
+  ok('步骤排序：槽位拖到末尾', EventPanel.enterReorder(2) === true && EventPanel.reorderToSlot(4) === true);
+  ok('步骤排序：末尾顺序 [3,7]',
+    b2.moveList.filter((s) => s.type !== 'AddModel').map((s) => s.code).join(',') === '3,7');
+  // 删除步骤：同步 moveList 与镜像行
+  EventPanel.selectCommand(2);
+  EventPanel.deleteCommand();
+  ok('删除步骤：moveList 删掉对应步骤',
+    b2.moveList.filter((s) => s.type !== 'AddModel').map((s) => s.code).join(',') === '7');
+  ok('删除步骤：镜像行同步减少', l2.filter((s) => s.layer === 1).length === 1 && l2[2].code === 7);
 }
 
 /* ---------------- 汇总 ---------------- */

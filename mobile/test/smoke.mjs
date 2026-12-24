@@ -266,8 +266,8 @@ globalThis.SeConfig = globalThis.SeConfig || { TILE_SIZE: 32, PATH: { parallax: 
 /* ---------------- 加载真实模块 ---------------- */
 
 const scripts = [
-    'js/core/SeConfig.js',
-    'js/map/SeAutoTile.js',
+    'player/core/SeConfig.js',
+    'player/map/SeAutoTile.js',
     'editor/js/tileset.js',
     'core/serialize.js',
     'core/command-tree.js',

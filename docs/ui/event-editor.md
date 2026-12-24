@@ -12,7 +12,7 @@
 
 ## 指令表（`cmdschema.js`）
 
-18 种 `type` 的注册表：分组、中文名、`fields(cmd)`、`make(type)`、`summary(cmd)`、`fields` 支持随模式变化（例如 Photo 的显示/动画/隐藏）。
+19 种 `type` 的注册表：分组、中文名、`fields(cmd)`、`make(type)`、`summary(cmd)`、`fields` 支持随模式变化（例如 Photo 的显示/动画/隐藏）。
 
 ```js
 CmdSchema.get(type)      // 定义

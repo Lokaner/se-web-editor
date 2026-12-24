@@ -10,7 +10,7 @@
 
 ## 切片表（20 槽，坐标原点左上）
 
-来源：playtown-k 的 Skin.png 切片表（FairyGUI 切片表），已录入 `js/core/SeConfig.js` 的 `SKIN_SLOTS` / `UI_TILES`，回归见 `editor/test/skin.mjs`（28 项）。本会话未重新实测原版运行时。
+来源：playtown-k 的 Skin.png 切片表（FairyGUI 切片表），已录入 `player/core/SeConfig.js` 的 `SKIN_SLOTS` / `UI_TILES`，回归见 `editor/test/skin.mjs`（28 项）。本会话未重新实测原版运行时。
 
 | 槽位（SeConfig） | sprite / fid | 坐标 x,y | 尺寸 | 九宫格边 | 用途 |
 |---|---|---|---|---|---|
@@ -47,18 +47,18 @@
   - `check` / `cross` 为白色线稿，`triangle` 为青色系；2026-12-20 补充实机截图中：`box` 用作普通对话框与选项框底、`mini` 用作对话气泡底、`triangle` 用作气泡尾（青色，位于气泡左下）；`check` / `cross` 尚未在截图中对应到。
 - 结论（已确认）：自定义皮肤替换的是图集内容，20 槽的切片坐标与九宫格边保持不变。各槽在运行期面板/按钮上的实际使用见 [runtime-ui.md](../ui/runtime-ui.md)。
 
-## 语义别名（`js/core/SeConfig.js`）
+## 语义别名（`player/core/SeConfig.js`）
 
 - `dialogBox = bg`、`bubbleBox = box`、`bubbleTail = triangle`
 - `dpadSkin = dir`、`btnA = c`、`btnB = q`、`btnX = x`、`btnY = s`
 - 旧表的 `dialogBox [0,0,96,96]` 实际落在方向键区域，已修正。
-- 注：前两条为 `js/core/SeConfig.js` 的现有别名；2026-12-20 原版实机截图实测普通对话框底使用 `box`、气泡底使用 `mini`（气泡尾仍为 `triangle`），前两项与原版截图不一致，Web 端是否对齐待确认；详见 [runtime-ui.md](../ui/runtime-ui.md)。
+- 注：前两条为 `player/core/SeConfig.js` 的现有别名；2026-12-20 原版实机截图实测普通对话框底使用 `box`、气泡底使用 `mini`（气泡尾仍为 `triangle`），前两项与原版截图不一致，Web 端是否对齐待确认；详见 [runtime-ui.md](../ui/runtime-ui.md)。
 
 ## 运行时加载
 
 - 反编译启动：`tools/reference/se_src/Bootstrap/Launch.cs` 执行 `AllRes.Instance.Skin = GM.Texture("system/Skin")`。
 - 反编译的 `tools/reference/se_src/Runtime/PlayerController.cs` 声明了 `public void ChangeSkin(string path) { }`，方法体为空。
-- 本项目 Web 端：`js/ui/SeUI.js` 的 `loadSkin` 读 `CFG.UI_TILES.skin`（`image/system/Skin.png`）；`js/input/SeTouch.js` 同；`js/command/DialogModel.js` 用它做对话框/气泡九宫格绘制。目前路径写死，未接 `aiList[0]`（该槽恒空）。
+- 本项目 Web 端：`player/ui/SeUI.js` 的 `loadSkin` 读 `CFG.UI_TILES.skin`（`image/system/Skin.png`）；`player/input/SeTouch.js` 同；`player/command/DialogModel.js` 用它做对话框/气泡九宫格绘制。目前路径写死，未接 `aiList[0]`（该槽恒空）。
 
 ## 待确认
 

@@ -12,7 +12,7 @@
 (function() {
     'use strict';
 
-    const DEFAULT_UPDATES = ['SeInput', 'SePlayer', 'SeEvent', 'SeCamera', 'SeUI', 'SeTouch'];
+    const DEFAULT_UPDATES = ['SeInput', 'SeRuntimeUI', 'SePlayer', 'SeEvent', 'SeCamera', 'SeUI', 'SeTouch'];
     const DEFAULT_DRAWS = ['SeRenderer', 'SeUI', 'SeTouch'];
 
     let rafId = 0;

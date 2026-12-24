@@ -8,13 +8,14 @@ globalThis.window = globalThis;
 
 const W = 512, H = 320;
 const calls = [];
+const imgCalls = [];
 const fakeCtx = {
     imageSmoothingEnabled: false,
     save() { calls.push('save'); },
     restore() { calls.push('restore'); },
     scale(x, y) { calls.push('scale:' + x + ':' + y); },
     clearRect() { calls.push('clear'); },
-    fillRect() {}, drawImage() {}, drawImageHook() {},
+    fillRect() {}, drawImage(...args) { imgCalls.push(args); }, drawImageHook() {},
     getImageData() { return { data: new Uint8ClampedArray(W * H * 4) }; },
     putImageData() {}
 };
@@ -41,10 +42,10 @@ let cameraImpl = {
 globalThis.SeCamera = cameraImpl;
 
 for (const f of [
-    'js/render/SeTint.js',
-    'js/render/SeCamera.js',
-    'js/render/SeRenderer.js',
-    'js/command/PictureModel.js'
+    'player/render/SeTint.js',
+    'player/render/SeCamera.js',
+    'player/render/SeRenderer.js',
+    'player/command/PictureModel.js'
 ]) {
     vm.runInThisContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), { filename: f });
 }
@@ -107,6 +108,34 @@ globalThis.SeCamera = {
 calls.length = 0;
 SeRenderer.draw();
 ok('旧版摄像机没有 getZoom 时按 1× 处理', !calls.some((c) => c.startsWith('scale:')));
+
+/* ---------------- 远景：按地图尺寸拉伸铺满、随镜头 ---------------- */
+globalThis.SeLoader = {
+    async loadImage(p) {
+        if (String(p).includes('parallax')) return { width: 64, height: 48, tag: 'far' };
+        return { width: 256, height: 512, tag: 'tileset' };
+    }
+};
+globalThis.SeTileset.getImagePath = () => 'image/tileset/test.png';
+globalThis.SeMap.getFarImagePath = () => 'image/parallax/bg.png';
+globalThis.SeMap.getWidth = () => 10;
+globalThis.SeMap.getHeight = () => 8;
+await SeRenderer.loadAssets();
+globalThis.SeCamera = { getPosition: () => ({ x: 100, y: 50 }), getZoom: () => 1 };
+imgCalls.length = 0;
+SeRenderer.draw();
+const farCall = imgCalls.find((a) => a[0] && a[0].tag === 'far');
+ok('远景按地图宽高拉伸（不保持原比例）', !!farCall && farCall[3] === 320 && farCall[4] === 256);
+ok('远景随镜头偏移', !!farCall && farCall[1] === -100 && farCall[2] === -50);
+
+globalThis.SeCamera = { getPosition: () => ({ x: 100, y: 50 }), getZoom: () => 2 };
+calls.length = 0;
+imgCalls.length = 0;
+SeRenderer.draw();
+const farZoomCall = imgCalls.find((a) => a[0] && a[0].tag === 'far');
+ok('远景位于世界层内，随特写缩放',
+    calls.includes('scale:2:2') && !!farZoomCall && farZoomCall[1] === -100 && farZoomCall[2] === -50
+    && farZoomCall[3] === 320 && farZoomCall[4] === 256);
 
 /* ---------------- PictureModel 模式 1 ---------------- */
 let lastZoom = null;

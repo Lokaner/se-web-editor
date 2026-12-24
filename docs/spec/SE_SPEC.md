@@ -305,7 +305,7 @@ GetAttr2(id, parm)
 ## 7. 未解 / 待验证（别当成已知）
 
 1. **`parm` 的逐项定义仍无 dump 级权威**——`CommandItemModel` 的真实字段表不在这个包里（只有引用，没有定义）。目前全部靠 UI 面板反推。
-2. **`VariableModel` / `DecideModel` / `JumpModel` / `WaitModel` / `ShopModel` 的 `parm` 槽位**未证实。
+2. **`VariableModel` / `DecideModel` / `JumpModel` / `WaitModel` 的 `parm` 槽位**未证实；`ShopModel` 的数据格式与交互规则已于 2026-12-24 由作者口述补齐（见 [MODELS.md](MODELS.md) §商店）。
 3. `EventPageModel.MoveRout` 的类型 `MoveModel` 定义未知（重写版里有，但不可信）。
 4. `TriggerInward` 的具体枚举值未知。
 5. `MapElementModel` 的真实字段（重写版是自造的，只可参考语义）。

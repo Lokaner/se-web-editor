@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 文件选择器单元测试（桩 DOM + 桩 SeLoader）
  * 用法：node editor/test/filepicker.mjs
  */

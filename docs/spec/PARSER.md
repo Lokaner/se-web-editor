@@ -8,7 +8,7 @@
 |---|---|---|
 | 文本层 | `editor/js/serialize.js` | 探测/保持 JSON 风格（紧凑单行 vs 4 空格缩进、CRLF、键序） |
 | 结构层 | `tools/seweb/bridge/index.mjs` | 指令数组 ↔ 指令树（layer/Else/JudgeEnd/Move 内联） |
-| 语义层 | `js/command/SeInterpreter.js` / `js/actor/SeEvent.js` | 运行期语义（变量、独立开关、事件页选择） |
+| 语义层 | `player/command/SeInterpreter.js` / `player/actor/SeEvent.js` | 运行期语义（变量、独立开关、事件页选择） |
 
 ---
 
@@ -143,7 +143,7 @@ se.decodeRLE(rle, total) / se.encodeRLE(arr)
 - `editor/js/serialize.js` → 合并为 `core/serialize.js` 的文本层；
 - `tools/seweb/bridge/index.mjs` → 合并为 `core/command-tree.js`；
 - `editor/js/save.js` 的 `buildMapJson/buildEvents/planSave` → 改为调用 `serialize`；
-- `js/command/SeInterpreter.js` 继续做运行期，不动。
+- `player/command/SeInterpreter.js` 继续做运行期，不动。
 
 ## 7. 验收
 

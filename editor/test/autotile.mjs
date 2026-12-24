@@ -17,7 +17,7 @@ function ok(name, cond) {
 const sandbox = { console };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/map/SeAutoTile.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'player/map/SeAutoTile.js'), 'utf8'), sandbox);
 const AT = sandbox.SeAutoTile;
 
 /** 把 pieces 结果压成 "sx,sy,dx,dy" 便于比较 */

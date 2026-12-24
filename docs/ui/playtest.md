@@ -1,6 +1,6 @@
 # ui/playtest —— 试玩与执行
 
-`editor/js/play.js` + `editor/js/playdebug.js` + `js/{SeRunner,SeInterpreter,SeEvent}.js`
+`editor/js/play.js` + `editor/js/playdebug.js` + `player/{SeRunner,SeInterpreter,SeEvent}.js`
 
 ## 试玩（`play.js`）
 
@@ -8,10 +8,11 @@
 
 - 复用运行期的渲染/输入/事件模块，但不加载 `SeMain`（编辑器有自己的主循环）；
 - 地图来自编辑器内存（`EditorBridge.getPlayContext()`），所以**未保存的改动**也能试玩；
+- 远景图（`FarImg`）按地图宽高拉伸完全贴合地图、随镜头移动和缩放，与图块/点击输入坐标对齐；
 - 固定步进 1/30 秒，最多补 5 步；`Esc` 退出、按钮重开/关闭；
 - 关闭时停输入、清触摸状态、`SeCommand.reset()`。
 
-## 执行器（`js/command/SeInterpreter.js`）
+## 执行器（`player/command/SeInterpreter.js`）
 
 把事件页的扁平指令跑起来：
 
@@ -20,7 +21,7 @@
 - 并行事件每执行 40 条让出一帧，避免卡死；
 - `MoreModel` 模式 3 = 中止事件、7 = 跳出循环。
 
-## 事件页与触发（`js/actor/SeEvent.js`）
+## 事件页与触发（`player/actor/SeEvent.js`）
 
 - 页条件：`TriggerSwitch`（开关开）与 `TriggerVarate`（变量 ≥ `Value`，`Value=-1` 视为 ≥0）；
 - 选中顺序：满足条件的页里取最靠后的一页；
@@ -32,6 +33,8 @@
 ## 调试面板（`playdebug.js`）
 
 `F2` 或按钮打开：FPS、玩家坐标、运行/阻塞/并行状态、事件页状态、非零变量、已开开关、最近 10 条指令摘要。
+
+地图叠加层（可随时勾选，关闭面板后仍生效）：「渲染网格」按图块边界画网格；「网格坐标」在格内标注 `x,y`；「显示通行许可」按 `SeMap.canMove` 逐方向显示（四向小点绿=可走/红=阻挡，格子底色绿=至少一个方向可走/红=全阻挡）。叠加画布位于地图与 UI/触摸层之间，随镜头位置与缩放同步，停止试玩时清空。
 
 ## 测试
 

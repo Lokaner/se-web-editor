@@ -6,6 +6,7 @@
     'use strict';
 
     const $ = (id) => document.getElementById(id);
+    const WS_KEY = 'workspace';
 
     const state = {
         system: null,
@@ -23,6 +24,12 @@
         projectKey: '', // 草稿命名空间：游戏名 + 地图数
         writeHandle: null, // 保存目录句柄（只在本次会话有效）
         dirHandle: null, // 工程根目录句柄（FSA，可存 IndexedDB 跨刷新）
+        workspaceHandle: null, // 工作区目录句柄（内含 projects/ 与 plugins/）
+        workspaceName: '',
+        workspaceInfo: null, // 最近一次工作区扫描结果
+        workspaceMap: null, // 只读工作区（webkitdirectory）的文件 Map
+        workspaceSource: '', // 'fsa' | 'map' | ''
+        projectEntry: null, // 当前项目在工作区中的条目
         dbs: {}, // 设置：key → {def, path, raw, rawText, style}
         dbDirty: {}, // 设置改动标记：key → true
         selectedCell: null, // 选中的空地图格 {x, y}
@@ -39,6 +46,27 @@
 
     const tilesetCache = new Map(); // tilesetId → 解码后的图块组
     let loadToken = 0; // 防止快速切换地图时旧请求后到、覆盖新结果
+
+    // PLUGIN API：生命周期事件的统一派发入口（无插件系统时静默跳过）
+    function pluginEmit(name, payload) {
+        const P = window.SePlugin;
+        if (!P || !P.events || typeof P.events.emit !== 'function') return Promise.resolve([]);
+        try {
+            return Promise.resolve(P.events.emit(name, payload)).catch((e) => {
+                console.warn('[SePlugin] ' + name + ' 钩子失败', e);
+                return [];
+            });
+        } catch (e) {
+            console.warn('[SePlugin] ' + name + ' 钩子失败', e);
+            return Promise.resolve([]);
+        }
+    }
+    let pluginDisposed = false;
+    function pluginDispose(reason) {
+        if (pluginDisposed) return;
+        pluginDisposed = true;
+        pluginEmit('dispose', { reason });
+    }
 
     /* ---------------- 启动 ---------------- */
 
@@ -65,7 +93,8 @@
         onPhotoMove: onPhotoMove
     });
 
-    $('btnOpen').addEventListener('click', openProject);
+    $('btnOpen').addEventListener('click', openWorkspace);
+    $('btnNewProject').addEventListener('click', openNewProjectDialog);
     $('btnSave').addEventListener('click', saveCurrent);
     $('btnExport').addEventListener('click', exportCurrent);
     $('mapSelect').addEventListener('change', (e) => {
@@ -81,9 +110,47 @@
     $('btnZoomOut').addEventListener('click', () => MapView.setZoom(MapView.getZoom() / 1.25));
     $('btnFit').addEventListener('click', () => MapView.fit());
 
-    // ---- 刷新后恢复上次工程（Chrome / Edge） ----
+    // ---- 工作区 / 新建项目 对话框按钮 ----
+    $('wsClose').addEventListener('click', closeWorkspaceDialog);
+    $('wsPickAgain').addEventListener('click', pickAgainWorkspace);
+    $('wsLegacy').addEventListener('click', () => {
+        closeWorkspaceDialog();
+        openProject({ legacy: true });
+    });
+    $('wsNewBtn').addEventListener('click', openNewProjectDialog);
+    $('npClose').addEventListener('click', closeNewProjectDialog);
+    $('npCancel').addEventListener('click', closeNewProjectDialog);
+    $('npCreate').addEventListener('click', createNewProject);
+    $('npName').addEventListener('input', validateNewProjectName);
+    $('npName').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            createNewProject();
+        }
+    });
+
+    // ---- 刷新后恢复上次工作区 / 上次工程（Chrome / Edge） ----
     (async function initRestore() {
+        refreshWorkspaceButtons();
         if (!window.DirHandle || !DirHandle.supported()) return;
+        // 优先恢复工作区；旧版本只存了单个工程句柄时继续兼容
+        let wrec = null;
+        try { wrec = await DirHandle.load({ key: WS_KEY }); } catch (e) { wrec = null; }
+        if (wrec && wrec.handle) {
+            const perm = await DirHandle.query(wrec.handle);
+            if (perm === 'granted') {
+                restoreWorkspaceAccess(wrec.handle, wrec.lastProject);
+                return;
+            }
+            if (perm !== 'prompt') return;
+            const b = $('btnRestore');
+            if (!b) return;
+            b.textContent = `恢复工作区「${wrec.name || '上次工作区'}」`;
+            b.title = '上次打开过的工作区，点一下即可恢复访问（Chrome / Edge）';
+            b.classList.remove('hidden');
+            b.addEventListener('click', () => restoreWorkspaceAccess(wrec.handle, wrec.lastProject));
+            return;
+        }
         let rec = null;
         try { rec = await DirHandle.load(); } catch (e) { return; }
         if (!rec || !rec.handle) return;
@@ -351,6 +418,341 @@
         requestAnimationFrame(tick);
     })();
 
+    /* ---------------- 工作区 / 新建项目 ---------------- */
+
+    function wsSupported() {
+        return !!(window.SeWorkspace && window.SeWorkspace.supported());
+    }
+
+    function refreshWorkspaceButtons() {
+        const np = $('btnNewProject');
+        if (!np) return;
+        const can = wsSupported();
+        np.disabled = !can;
+        np.title = can
+            ? '在工作区里新建一个空白示例项目'
+            : '当前浏览器不支持直接写盘（请使用 Chrome / Edge），只能打开已有工程';
+    }
+
+    function closeWorkspaceDialog() {
+        const d = $('workspaceDialog');
+        if (d) d.classList.add('hidden');
+    }
+
+    function closeNewProjectDialog() {
+        const d = $('newProjectDialog');
+        if (d) d.classList.add('hidden');
+    }
+
+    /** 把当前工作区句柄与上次打开的项目记到 IndexedDB（key = workspace） */
+    function saveWorkspaceState(extra) {
+        if (!state.workspaceHandle || !window.DirHandle) return;
+        const data = Object.assign({
+            lastProject: state.projectEntry && state.projectEntry.path ? state.projectEntry.path : ''
+        }, extra || {});
+        try {
+            DirHandle.save(state.workspaceHandle, { key: WS_KEY, extra: data }).catch(() => {});
+        } catch (e) { /* ignore */ }
+    }
+
+    /** 检查/申请权限并扫描工作区；成功后更新 state */
+    async function scanWorkspaceHandle(handle) {
+        if (!handle) throw new Error('没有工作区目录');
+        const perm = await DirHandle.query(handle);
+        if (perm !== 'granted') {
+            const got = await DirHandle.request(handle);
+            if (got !== 'granted') throw new Error('没有获得工作区的访问权限');
+        }
+        setStatus('正在扫描工作区…');
+        const info = await SeWorkspace.scan(handle);
+        state.workspaceHandle = handle;
+        state.workspaceName = info.name || handle.name || '工作区';
+        state.workspaceInfo = info;
+        state.workspaceSource = 'fsa';
+        state.workspaceMap = null;
+        return info;
+    }
+
+    function adoptMapWorkspace(picked, info) {
+        state.workspaceHandle = null;
+        state.workspaceName = (picked && picked.name) || '工作区';
+        state.workspaceInfo = info;
+        state.workspaceSource = 'map';
+        state.workspaceMap = (picked && picked.map) || null;
+        return info;
+    }
+
+    /** 选择工作区：支持 FSA 用目录句柄，不支持时退回 webkitdirectory 只读工作区 */
+    async function chooseWorkspace() {
+        if (wsSupported()) {
+            let handle = null;
+            try { handle = await SeWorkspace.pick(); }
+            catch (e) { setStatus('已取消选择', false); return null; }
+            const prevHandle = state.workspaceHandle;
+            const info = await scanWorkspaceHandle(handle);
+            if (prevHandle !== handle) state.projectEntry = null;
+            saveWorkspaceState();
+            return info;
+        }
+        if (window.SeWorkspace && SeWorkspace.pickMap) {
+            let picked = null;
+            try { picked = await SeWorkspace.pickMap(); }
+            catch (e) { setStatus('已取消选择', false); return null; }
+            const info = await SeWorkspace.scanMap(picked.map, picked.name);
+            adoptMapWorkspace(picked, info);
+            return info;
+        }
+        return null;
+    }
+
+    function wsEl(tag, cls, text) {
+        const el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (text != null) el.textContent = text;
+        return el;
+    }
+
+    function renderWorkspaceDialog(info) {
+        const projects = Array.isArray(info.projects) ? info.projects : [];
+        const plugins = Array.isArray(info.plugins) ? info.plugins : [];
+        const warnings = Array.isArray(info.warnings) ? info.warnings : [];
+
+        const sub = $('wsSub');
+        if (sub) {
+            const parts = [info.name || state.workspaceName || '工作区', `${projects.length} 个项目`, `${plugins.length} 个插件`];
+            if (info.source === 'map' || state.workspaceSource === 'map') parts.push('只读模式（webkitdirectory）');
+            sub.textContent = parts.join(' · ');
+        }
+
+        const newBtn = $('wsNewBtn');
+        if (newBtn) {
+            newBtn.disabled = !wsSupported();
+            newBtn.title = wsSupported() ? '在工作区里创建一个示例项目' : '只读模式：当前浏览器不支持直接写盘';
+        }
+
+        const list = $('wsProjects');
+        if (list) {
+            list.innerHTML = '';
+            if (!projects.length) {
+                list.appendChild(wsEl('div', 'ws-empty', '这个工作区里还没有项目。点右上角「＋ 新建项目」创建一个。'));
+            }
+            for (const p of projects) {
+                const row = wsEl('div', 'ws-project');
+                const box = wsEl('div', 'ws-project-info');
+                box.appendChild(wsEl('div', 'ws-project-name', p.gameName || p.name || '未命名项目'));
+                const metaBits = [p.path ? p.path : '（工作区根目录）'];
+                if (p.folder && p.folder !== (p.gameName || p.name)) metaBits.push('文件夹 ' + p.folder);
+                if (p.mapCount) metaBits.push(p.mapCount + ' 张地图');
+                box.appendChild(wsEl('div', 'ws-project-meta', metaBits.join(' · ')));
+                row.appendChild(box);
+                const open = wsEl('button', 'btn tiny primary', '打开');
+                open.addEventListener('click', () => {
+                    closeWorkspaceDialog();
+                    openProject({ project: p });
+                });
+                row.appendChild(open);
+                list.appendChild(row);
+            }
+        }
+
+        const plist = $('wsPlugins');
+        const pcount = $('wsPluginCount');
+        if (pcount) pcount.textContent = plugins.length ? `${plugins.length} 个` : '';
+        if (plist) {
+            plist.innerHTML = '';
+            if (!plugins.length) {
+                plist.appendChild(wsEl('div', 'ws-empty', '还没有插件。把插件放进 plugins/<id>/manifest.json 就会被发现（这里只列清单，不会自动执行脚本）。'));
+            }
+            for (const p of plugins) {
+                const row = wsEl('div', 'ws-plugin' + (p.valid ? '' : ' ws-plugin-bad'));
+                row.appendChild(wsEl('span', 'ws-badge', p.type || 'plugin'));
+                row.appendChild(wsEl('span', '', p.name || p.folder || p.id || '未命名插件'));
+                row.appendChild(wsEl('span', 'ws-plugin-id', p.id || p.folder || ''));
+                if (!p.valid && p.error) row.appendChild(wsEl('span', 'ws-plugin-err', p.error));
+                row.title = p.path || '';
+                plist.appendChild(row);
+            }
+        }
+
+        const warn = $('wsWarnings');
+        if (warn) warn.textContent = warnings.join('\n');
+    }
+
+    function showWorkspaceDialog(info) {
+        if (!info) return;
+        renderWorkspaceDialog(info);
+        const d = $('workspaceDialog');
+        if (d) d.classList.remove('hidden');
+    }
+
+    async function restoreWorkspaceAccess(handle, lastProject) {
+        try {
+            const info = await scanWorkspaceHandle(handle);
+            saveWorkspaceState();
+            const entry = lastProject ? info.projects.find((p) => p.path === lastProject) : null;
+            if (entry) await openProject({ project: entry });
+            else showWorkspaceDialog(info);
+        } catch (e) {
+            console.error(e);
+            setStatus('读取工作区失败：' + (e && e.message ? e.message : e), true);
+        }
+    }
+
+    /** 顶栏「打开工作区」 */
+    async function openWorkspace(opts) {
+        // 没有工作区模块（旧浏览器 / 无头测试）时保持原来的打开工程流程
+        if (!window.SeWorkspace) return openProject(opts);
+        const opt = opts || {};
+        try {
+            if (opt.handle) {
+                const info = await scanWorkspaceHandle(opt.handle);
+                saveWorkspaceState();
+                const entry = opt.lastProject ? info.projects.find((p) => p.path === opt.lastProject) : null;
+                if (entry) await openProject({ project: entry });
+                else showWorkspaceDialog(info);
+                return;
+            }
+            if (state.workspaceSource === 'fsa' && state.workspaceHandle) {
+                try {
+                    const info = await scanWorkspaceHandle(state.workspaceHandle);
+                    saveWorkspaceState();
+                    showWorkspaceDialog(info);
+                    return;
+                } catch (e) {
+                    console.warn('[workspace] 扫描旧工作区失败，重新选择', e);
+                    state.workspaceHandle = null;
+                    state.workspaceInfo = null;
+                    state.workspaceSource = '';
+                }
+            }
+            const info = await chooseWorkspace();
+            if (!info) return;
+            showWorkspaceDialog(info);
+        } catch (e) {
+            console.error(e);
+            setStatus('打开工作区失败：' + (e && e.message ? e.message : e), true);
+        }
+    }
+
+    async function pickAgainWorkspace() {
+        try {
+            const info = await chooseWorkspace();
+            if (info) showWorkspaceDialog(info);
+        } catch (e) {
+            console.error(e);
+            setStatus('切换工作区失败：' + (e && e.message ? e.message : e), true);
+        }
+    }
+
+    function validateNewProjectName() {
+        const input = $('npName');
+        const hint = $('npHint');
+        const createBtn = $('npCreate');
+        if (!input || !hint || !createBtn) return { ok: false, name: '', error: '' };
+        const raw = input.value;
+        const v = window.SeWorkspace ? SeWorkspace.validateName(raw)
+            : { ok: false, name: '', error: '缺少工作区模块' };
+        let err = v.error || '';
+        if (v.ok) {
+            const path = `projects/${v.name}`;
+            const projects = (state.workspaceInfo && state.workspaceInfo.projects) || [];
+            if (projects.some((p) => p.path === path)) err = `已存在同名项目「${v.name}」，请换个名字`;
+        }
+        if (!raw.trim()) {
+            hint.textContent = '输入一个项目名，例如「我的游戏」';
+            hint.classList.remove('err');
+            createBtn.disabled = true;
+            return { ok: false, name: v.name || '', error: '' };
+        }
+        hint.textContent = err || '项目会创建在 projects/ 下';
+        hint.classList.toggle('err', !!err);
+        createBtn.disabled = !v.ok || !!err;
+        return { ok: v.ok && !err, name: v.name, error: err };
+    }
+
+    function openNewProjectDialog() {
+        if (!wsSupported()) {
+            setStatus('当前浏览器不支持直接写盘，请使用 Chrome / Edge 创建项目', true);
+            return;
+        }
+        const start = () => {
+            const input = $('npName');
+            if (input) input.value = '';
+            const tinfo = SeWorkspace.templateInfo ? SeWorkspace.templateInfo() : null;
+            const temp = $('npTemplate');
+            if (temp) {
+                temp.textContent = tinfo
+                    ? `模板：${tinfo.name} · ${tinfo.fileCount} 个文件\n${tinfo.description}`
+                    : '找不到内置示例项目模板';
+            }
+            const hint = $('npHint');
+            if (hint) { hint.textContent = '项目会创建在 projects/ 下'; hint.classList.remove('err'); }
+            const createBtn = $('npCreate');
+            if (createBtn) createBtn.disabled = true;
+            const d = $('newProjectDialog');
+            if (d) d.classList.remove('hidden');
+            try { if (input) input.focus(); } catch (e) { /* ignore */ }
+        };
+        if (state.workspaceSource === 'fsa' && state.workspaceHandle) {
+            start();
+            return;
+        }
+        // 还没有工作区：先选一个，再打开新建框
+        chooseWorkspace().then((info) => {
+            if (!info) return;
+            if (state.workspaceSource === 'fsa' && state.workspaceHandle) {
+                saveWorkspaceState();
+                start();
+            }
+        }).catch((e) => {
+            console.error(e);
+            setStatus('选择工作区失败：' + (e && e.message ? e.message : e), true);
+        });
+    }
+
+    async function createNewProject() {
+        const v = validateNewProjectName();
+        if (!v.ok) return;
+        if (!state.workspaceHandle || state.workspaceSource !== 'fsa') {
+            setStatus('请先打开一个可写的工作区', true);
+            return;
+        }
+        const btn = $('npCreate');
+        if (!btn || btn.disabled) return;
+        const label = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '创建中…';
+        const hint = $('npHint');
+        if (hint) { hint.textContent = '正在复制示例项目…'; hint.classList.remove('err'); }
+        try {
+            const perm = await DirHandle.query(state.workspaceHandle);
+            if (perm !== 'granted') {
+                const got = await DirHandle.request(state.workspaceHandle);
+                if (got !== 'granted') throw new Error('没有获得工作区的写入权限');
+            }
+            const entry = await SeWorkspace.createProject(state.workspaceHandle, v.name);
+            setStatus(`已创建项目「${v.name}」`);
+            closeNewProjectDialog();
+            closeWorkspaceDialog();
+            try {
+                const info = await SeWorkspace.scan(state.workspaceHandle);
+                state.workspaceInfo = info;
+                state.workspaceName = info.name || state.workspaceName;
+            } catch (e) { /* 扫描失败不影响打开新项目 */ }
+            await openProject({ project: entry });
+        } catch (e) {
+            console.error(e);
+            if (hint) {
+                hint.textContent = '创建失败：' + (e && e.message ? e.message : e);
+                hint.classList.add('err');
+            }
+            setStatus('创建项目失败：' + (e && e.message ? e.message : e), true);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = label;
+        }
+    }
+
     /* ---------------- 工程 ---------------- */
 
     /**
@@ -378,18 +780,53 @@
         if (btn.disabled) return;
         const label = btn.textContent;
         btn.disabled = true;
-        btn.textContent = '选择中…';
+        btn.textContent = '读取中…';
         state.dirHandle = null;
+        state.writeHandle = null;
         state.stuffs = [];
         state.mapPick = false;
         if (MapView.setPickMode) MapView.setPickMode(null);
 
         try {
-            const handle = opts && opts.handle;
-            if (handle) {
+            const opt = opts || {};
+            if (opt.project) {
+                // 从工作区打开项目：文件路径相对项目根，写盘句柄指向项目自身
+                const entry = opt.project;
+                btn.textContent = '读取中…';
+                setStatus(`正在读取项目「${entry.gameName || entry.name || ''}」…`);
+                if (entry.source === 'fsa' && entry.handle) {
+                    const perm = await DirHandle.query(entry.handle);
+                    if (perm !== 'granted') {
+                        const got = await DirHandle.request(entry.handle);
+                        if (got !== 'granted') throw new Error('没有获得项目文件夹的访问权限');
+                    }
+                    const map = await SeWorkspace.projectFileMap(entry);
+                    SeLoader.adoptFileMap(map);
+                    state.dirHandle = entry.handle;
+                } else {
+                    const map = await SeWorkspace.projectFileMap(entry);
+                    if (!map || !map.size) throw new Error('项目文件为空');
+                    SeLoader.adoptFileMap(map);
+                    state.dirHandle = null;
+                }
+                state.projectEntry = entry;
+                state.writeHandle = state.dirHandle || null;
+                const rb = $('btnRestore');
+                if (rb) rb.classList.add('hidden');
+            } else if (opt.handle) {
                 btn.textContent = '恢复中…';
-                await adoptDirHandle(handle);
+                await adoptDirHandle(opt.handle);
+                state.projectEntry = {
+                    name: opt.handle.name || '工程',
+                    folder: opt.handle.name || '',
+                    path: '',
+                    source: 'fsa',
+                    handle: opt.handle,
+                    gameName: '',
+                    mapCount: 0
+                };
             } else if (window.DirHandle && DirHandle.supported()) {
+                // 旧方式：直接选一个包含 data/ 与 image/ 的工程根目录
                 setStatus('请选择游戏工程文件夹（Chrome / Edge 会记住，刷新后可一键恢复）…');
                 let picked = null;
                 try {
@@ -399,6 +836,15 @@
                     return;
                 }
                 await adoptDirHandle(picked);
+                state.projectEntry = {
+                    name: picked.name || '工程',
+                    folder: picked.name || '',
+                    path: '',
+                    source: 'fsa',
+                    handle: picked,
+                    gameName: '',
+                    mapCount: 0
+                };
             } else {
                 try {
                     setStatus('请选择游戏工程文件夹…');
@@ -407,6 +853,10 @@
                     setStatus('已取消选择', false);
                     return;
                 }
+                state.projectEntry = {
+                    name: '本地工程', folder: '', path: '', source: 'map',
+                    workspaceMap: null, gameName: '', mapCount: 0
+                };
             }
 
             console.log(`[editor] 已载入 ${SeLoader.fileCount} 个文件`);
@@ -453,7 +903,8 @@
             renderMapList();
 
             tilesetCache.clear();
-            state.projectKey = `${state.system.GameName || 'project'}#${state.mapinfos.length}`;
+            const projTag = state.projectEntry && state.projectEntry.path ? '@' + state.projectEntry.path : '';
+            state.projectKey = `${state.system.GameName || 'project'}${projTag}#${state.mapinfos.length}`;
             // 有目录句柄时保存直接复用（同一个 readwrite 句柄）；旧路径才需要重新选
             state.writeHandle = state.dirHandle || null;
             updateSaveUi();
@@ -470,6 +921,15 @@
                 await loadMap(target.MapID);
             }
             if (target) setStatus('工程已打开');
+            if (state.projectEntry && state.projectEntry.path && state.workspaceHandle) saveWorkspaceState();
+            // PLUGIN API：工程加载完成
+            await pluginEmit('project:load', {
+                projectKey: state.projectKey,
+                mapId: state.current ? state.current.id : null,
+                mapCount: state.mapinfos.length,
+                projectPath: state.projectEntry ? state.projectEntry.path : '',
+                workspace: state.workspaceName || ''
+            });
         } catch (e) {
             console.error(e);
             setStatus('读取失败：' + e.message, true);
@@ -1447,6 +1907,9 @@
         loadMapPreview: (mapId) => loadMapPreview(mapId),
         getSwitches: () => (state.system && state.system.Switches) || [],
         getVariables: () => (state.system && state.system.Variables) || [],
+        getItems: () => (state.dbs.item && state.dbs.item.raw && state.dbs.item.raw.goodslist) || [],
+        getWeapons: () => (state.dbs.weapon && state.dbs.weapon.raw && state.dbs.weapon.raw.weapons) || [],
+        getArmors: () => (state.dbs.armor && state.dbs.armor.raw && state.dbs.armor.raw.armors) || [],
         onChange: () => {
             markDirty();
             pushEventHistory('指令参数');
@@ -1847,8 +2310,13 @@
     }
 
     /** 保存/导出共用的文件清单：地图 + 设置 + 新建文件 */
-    function collectSaveFiles() {
-        const files = Save.planSaveAll({ map: state.current, dbs: state.dbs });
+    function collectSaveFiles(target) {
+        // PLUGIN API：exportTarget 区分兼容导出（compatible）与完整导出（full，含 UI.json / sidecar）
+        const files = Save.planSaveAll({
+            map: state.current,
+            dbs: state.dbs,
+            target: target === Save.EXPORT_TARGETS.full ? Save.EXPORT_TARGETS.full : Save.EXPORT_TARGETS.compatible
+        });
         for (const [path, text] of state.newFiles) {
             files.push({ path, text, backupText: null });
         }
@@ -1910,6 +2378,8 @@
             setStatus('没有需要保存的修改');
             return;
         }
+        // PLUGIN API：before:save（可修改 files）
+        await pluginEmit('before:save', { target: 'save', exportTarget: Save.EXPORT_TARGETS.compatible, files });
 
         if (Save.canWriteFolder()) {
             if (!state.writeHandle) {
@@ -1929,9 +2399,11 @@
             try {
                 const r = await Save.writeToFolder(state.writeHandle, files);
                 finishSave(`已保存 ${r.written} 个文件${r.backups ? `，备份 ${r.backups} 个 .bak` : ''}`, false, files);
+                await pluginEmit('after:save', { target: 'save', exportTarget: Save.EXPORT_TARGETS.compatible, ok: true, files });
             } catch (e) {
                 console.error(e);
                 setStatus('保存失败：' + e.message + '（原文件未改动）', true);
+                await pluginEmit('after:save', { target: 'save', exportTarget: Save.EXPORT_TARGETS.compatible, ok: false, error: e, files });
             }
             return;
         }
@@ -1939,28 +2411,35 @@
         try {
             Save.downloadFiles(files, 'seweb-save');
             finishSave('浏览器不支持直接写盘，已下载；请覆盖到工程 data/ 目录', true, files);
+            await pluginEmit('after:save', { target: 'save', exportTarget: Save.EXPORT_TARGETS.compatible, ok: true, files });
         } catch (e) {
             setStatus('下载失败：' + e.message, true);
+            await pluginEmit('after:save', { target: 'save', exportTarget: Save.EXPORT_TARGETS.compatible, ok: false, error: e, files });
         }
     }
 
     /** 导出：不动原工程，始终走下载（当前地图 + 改动过的设置 + 新建文件） */
-    function exportCurrent() {
+    async function exportCurrent(target) {
         const moveErr = firstMoveBlockError();
         if (moveErr) {
             setStatus('导出已阻止：' + moveErr, true);
             return;
         }
+        const exportTarget = typeof target === 'string' && Save.EXPORT_TARGETS[target]
+            ? target : Save.EXPORT_TARGETS.compatible;
         try {
-            const files = collectSaveFiles();
+            const files = collectSaveFiles(exportTarget);
             if (!files.length) {
                 setStatus('没有需要导出的修改');
                 return;
             }
+            await pluginEmit('before:save', { target: 'export', exportTarget, files });
             Save.downloadFiles(files, 'seweb-export');
             setStatus(`已导出 ${files.length} 个文件（含 .bak）`);
+            await pluginEmit('after:save', { target: 'export', exportTarget, ok: true, files });
         } catch (e) {
             setStatus('导出失败：' + e.message, true);
+            await pluginEmit('after:save', { target: 'export', exportTarget, ok: false, error: e });
         }
     }
 
@@ -2104,6 +2583,7 @@
     }
 
     window.addEventListener('beforeunload', (e) => {
+        pluginDispose('beforeunload');
         const anyDbDirty = Object.keys(state.dbDirty || {}).some((k) => state.dbDirty[k]);
         if (!state.dirty && !anyDbDirty) return;
         flushDraft();
@@ -2111,6 +2591,7 @@
         e.returnValue = '有未保存的修改';
         return e.returnValue;
     });
+    window.addEventListener('pagehide', () => pluginDispose('pagehide'));
 
     document.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -2245,6 +2726,10 @@
                 startPos: state.dbs.system && state.dbs.system.raw ? state.dbs.system.raw.StartPos : null,
                 clipboard: !!state.clipboardEvent,
                 hasDirHandle: !!state.dirHandle,
+                workspace: state.workspaceName || '',
+                workspaceSource: state.workspaceSource || '',
+                projectPath: state.projectEntry ? state.projectEntry.path : '',
+                projectName: state.projectEntry ? state.projectEntry.name : '',
                 tilesetId: state.current ? state.current.tilesetId : null,
                 music: state.current && state.current.raw ? state.current.raw.music : null,
                 env: state.current && state.current.raw ? state.current.raw.env : null,
@@ -2265,6 +2750,51 @@
         moveMapOrder,
         /** 供测试/调试：手动触发一次撤销 / 重做 */
         undo,
-        redo
+        redo,
+        // PLUGIN API：预演将写出的文件列表（不落盘）
+        planSaveFiles(target) {
+            return collectSaveFiles(target);
+        },
+        // PLUGIN API：可选的导出目标
+        getExportTargets() {
+            return Save.EXPORT_TARGETS;
+        }
     };
+
+    // PLUGIN API：把现有面板/按钮注册为稳定组件 id，并把命名插槽挂到 DOM
+    function registerPluginHostUI() {
+        const P = window.SePlugin;
+        if (!P || !P.ui) return;
+        const ui = P.ui;
+        document.querySelectorAll('[data-plugin-slot]').forEach((el) => {
+            const name = el.getAttribute('data-plugin-slot');
+            if (name) ui.defineSlot(name, el);
+        });
+        const register = (id, el) => {
+            if (id && el) ui.registerComponent(id, { element: el });
+        };
+        register('toolbar', document.querySelector('.topbar'));
+        register('toolbar.open', $('btnOpen'));
+        register('toolbar.save', $('btnSave'));
+        register('toolbar.export', $('btnExport'));
+        register('toolbar.play', $('btnPlay'));
+        register('toolbar.mapSelect', $('mapSelect'));
+        register('sidebar.left', $('sideLeft'));
+        register('sidebar.right', $('sideRight'));
+        register('stage', $('stage'));
+        register('stage.canvas', $('mapCanvas'));
+        register('statusbar', document.querySelector('.statusbar'));
+        register('status', $('status'));
+        register('play.overlay', $('playOverlay'));
+        register('play.screen', $('playScreen'));
+        document.querySelectorAll('[data-pane]').forEach((pane) => {
+            const key = pane.getAttribute('data-pane');
+            if (key) register('panel.' + key, pane);
+        });
+        $('hostLeft') && register('pane.hostLeft', $('hostLeft'));
+        $('hostRight') && register('pane.hostRight', $('hostRight'));
+        // PLUGIN API：启动完成，插件可在此注册命令/schema/插槽贡献
+        pluginEmit('init', { api: P.api, target: 'editor' });
+    }
+    registerPluginHostUI();
 })();

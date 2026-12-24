@@ -108,7 +108,7 @@ function tick(fn) {
     fn();
 }
 
-(0, eval)(fs.readFileSync(path.join(root, 'js/command/SeInterpreter.js'), 'utf8'));
+(0, eval)(fs.readFileSync(path.join(root, 'player/command/SeInterpreter.js'), 'utf8'));
 
 function fresh() {
     SeInterpreter.init({ Variables: state.vars.slice(), Switches: state.switches.slice() });

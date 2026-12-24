@@ -110,6 +110,9 @@ CmdPanel.init({
   loadMapPreview: async (id) => previewMaps[id],
   getSwitches: () => ['S1'],
   getVariables: () => ['V1', 'V2'],
+  getItems: () => [{ id: 0, name: '药水' }, { id: 1, name: '钥匙' }],
+  getWeapons: () => [{ id: 0, name: '木剑' }],
+  getArmors: () => [{ id: 0, name: '布衣' }, { id: 1, name: '帽子' }],
   onChange: () => changes++,
   refreshPreview: () => previews++,
   onToggleElse: (cmd) => elseToggles.push(cmd)
@@ -302,6 +305,24 @@ levelSel.value = '2';
 levelSel._h.change();
 checks.push(['改级别写入 parm[1]', closeup.parm[1] === 2]);
 
+/* ---------------- 画面震动 ---------------- */
+const shake = { type: 'PictureModel', layer: 0, parm: [5, 0, 9, 4, 3, 27] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 8, cmd: shake });
+checks.push(['震动表单有速度字段', !!ctlByLabel($('cmdForm'), '速度')]);
+checks.push(['震动表单有强度字段', !!ctlByLabel($('cmdForm'), '强度')]);
+const smoothSel = ctlByLabel($('cmdForm'), '平滑');
+checks.push(['震动表单有平滑下拉（0~3）', !!smoothSel && smoothSel.tagName === 'SELECT'
+    && smoothSel.children.length === 4 && smoothSel.children[0].textContent === '0 三角波'
+    && smoothSel.children[3].textContent === '3 圆波']);
+checks.push(['震动表单有时间字段', !!ctlByLabel($('cmdForm'), '时间(帧)')]);
+const speedInp = ctlByLabel($('cmdForm'), '速度');
+speedInp.value = '7';
+speedInp._h.change();
+checks.push(['改速度写入 parm[2]', shake.parm[2] === 7]);
+smoothSel.value = '1';
+smoothSel._h.change();
+checks.push(['改平滑写入 parm[4]', shake.parm[4] === 1]);
+
 /* ---------------- 选项头编辑：optionlist 改动同步选项分支 ---------------- */
 const optCmd = { type: 'OptionModel', layer: 0, optionlist: ['是', '否'] };
 const syncedOpts = [];
@@ -375,6 +396,119 @@ const follow = { type: 'PictureModel', layer: 0, parm: [0, 0, 10, 0, 0, 0] };
 CmdPanel.render({ eventId: 1, pageIndex: 0, index: 16, cmd: follow });
 const followTarget = ctlByLabel($('cmdForm'), '目标');
 checks.push(['画面跟随目标也是事件下拉', followTarget && followTarget.tagName === 'SELECT']);
+
+/* ---------------- 变量操作：增减物品/武器/防具/金钱 ---------------- */
+const resCmd = { type: 'VariableModel', layer: 0, parm: [4, 0, 1, 2, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 18, cmd: resCmd });
+let vform = $('cmdForm');
+const objSel = ctlByLabel(vform, '对象');
+const objTexts = objSel ? objSel.children.map((o) => o.textContent).join('|') : '';
+checks.push(['变量操作对象下拉含物品/武器/防具/金钱', !!objSel && objSel.tagName === 'SELECT' &&
+  objTexts.includes('物品') && objTexts.includes('武器') && objTexts.includes('防具') && objTexts.includes('金钱')]);
+const resTargetCtl = fieldByLabel(vform, '物品');
+const resBtn = btnsIn(resTargetCtl)[0];
+checks.push(['物品对象按钮显示编号与名字', !!resBtn && resBtn.textContent === '#1  钥匙']);
+resBtn._h.click();
+const pickerItems = findAll(body, 'BUTTON').filter((b) => String(b.className).includes('picker-item'));
+checks.push(['物品选择弹窗列出数据库物品', pickerItems.length === 2 &&
+  pickerItems[1].children[1].textContent === '钥匙']);
+pickerItems[1]._h.click();
+checks.push(['选物品写回 parm[2]', resCmd.parm[2] === 1 && resBtn.textContent === '#1  钥匙']);
+const resOpCtl = fieldByLabel(vform, '操作');
+const resOpSel = resOpCtl && resOpCtl.children[0];
+resOpSel.value = '1';
+resOpSel._h.change();
+checks.push(['增减操作写入 parm[1]', resCmd.parm[1] === 1]);
+const resSrcSel = ctlByLabel(vform, '数量来源');
+resSrcSel.value = '1';
+resSrcSel._h.change();
+const resVarBtn = btnsIn(fieldByLabel(vform, '数量')).find((b) => String(b.className).includes('var-btn'));
+checks.push(['数量来源切变量写 parm[4] 并切换变量按钮', resCmd.parm[4] === 1 &&
+  !!resVarBtn && !resVarBtn.classList.contains('hidden') && resVarBtn.textContent.startsWith('v3')]);
+
+const weaponCmd = { type: 'VariableModel', layer: 0, parm: [5, 0, 0, 1, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 19, cmd: weaponCmd });
+vform = $('cmdForm');
+const weaponBtn = btnsIn(fieldByLabel(vform, '武器'))[0];
+checks.push(['武器对象读数据库', !!weaponBtn && weaponBtn.textContent === '#0  木剑']);
+const armorCmd = { type: 'VariableModel', layer: 0, parm: [6, 0, 1, 1, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 20, cmd: armorCmd });
+vform = $('cmdForm');
+const armorBtn = btnsIn(fieldByLabel(vform, '防具'))[0];
+checks.push(['防具对象读数据库', !!armorBtn && armorBtn.textContent === '#1  帽子']);
+
+const moneyCmd = { type: 'VariableModel', layer: 0, parm: [7, 1, 25, 0, 0, 0] };
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 21, cmd: moneyCmd });
+vform = $('cmdForm');
+const moneyQty = inputsIn(fieldByLabel(vform, '数量'))[0];
+checks.push(['金钱操作没有物品选择行并显示数量', fieldByLabel(vform, '物品') === null &&
+  !!moneyQty && moneyQty.value === '25']);
+moneyQty.value = '30';
+moneyQty._h.change();
+checks.push(['金钱数量写入 parm[2]', moneyCmd.parm[2] === 30]);
+const moneySrc = ctlByLabel(vform, '数量来源');
+moneySrc.value = '1';
+moneySrc._h.change();
+const moneyVarBtn = btnsIn(fieldByLabel(vform, '数量')).find((b) => String(b.className).includes('var-btn'));
+checks.push(['金钱来源切变量写 parm[4] 并显示变量按钮', moneyCmd.parm[4] === 1 &&
+  !!moneyVarBtn && !moneyVarBtn.classList.contains('hidden') && moneyVarBtn.textContent.startsWith('v31')]);
+
+const objSel2 = ctlByLabel(vform, '对象');
+objSel2.value = '4';
+objSel2._h.change();
+checks.push(['切换对象类型重置 parm[1..4]', moneyCmd.parm[0] === 4 &&
+  moneyCmd.parm[1] === 0 && moneyCmd.parm[2] === 0 && moneyCmd.parm[3] === 0 && moneyCmd.parm[4] === 0]);
+
+/* ---------------- 商店 ShopModel ---------------- */
+const shopCmd = {
+  type: 'ShopModel', layer: 0, sele: 0,
+  stuffs: [{ layer: 0, type: 'ShopItemModel', para: [0, 0, -1] }]
+};
+CmdPanel.render({ eventId: 1, pageIndex: 0, index: 22, cmd: shopCmd });
+let sform = $('cmdForm');
+const shopModeSel = ctlByLabel(sform, '模式');
+checks.push(['商店模式下拉含 买卖/只买/只卖', !!shopModeSel && shopModeSel.tagName === 'SELECT' &&
+  shopModeSel.children.map((o) => o.textContent).join('|') === '买卖|只买|只卖']);
+shopModeSel.value = '2';
+shopModeSel._h.change();
+checks.push(['商店模式写入 sele', shopCmd.sele === 2]);
+
+const shopRows = findAll($('cmdForm'), 'DIV').filter((d) => String(d.className).includes('shop-row'));
+checks.push(['商店渲染 1 行商品', shopRows.length === 1]);
+const shopTypeSel = ctlByLabel($('cmdForm'), '类型');
+checks.push(['商店商品类型下拉', !!shopTypeSel && shopTypeSel.tagName === 'SELECT' &&
+  shopTypeSel.children.map((o) => o.textContent).join('|') === '物品|武器|防具']);
+const shopObjBtn = btnsIn(fieldByLabel($('cmdForm'), '对象'))[0];
+checks.push(['商店对象按钮显示物品名', !!shopObjBtn && shopObjBtn.textContent === '#0  药水']);
+const shopPrice = inputsIn(fieldByLabel($('cmdForm'), '价格'))[0];
+checks.push(['商店价格输入初值 -1', !!shopPrice && shopPrice.value === '-1']);
+shopPrice.value = '9';
+shopPrice._h.change();
+checks.push(['商店价格写入 para[2]', shopCmd.stuffs[0].para[2] === 9]);
+
+shopObjBtn._h.click();
+const shopPickerItems = findAll(body, 'BUTTON').filter((b) => String(b.className).includes('picker-item'));
+checks.push(['商店对象弹窗列数据库物品', shopPickerItems.length === 2 &&
+  shopPickerItems[1].children[1].textContent === '钥匙']);
+shopPickerItems[1]._h.click();
+checks.push(['商店对象选择写回 para[1]', shopCmd.stuffs[0].para[1] === 1 && shopObjBtn.textContent === '#1  钥匙']);
+
+const shopTypeSel2 = ctlByLabel($('cmdForm'), '类型');
+shopTypeSel2.value = '1';
+shopTypeSel2._h.change();
+checks.push(['商店切换类型重置编号并重绘', shopCmd.stuffs[0].para[0] === 1 &&
+  shopCmd.stuffs[0].para[1] === 0 &&
+  btnsIn(fieldByLabel($('cmdForm'), '对象'))[0].textContent === '#0  木剑']);
+
+const addShopBtn = findAll($('cmdForm'), 'BUTTON').find((b) => b.textContent === '添加商品');
+addShopBtn._h.click();
+checks.push(['添加商品追加一行并重绘', shopCmd.stuffs.length === 2 &&
+  shopCmd.stuffs[1].para.join(',') === '0,0,-1' &&
+  findAll($('cmdForm'), 'DIV').filter((d) => String(d.className).includes('shop-row')).length === 2]);
+const delShopBtn = findAll(fieldByLabel($('cmdForm'), '类型') ? $('cmdForm') : $('cmdForm'), 'BUTTON')
+  .filter((b) => b.textContent === '删除')[0];
+delShopBtn._h.click();
+checks.push(['删除商品移除一行', shopCmd.stuffs.length === 1]);
 
 /* ---------------- 兜底 ---------------- */
 CmdPanel.render({ eventId: 1, pageIndex: 0, index: 9, cmd: { type: 'ZzUnknownModel', layer: 0, parm: [0, 1, 2, 3, 0, 0] } });

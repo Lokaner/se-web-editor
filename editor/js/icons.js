@@ -44,15 +44,20 @@
         'arc-left-circle-s': '<path d="M4 13.77a2.5 2.5 0 0 1 0 -3.54"/><circle cx="9" cy="12" r="2.5" fill="currentColor"/><path d="M20 8H17A2 2 0 0 0 17 12H19A2 2 0 0 1 19 16H16"/>',
         'chevrons-up': '<path d="M7 11l5 -5l5 5"/><path d="M7 17l5 -5l5 5"/>',
         'chevrons-down': '<path d="M7 7l5 5l5 -5"/><path d="M7 13l5 5l5 -5"/>',
-        'run': '<path d="M11.007 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M4 17l5 1l.75 -1.5"/><path d="M15 21v-4l-4 -3l1 -6"/><path d="M7 12v-3l5 -1l3 3l3 1"/>',
+        // 随机移动
+        'run': '<path d="M10 8l2 -4l2 4"/><path d="M16 10l4 2l-4 2"/><path d="M10 16l2 4l2 -4"/><path d="M8 10l-4 2l4 2"/>',
 
         /* ---------- 移动调色板：速度 / 频率 / 坐标 ---------- */
-        'gauge': '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M13.41 10.59l2.59 -2.59"/><path d="M7 12a5 5 0 0 1 5 -5"/>',
+        // 速度
+        'runner-left': '<circle cx="16" cy="6.5" r="2" fill="currentColor"/><path d="M14 8.5L9 13.5M9 13.5L5 17.5M9 13.5L12 16.5L10 18.5M14 8.5L17 11.5L19 9.5M14 8.5L11 5.5L9 7.5"/>',
         'activity': '<path d="M3 12h4l3 8l4 -16l3 8h4"/>',
-        'arrow-bounce': '<path d="M10 18h4"/><path d="M3 8a9 9 0 0 1 9 9v1l1.428 -4.285a12 12 0 0 1 6.018 -6.938l.554 -.277"/><path d="M15 6h5v5"/>',
+        // 跳：上半圆弧 + 右端向下箭头，圆点在左端下方
+        'arc-arrow-down-dot-left': '<path d="M7 10A5 5 0 0 1 17 10"/><path d="M17 10V14M17 14L15.5 12.5M17 14L18.5 12.5"/><circle cx="7" cy="18" r="1.5" fill="currentColor"/>',
         'map-pin': '<path d="M9 11a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/><path d="M17.657 16.657l-4.243 4.243a2 2 0 0 1 -2.827 0l-4.244 -4.243a8 8 0 1 1 11.314 0"/>',
-        'cliff-jumping': '<path d="M10.5 18l2.5 2l2 -2"/><path d="M18 21l3 -3l-4 -2l-2 -5"/><path d="M9 8l3 3l3 1l4 -2l3 -2"/><path d="M3 21v-1l2 -3l.5 -2.5l1.5 -2.5l-1 -5l1 -3l-1 -1l-2 .5l-2 -.5"/><path d="M13.007 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/>',
-        'hourglass': '<path d="M6.5 7h11"/><path d="M6.5 17h11"/><path d="M6 20v-2a6 6 0 1 1 12 0v2a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1"/><path d="M6 4v2a6 6 0 1 0 12 0v-2a1 1 0 0 0 -1 -1h-10a1 1 0 0 0 -1 1"/>'
+        // 跳到：上半圆弧 + 右端向下箭头，圆点在右端下方
+        'arc-arrow-down-dot-right': '<path d="M7 10A5 5 0 0 1 17 10"/><path d="M17 10V14M17 14L15.5 12.5M17 14L18.5 12.5"/><circle cx="17" cy="18" r="1.5" fill="currentColor"/>',
+        // 等待
+        'sleep-zzz': '<path d="M17 4H20L17 7H20"/><path d="M11 8H15L11 12H15"/><path d="M3 13H10L3 20H10"/>'
     };
 
     function svg(name, size) {

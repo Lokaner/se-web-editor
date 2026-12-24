@@ -16,6 +16,16 @@
 
     function def(o) {
         TYPES.push(o);
+        // PLUGIN API：内建指令同步注册到插件命令表，参数表单/摘要/执行链均由注册表驱动
+        if (window.SePlugin && window.SePlugin.commands && typeof window.SePlugin.commands.registerCommand === 'function') {
+            try {
+                window.SePlugin.commands.registerCommand({
+                    id: o.type, name: o.cn, cn: o.cn, group: o.group, schema: o
+                });
+            } catch (e) {
+                console.warn('[CmdSchema] 注册内建指令到插件表失败', e);
+            }
+        }
     }
 
     def({
@@ -73,6 +83,10 @@
                 const who = (p[1] | 0) === -1 ? '本事件' : ((p[1] | 0) === 0 ? '主角' : '事件' + (p[1] | 0));
                 return '切换 ' + who + ' ' + (p[2] ?? 0) + ',' + (p[3] ?? 0) + ' ' + (p[4] ?? 0) + '帧';
             }
+            if (op === 5) {
+                return '震动 速度' + (p[2] ?? 0) + ' 强度' + (p[3] ?? 0)
+                    + ' 平滑' + (p[4] ?? 0) + ' ' + (p[5] ?? 0) + '帧';
+            }
             const body = 'R' + (p[1] ?? 0) + ' G' + (p[2] ?? 0) + ' B' + (p[3] ?? 0) + ' 灰' + (p[4] ?? 0) + '%';
             return op === 3 ? body : '[' + op + '] ' + body;
         }
@@ -84,6 +98,8 @@
         //   0 变量     [0, 运算, 变量号, 值类型, 值, 0]
         //   1 开关     [1, 状态, 开关号, 0, 0, 0]   状态 1=开启 0=关闭
         //   2 独立开关 [2, 状态, 槽位 0..3 = A..D, 0, 0, 0]
+        //   4 物品/5 武器/6 防具 [4..6, 0增/1减, 对象 id, 数量(变量开关为1时为变量号), 变量开关, 0]
+        //   7 金钱     [7, 0增/1减, 数量(变量开关为1时为变量号), 0, 变量开关, 0]
         fields: (c) => {
             const p = (c && c.parm) || [];
             const kind = p[0] ?? 0;
@@ -97,6 +113,22 @@
                 return [
                     { p: 1, label: '状态', kind: 'select', options: [[1, '开启'], [0, '关闭']] },
                     { p: 2, label: '独立开关', kind: 'select', options: [[0, 'A'], [1, 'B'], [2, 'C'], [3, 'D']] }
+                ];
+            }
+            if (kind === 4 || kind === 5 || kind === 6) {
+                const label = kind === 4 ? '物品' : (kind === 5 ? '武器' : '防具');
+                return [
+                    { p: 1, label: '操作', kind: 'select', options: [[0, '增加'], [1, '减少']] },
+                    { p: 2, label: label + '编号', kind: 'num', min: 0 },
+                    { p: 3, label: '数量 / 变量', kind: 'num' },
+                    { p: 4, label: '数量来源', kind: 'select', options: [[0, '常量'], [1, '变量']] }
+                ];
+            }
+            if (kind === 7) {
+                return [
+                    { p: 1, label: '操作', kind: 'select', options: [[0, '增加'], [1, '减少']] },
+                    { p: 2, label: '数量 / 变量', kind: 'num' },
+                    { p: 4, label: '数量来源', kind: 'select', options: [[0, '常量'], [1, '变量']] }
                 ];
             }
             return [
@@ -113,6 +145,14 @@
             const state = (p[1] | 0) ? '开启' : '关闭';
             if (kind === 2) return '独立开关[' + ('ABCD'[p[2]] || ('#' + p[2])) + '] ' + state;
             if (kind === 1) return 's' + ((p[2] | 0) + 1) + ' ' + state;
+            if (kind >= 4 && kind <= 7) {
+                const act = (p[1] | 0) ? '减少' : '增加';
+                const qtyIdx = kind === 7 ? 2 : 3;
+                const qty = p[4] === 1 ? 'v' + ((p[qtyIdx] | 0) + 1) : String(p[qtyIdx] ?? 0);
+                if (kind === 7) return act + '金钱 ×' + qty;
+                const label = kind === 4 ? '物品' : (kind === 5 ? '武器' : '防具');
+                return act + label + '#' + (p[2] | 0) + ' ×' + qty;
+            }
             const op = ['=', '+=', '-='][p[1]] || ('?' + p[1]);
             const val = p[3] === 1 ? 'v' + ((p[4] | 0) + 1) : String(p[4] ?? 0);
             return 'v' + ((p[2] | 0) + 1) + ' ' + op + ' ' + val;
@@ -123,14 +163,14 @@
         type: 'DecideModel', cn: '条件分支', group: '流程', block: true,
         fields: [
             { p: 1, label: '变量', kind: 'var' },
-            { p: 2, label: '比较', kind: 'select', options: [[0, '='], [1, '≠'], [2, '>'], [3, '<'], [4, '≥'], [5, '≤']] },
+            { p: 2, label: '比较', kind: 'select', options: [[0, '='], [1, '≠'], [2, '>'], [3, '≥'], [4, '≤'], [5, '<']] },
             { p: 3, label: '值', kind: 'num' },
             { p: 5, label: '否则分支', kind: 'bool' }
         ],
         make: () => ({ parm: PARM.slice() }),
         summary: (c) => {
             const p = c.parm || [];
-            const op = ['=', '≠', '>', '<', '≥', '≤'][p[2]] || '?';
+            const op = ['=', '≠', '>', '≥', '≤', '<'][p[2]] || '?';
             return '变量' + (p[1] ?? 0) + ' ' + op + ' ' + (p[3] ?? 0);
         }
     });
@@ -223,9 +263,14 @@
             { key: 'must', label: '强制', kind: 'bool' }
         ],
         make: () => ({ targetID: 0, loop: 0, wait: 0, must: 0, moveList: [] }),
-        // 末尾的 AddModel 是占位空行，不算一步
-        summary: (c) => '目标' + (c.targetID ?? 0) + ' · '
-            + ((c.moveList || []).filter((s) => s && s.type !== 'AddModel').length) + ' 步'
+        // 移动块只显示属性；步骤作为独立的行显示在块内
+        summary: (c) => {
+            const parts = ['对象 ' + (c.targetID ?? 0)];
+            if (c.loop) parts.push('循环');
+            if (c.wait) parts.push('等待完成');
+            if (c.must) parts.push('强制');
+            return parts.join(' · ');
+        }
     });
 
     def({
@@ -253,34 +298,42 @@
         summary: () => ''
     });
 
+    const MORE_MODES = [
+        [0, '等待帧数'], [1, '公共事件'], [3, '事件中断'], [4, '输入数值'],
+        [5, '暂态代理'], [6, '输入点击'], [7, '跳出循环']
+    ];
+
     def({
         type: 'MoreModel', cn: '其他', group: '其他',
-        // 模式 0 = 等待帧数；5 = 暂态代理；6 = 触控输入；其余保留原参数
+        // 模式 0/1/3/4/5/6/7，槽位见 docs/spec/MODELS.md §更多
         fields: (c) => {
             const p = (c && c.parm) || [];
             const mode = p[0] ?? 0;
+            const opts = MORE_MODES.slice();
+            if (!opts.some((o) => o[0] === mode)) opts.push([mode, '模式 ' + mode]);
+            const modeField = { p: 0, label: '功能', kind: 'select', options: opts };
             if (mode === 0) {
-                return [
-                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [5, '暂态代理'], [6, '触控输入']] },
-                    { p: 1, label: '帧数', kind: 'num', min: 0 }
-                ];
+                return [modeField, { p: 1, label: '帧数', kind: 'num', min: 0 }];
+            }
+            if (mode === 1) {
+                return [modeField, { p: 1, label: '公共事件编号', kind: 'num', min: 0 }];
+            }
+            if (mode === 3 || mode === 7) {
+                return [modeField];
+            }
+            if (mode === 4 || mode === 6) {
+                return [modeField, { p: 1, label: '存入变量', kind: 'var' }];
             }
             if (mode === 5) {
                 const how = p[2] | 0;
                 return [
-                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [5, '暂态代理'], [6, '触控输入']] },
+                    modeField,
                     { p: 2, label: '取值方式', kind: 'select', options: [[0, '常量事件 ID'], [1, '变量'], [2, '原事件']] },
                     { p: 1, label: how === 1 ? '变量编号' : '事件对象', kind: how === 0 ? 'event' : (how === 1 ? 'var' : 'num') }
                 ];
             }
-            if (mode === 6) {
-                return [
-                    { p: 0, label: '功能', kind: 'select', options: [[0, '等待帧数'], [5, '暂态代理'], [6, '触控输入']] },
-                    { p: 1, label: '存入变量', kind: 'var' }
-                ];
-            }
             return [
-                { p: 0, label: '功能（未确认）', kind: 'num' },
+                modeField,
                 { p: 1, label: '参数 1', kind: 'num' },
                 { p: 2, label: '参数 2', kind: 'num' }
             ];
@@ -288,14 +341,19 @@
         make: () => ({ parm: [0, 60, 0] }),
         summary: (c) => {
             const p = c.parm || [];
-            if ((p[0] ?? 0) === 0) return '等待 ' + (p[1] ?? 0) + ' 帧';
-            if (p[0] === 5) {
+            const mode = p[0] ?? 0;
+            if (mode === 0) return '等待 ' + (p[1] ?? 0) + ' 帧';
+            if (mode === 1) return '公共事件 ' + (p[1] ?? 0);
+            if (mode === 3) return '事件中断';
+            if (mode === 4) return '输入数值 → 变量 ' + (p[1] ?? 0);
+            if (mode === 5) {
                 const how = p[2] | 0;
                 if (how === 2) return '暂态代理 → 原事件';
                 return '暂态代理 → ' + (how === 1 ? '变量 ' + (p[1] ?? 0) : '事件 ' + (p[1] ?? 0));
             }
-            if (p[0] === 6) return '触控输入 → 变量 ' + (p[1] ?? 0);
-            return '[' + (p[0] ?? 0) + '] ' + (p[1] ?? 0);
+            if (mode === 6) return '输入点击 → 变量 ' + (p[1] ?? 0);
+            if (mode === 7) return '跳出循环';
+            return '[' + mode + '] ' + (p[1] ?? 0);
         }
     });
 
@@ -329,14 +387,78 @@
         summary: (c) => ((c.parm || [])[0] ?? '?') + (c.path ? ' · ' + String(c.path).split('/').pop() : '')
     });
 
+    // 商店指令：stuffs 每项为 { para: [type(0物品/1武器/2防具), id, price] }
+    // price：-1 使用数据原价 prince；0 非卖品；其它数值为自定义单价。
+    def({
+        type: 'ShopModel', cn: '商店', group: '其他', custom: 'shop',
+        fields: [{
+            key: 'sele', label: '模式', kind: 'select',
+            options: [[0, '买卖'], [1, '只买'], [2, '只卖']]
+        }],
+        make: () => ({ sele: 0, stuffs: [] }),
+        summary: (c) => {
+            const names = ['买卖', '只买', '只卖'];
+            const n = Array.isArray(c.stuffs) ? c.stuffs.length : 0;
+            return (names[c.sele] != null ? names[c.sele] : '商店') + ' · ' + n + ' 件商品';
+        }
+    });
+
     const BY_TYPE = {};
     for (const t of TYPES) BY_TYPE[t.type] = t;
 
+    function pluginCommands() {
+        return (window.SePlugin && window.SePlugin.commands && typeof window.SePlugin.commands.get === 'function')
+            ? window.SePlugin.commands : null;
+    }
+
+    /**
+     * PLUGIN API：注册/追加一条指令描述（参数表单、默认值、摘要、执行）。
+     * 说明：宿主内建描述通过 def() 完成；插件优先走 SePlugin.commands.registerCommand。
+     * @param {{id?: string, type?: string, name?: string, cn?: string, group?: string,
+     *          schema?: object, fields?: Array|Function, make?: Function, summary?: Function|string,
+     *          block?: boolean, custom?: string, execute?: Function}} input
+     * @returns {Function & { dispose: Function, off: Function }} 注销句柄
+     */
+    function registerCommand(input) {
+        const pc = pluginCommands();
+        if (pc && typeof pc.registerCommand === 'function') return pc.registerCommand(input);
+        if (!input || typeof input !== 'object') throw new Error('[CmdSchema] registerCommand 需要对象参数');
+        const id = String(input.id || input.type || '').trim();
+        if (!id) throw new Error('[CmdSchema] registerCommand 缺少 id');
+        const src = (input.schema && typeof input.schema === 'object') ? input.schema : {};
+        const o = Object.assign({}, src, input, {
+            type: id,
+            cn: input.cn || input.name || src.cn || id,
+            group: input.group || src.group || '插件'
+        });
+        delete o.id;
+        TYPES.push(o);
+        BY_TYPE[id] = o;
+        function off() {
+            const idx = TYPES.indexOf(o);
+            if (idx >= 0) TYPES.splice(idx, 1);
+            if (BY_TYPE[id] === o) delete BY_TYPE[id];
+        }
+        off.dispose = off;
+        off.off = off;
+        return off;
+    }
+
     function list() {
+        const pc = pluginCommands();
+        if (pc && typeof pc.list === 'function') {
+            const arr = pc.list();
+            if (arr.length) return arr.map(function (e) { return e.descriptor || e; });
+        }
         return TYPES.slice();
     }
 
     function get(type) {
+        const pc = pluginCommands();
+        if (pc) {
+            const e = pc.get(type);
+            if (e) return e.descriptor || e;
+        }
         return BY_TYPE[type] || null;
     }
 
@@ -353,7 +475,9 @@
         if (!cmd) return '';
         const t = get(cmd.type);
         if (t && t.summary) {
-            try { return t.summary(cmd); } catch (e) { /* fallthrough */ }
+            try {
+                return typeof t.summary === 'function' ? t.summary(cmd) : String(t.summary);
+            } catch (e) { /* fallthrough */ }
         }
         return Array.isArray(cmd.parm) ? cmd.parm.join(', ') : '';
     }
@@ -376,5 +500,5 @@
         return list2;
     }
 
-    window.CmdSchema = { list, get, make, summary, fields };
+    window.CmdSchema = { list, get, make, summary, fields, registerCommand };
 })();

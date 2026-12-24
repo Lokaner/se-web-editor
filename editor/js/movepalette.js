@@ -125,13 +125,13 @@
                 case 18: return tabler('run');
             }
         }
-        if (p.group === 'speed') return tabler('gauge');
+        if (p.group === 'speed') return tabler('runner-left');
         if (p.group === 'freq') return tabler('activity');
         switch (c) {
-            case 29: return tabler('arrow-bounce');
+            case 29: return tabler('arc-arrow-down-dot-left');
             case 32: return tabler('map-pin');
-            case 35: return tabler('cliff-jumping');
-            case 38: return tabler('hourglass');
+            case 35: return tabler('arc-arrow-down-dot-right');
+            case 38: return tabler('sleep-zzz');
         }
         return '';
     }
@@ -211,7 +211,7 @@
         const M = moveCore();
         cells = [];
         grid.innerHTML = '';
-        M.palette().forEach((p) => {
+        orderedPalette(M.palette()).forEach((p) => {
             const title = p.group === 'speed' ? '速度（5 档）' : (p.group === 'freq' ? '频率（5 档）' : p.label);
             const cell = mk('button', {
                 class: 'mp-cell mp-' + p.group,
@@ -225,6 +225,31 @@
             grid.appendChild(cell);
             cells.push(cell);
         });
+    }
+
+    /**
+     * 视觉顺序（不改 core 的 cell 编号）：
+     * 向(下左右上)一步、速度；面向(下左右上)、频率；左转/右转/转180/随机转/随机移动；
+     * 靠近/远离/面向/背向主角、跳；前进一步/后退一步/走到/等待/跳到
+     */
+    const PALETTE_ORDER = [
+        0, 1, 2, 3, 'speed',
+        4, 5, 6, 7, 'freq',
+        8, 9, 10, 11, 18,
+        12, 13, 14, 15, 29,
+        16, 17, 32, 38, 35
+    ];
+
+    function orderedPalette(list) {
+        const byKey = {};
+        (list || []).forEach((p) => {
+            const k = p.group === 'speed' ? 'speed' : (p.group === 'freq' ? 'freq' : p.code);
+            byKey[k] = p;
+        });
+        const out = [];
+        PALETTE_ORDER.forEach((k) => { if (byKey[k]) out.push(byKey[k]); });
+        (list || []).forEach((p) => { if (out.indexOf(p) < 0) out.push(p); });
+        return out;
     }
 
     /* ---------------- 渲染 ---------------- */

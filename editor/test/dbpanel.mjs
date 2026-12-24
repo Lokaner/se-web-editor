@@ -304,8 +304,9 @@ check('系统 menuSwitch 显示「标题」标签', hasText(sysForm, '标题'));
 check('系统 nlist 显示「开始」语义标签', hasText(sysForm, '0 开始'));
 check('系统 aiList 显示「皮肤」语义标签', hasText(sysForm, '皮肤（恒空，替换 image/system/Skin.png）'));
 check('系统 btnsc 显示「按钮 1」与「锁定」', hasText(sysForm, '按钮 1') && hasText(sysForm, '锁定'));
-check('开关/变量名字表可以增删（有 2 个「+ 添加」）',
-    allText(sysForm).filter((t) => t === '+ 添加').length === 2);
+check('开关/变量名字表收成「管理开关」「管理变量」两个按钮，不直接展开',
+    ['管理开关', '管理变量'].every((n) => allText(sysForm).some((t) => t === n))
+    && !allText(sysForm).some((t) => t === '+ 添加'));
 check('系统其余固定表没有增删按钮', !find(sysForm, (c) => c.tagName === 'BUTTON' && c.textContent === '+ 按钮'));
 
 DBPanel.select('item');
@@ -336,6 +337,70 @@ DBPanel.select('tileset');
 const tsForm6 = els.get('dbForm');
 check('图块组显示「-2（auto[1]）」与「-8（auto[7]）」', hasText(tsForm6, '-2（auto[1]）') && hasText(tsForm6, '-8（auto[7]）'));
 check('图块组标签注明 auto[0] 为占位空位、-1 为空图块', hasText(tsForm6, 'auto[0] 是占位空位') && hasText(tsForm6, '空图块恒为 -1'));
+
+/* ---------------- 7. 变量 / 开关 名字管理器 ---------------- */
+
+console.log('\n[7] 变量 / 开关 名字管理器');
+
+DBPanel.select('system');
+const sysDoc7 = docs.system;
+function clickBtn(root, text) {
+    const b = find(root, (c) => c.tagName === 'BUTTON' && c.textContent === text);
+    if (b) b._h.click();
+    return !!b;
+}
+
+if (sysDoc7) {
+    const sysForm7 = els.get('dbForm');
+    const swBefore = Array.isArray(sysDoc7.raw.Switches) ? sysDoc7.raw.Switches.slice() : [];
+    const opened = clickBtn(sysForm7, '管理开关');
+    const box = find(document.body, (c) => hasClass(c, 'db-names-box'));
+    check('点「管理开关」弹出名字管理弹窗', opened && !!box);
+    if (box) {
+        const list = find(box, (c) => hasClass(c, 'db-names-list'));
+        const rows = (list ? list.children : []).filter((c) => hasClass(c, 'db-names-row'));
+        check('弹窗列出全部开关条目', rows.length === swBefore.length, `${rows.length} vs ${swBefore.length}`);
+        const firstInput = rows[0] && find(rows[0], (c) => c.tagName === 'INPUT');
+        if (firstInput && swBefore.length) {
+            firstInput.value = '测试开关名';
+            firstInput._h.change();
+            check('弹窗内重命名写回模型', sysDoc7.raw.Switches[0] === '测试开关名', sysDoc7.raw.Switches[0]);
+        }
+        const addRow = find(box, (c) => hasClass(c, 'db-names-add'));
+        const addInput = addRow && find(addRow, (c) => c.tagName === 'INPUT');
+        if (addRow && addInput) {
+            addInput.value = '新开关';
+            clickBtn(addRow, '+ 新增');
+            check('弹窗内「+ 新增」追加条目', sysDoc7.raw.Switches.length === swBefore.length + 1
+                && sysDoc7.raw.Switches[sysDoc7.raw.Switches.length - 1] === '新开关',
+                JSON.stringify(sysDoc7.raw.Switches.slice(-2)));
+        }
+        const list2 = find(box, (c) => hasClass(c, 'db-names-list'));
+        const rows2 = (list2 ? list2.children : []).filter((c) => hasClass(c, 'db-names-row'));
+        const lastRow = rows2[rows2.length - 1];
+        if (lastRow) {
+            const delBtn = find(lastRow, (c) => c.tagName === 'BUTTON');
+            if (delBtn) delBtn._h.click();
+            check('弹窗内删除条目', sysDoc7.raw.Switches.length === swBefore.length, sysDoc7.raw.Switches.length);
+        }
+        if (clickBtn(box, '×')) {
+            check('点关闭按钮收起弹窗', !find(document.body, (c) => hasClass(c, 'db-names-box')));
+        }
+    }
+
+    const varBefore = Array.isArray(sysDoc7.raw.Variables) ? sysDoc7.raw.Variables.length : 0;
+    clickBtn(sysForm7, '管理变量');
+    const box2 = find(document.body, (c) => hasClass(c, 'db-names-box'));
+    const title2 = box2 && find(box2, (c) => hasClass(c, 'picker-title'));
+    check('点「管理变量」弹出变量管理弹窗', !!box2 && !!title2 && title2.textContent === '管理变量');
+    if (box2) {
+        const listV = find(box2, (c) => hasClass(c, 'db-names-list'));
+        const rowsV = (listV ? listV.children : []).filter((c) => hasClass(c, 'db-names-row'));
+        check('弹窗列出全部变量条目', rowsV.length === varBefore, `${rowsV.length} vs ${varBefore}`);
+        clickBtn(box2, '×');
+    }
+    check('弹窗关闭后主表单仍只有两个管理按钮', !allText(els.get('dbForm')).some((t) => t === '+ 添加'));
+}
 
 /* ---------------- 结果 ---------------- */
 

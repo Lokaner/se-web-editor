@@ -1,7 +1,7 @@
 /**
- * play.js — 试玩：把当前地图交给播放器（js/Se*.js）跑起来
+ * play.js — 试玩：把当前地图交给播放器（player/Se*.js）跑起来
  *
- * 和 index.html 的差别：
+ * 和 player/README.md 里 SeMain 一键启动方式的差别：
  *   - 不读磁盘地图，用 SeMap.loadData() 直接吃编辑器内存里的地图（含未保存修改）
  *   - 自己驱动循环，退出时能停；输入/触摸可开关
  *   - 起点优先取当前选中的事件，其次起始地图的 StartPos，最后从地图中心找可通行格
@@ -63,12 +63,15 @@
         lastCtx = ctx;
         debugCtx = { system: null, mapName: ctx.mapName || ('地图 ' + ctx.map.id) };
         stopLoop();
+        if (window.PlayDebug && PlayDebug.reset) PlayDebug.reset();
 
         // 上一局可能卡在指令执行中，或留着 UI 元素
         if (window.SeCommand && SeCommand.reset) SeCommand.reset();
         if (window.SeAudio && SeAudio.stopAll) SeAudio.stopAll();
         if (window.SeRenderer && SeRenderer.resetTint) SeRenderer.resetTint();
+        if (window.SeRenderer && SeRenderer.resetShake) SeRenderer.resetShake();
         if (window.SeUI && SeUI.clearElements) SeUI.clearElements();
+        if (window.SeRuntimeUI && SeRuntimeUI.reset) SeRuntimeUI.reset();
 
         $('playOverlay').classList.remove('hidden');
         $('playTitle').textContent = `试玩 · ${ctx.mapName || '地图 ' + ctx.map.id}`;
@@ -141,6 +144,35 @@
         await SeTouch.loadSkin();
         SeTouch.setActive(true);
 
+        async function resetTryout() {
+            // 标题「开始」/「返回标题」：回到编辑器当前地图的试玩起点
+            if (window.SeCommand && SeCommand.reset) SeCommand.reset();
+            if (window.SeAudio && SeAudio.stopAll) SeAudio.stopAll();
+            if (window.SeRenderer && SeRenderer.resetTint) SeRenderer.resetTint();
+            if (window.SeRenderer && SeRenderer.resetShake) SeRenderer.resetShake();
+            if (window.SeUI && SeUI.clearElements) SeUI.clearElements();
+            if (window.SeTouch && SeTouch.reset) SeTouch.reset();
+            SeInterpreter.init(system);
+            const ok = await SeInterpreter.loadMap(ctx.map.id);
+            if (!ok) throw new Error('试玩地图加载失败');
+            await SePlayer.init(system, roleJson.roleList);
+            SePlayer.setPosition(ctx.x, ctx.y, 'down');
+            SeCamera.setTarget(SePlayer);
+            SeCamera.setSmoothness(0);
+            SeCamera.reset();
+        }
+
+        if (window.SeRuntimeUI && typeof SeRuntimeUI.init === 'function') {
+            await SeRuntimeUI.init({
+                system: system,
+                roleList: roleJson.roleList,
+                showTitle: true,
+                onResetGame: resetTryout,
+                onExit: stop,
+                onReturnTitle: stop
+            });
+        }
+
         console.log('[play] 就绪');
     }
 
@@ -154,6 +186,8 @@
         if (window.SeCommand && SeCommand.reset) SeCommand.reset();
         if (window.SeInterpreter && SeInterpreter.reset) SeInterpreter.reset();
         if (window.PlayDebug) PlayDebug.close();
+        if (window.PlayDebug && PlayDebug.reset) PlayDebug.reset();
+        if (window.SeRuntimeUI && SeRuntimeUI.reset) SeRuntimeUI.reset();
 
         $('playOverlay').classList.add('hidden');
         document.body.classList.remove('playing');
@@ -197,6 +231,8 @@
                 if (window.PlayDebug && PlayDebug.isOpen() && frameCount % 5 === 0) {
                     PlayDebug.update(fpsValue, debugCtx || {});
                 }
+                // 网格/通行许可叠加层：每帧跟随镜头重绘，关闭调试面板时仍然生效
+                if (window.PlayDebug && PlayDebug.draw) PlayDebug.draw();
             }
         });
     }

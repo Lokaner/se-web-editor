@@ -12,7 +12,7 @@
 ## 你的边界
 
 - 负责 `editor/**`：`index.html`、`css/`、`js/`、`test/`、`README.md`。
-- 不碰 `core/**`、`js/**`（运行时引擎）、`seweb/**`、`mobile/**`、`docs/**`、根 `index.html`。
+- 不碰 `core/**`、`player/**`（运行时引擎）、`seweb/**`、`mobile/**`、`docs/**`。
 - 逻辑只调 `window.SeCore.*`、`window.SeXxx`；**不许自己拼 JSON、自己解析指令树**。
 - 提交前缀 `[ui-desktop]`，一次提交只含 `editor/`。
 

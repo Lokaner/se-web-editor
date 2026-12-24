@@ -33,8 +33,8 @@
                 { k: 'StartMapID', label: '起始地图', type: 'mapref' },
                 { k: 'StartPos', label: '起始位置（格索引 = y×宽 + x）', type: 'num' },
                 slots(['主角', '同伴一', '同伴二', '同伴三', '同伴四'], { k: 'role', label: '初始队伍（5 槽，角色 id，-1 空）', ref: 'role' }),
-                { k: 'Switches', label: '开关名（名字表，可增删，值存存档）', type: 'names' },
-                { k: 'Variables', label: '变量名（名字表，可增删，值存存档）', type: 'names' },
+                { k: 'Switches', label: '开关名（名字表，可增删，值存存档）', type: 'names', manage: '管理开关' },
+                { k: 'Variables', label: '变量名（名字表，可增删，值存存档）', type: 'names', manage: '管理变量' },
                 {
                     k: 'menuSwitch', label: '菜单显示开关（固定 7 项）', type: 'bools', fixed: true,
                     labels: ['物品', '存档', '装备', '血量', '竖屏', '不死', '标题']
@@ -192,7 +192,13 @@
     for (const d of LIST) BY_KEY[d.key] = d;
     for (const d of REFS) BY_KEY[d.key] = d;
 
-    function get(key) { return BY_KEY[key] || null; }
+    function get(key) {
+        if (BY_KEY[key]) return BY_KEY[key];
+        // PLUGIN API：extendSchema 新建的实体直接挂在 LIST 中，需要按 key 再查一遍
+        for (const d of LIST) if (d && d.key === key) return d;
+        for (const d of REFS) if (d && d.key === key) return d;
+        return null;
+    }
 
     /** 这个库的条目数组（系统库返回 null） */
     function items(doc) {
@@ -209,6 +215,12 @@
     }
 
     function defaultFor(f, doc) {
+        // PLUGIN API：插件字段可声明 default（数组/对象会做一层拷贝，避免共享引用）
+        if (Object.prototype.hasOwnProperty.call(f, 'default')) {
+            if (Array.isArray(f.default)) return f.default.slice();
+            if (f.default && typeof f.default === 'object') return Object.assign({}, f.default);
+            return f.default;
+        }
         switch (f.type) {
             case 'text':
             case 'textarea':
@@ -273,4 +285,10 @@
     }
 
     window.DBModel = { LIST, REFS, get, items, nextId, makeItem, labelOf };
+    // PLUGIN API：把 DBModel 的字段描述表交给插件 schema 注册表（支持 extendSchema 注入字段）
+    if (window.SePlugin && window.SePlugin.schema && typeof window.SePlugin.schema.attach === 'function') {
+        try { window.SePlugin.schema.attach(window.DBModel); } catch (e) {
+            console.warn('[DBModel] 挂接插件 schema 失败', e);
+        }
+    }
 })();

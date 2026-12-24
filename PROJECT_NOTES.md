@@ -5,7 +5,7 @@
 > **编辑器的规格与架构请先读 [`docs/spec/SE_SPEC.md`](docs/spec/SE_SPEC.md)**。
 > 反编译源码已解压在 `tools/reference/se_src/`（`Stubs/**` 权威，`Runtime/**` 不可信），派生产物在 `tools/reference/se_src/_derived/`。
 
-> 交接笔记。**新会话请先读完这份文件再动手**，不要重新翻旧对话、不要通读全部 js。
+> 交接笔记。**新会话请先读完这份文件再动手**，不要重新翻旧对话、不要通读全部代码。
 > 最后更新：2026-11-22 ｜ 维护者：AI 助手（lead）
 
 ## 📚 文档索引（先看这里）
@@ -17,7 +17,7 @@
 | `tools/seweb/bridge/` | Se ↔ SeWeb 转换器 + 往返测试 | 改格式/映射时 |
 | `DATA_MAP.md` | 真实工程数据全景（36 文件 / 2319 指令 / parm 解析） | 需要具体字段/取值依据时 |
 | `docs/spec/SE_SPEC.md` | 反编译源码逆向规格（dump 权威部分、UI 面板反推） | 需要编辑器交互参考时 |
-| 本文档 | 播放器/运行时实现笔记 | 改 `js/` 或做预览时 |
+| 本文档 | 播放器/运行时实现笔记 | 改 `player/` 或做预览时 |
 | `tools/reference/se_src/` | 反编译源码（`Stubs/**` 权威，`Runtime/**` 不可信） | 查证类/字段 |
 | `tools/reference/se_src/_derived/` | 自动提取的面板清单、指令样本、数据盘点 | grep 用 |
 
@@ -101,7 +101,7 @@ node editor/test/paintools.mjs
 
 给一个**非 RPG Maker 的手机 RPG 引擎**（脚本编辑器类，`packageName` 形如 `com.scripteditor.p…`）写一个**网页版播放器**。
 
-- 把 `index.html` + `js/` 放进游戏项目文件夹，浏览器打开，**用户选一次文件夹**，就能读该文件夹里的 `data/`、`image/`、`audio/` 并**玩**。
+- 把 `player/` 运行时按 [`player/README.md`](player/README.md) 接入自己的页面，**用户选一次文件夹**，就能读该文件夹里的 `data/`、`image/`、`audio/` 并**玩**（仓库不再附带独立的播放器网页）。
 - **只读原项目文件，不修改**。
 - 命名：所有模块叫 `SeXxx.js`，挂 `window.SeXxx`，用 IIFE 包裹，无构建工具，`<script>` 顺序加载。
 - 代码目标：RPG Maker MV 风格的 2D 网格 RPG（32px 图块、4×4 行走图、事件指令列表）。
@@ -117,9 +117,7 @@ node editor/test/paintools.mjs
 选择文件夹 → SeMain.start(mapId) → 游戏循环
 ```
 
-- `index.html` 内置**启动界面**：标题 + "选择游戏文件夹"按钮 + 状态/错误提示（`#startOverlay`）。
-  点击按钮 → `SeLoader.pickFolder()` → `SeMain.start()`（不传参 = 用 `system.json` 的 `StartMapID`）→ 成功后隐藏遮罩。
-  出错时遮罩保留并显示中文提示（缺文件 / 取消 / 其他异常），点按钮可重试。
+- 仓库不再提供独立的播放器网页（原根目录 `index.html` 已删除）；最小接入方式见 [`player/README.md`](player/README.md)：页面提供 `#mapCanvas`（512×320）、`#uiCanvas`、`#touchCanvas` 三个画布，用户点击按钮后调用 `SeLoader.pickFolder()` → `SeMain.start()`（不传参 = 用 `system.json` 的 `StartMapID`）。
 - 控制台手动启动（调试用）：
   ```js
   await SeLoader.pickFolder();
@@ -134,13 +132,14 @@ node editor/test/paintools.mjs
 
 ```
 项目根/                     ← 用户选的文件夹就是这个
-├── index.html
-├── js/
+├── player/                 ← 播放器运行时（仓库根目录）
+│   ├── README.md           使用指南：加载哪些脚本、如何启动
 │   ├── core/
 │   │   ├── SeConfig.js    全局常量（唯一配置入口）
 │   │   ├── SeLoader.js    选文件夹 + 虚拟文件系统 + 缓存
 │   │   ├── SeMain.js      启动编排（主循环交给 SeRunner）
-│   │   └── SeRunner.js    固定步 30FPS 主循环（播放器 / 试玩共用）
+│   │   ├── SeRunner.js    固定步 30FPS 主循环（播放器 / 试玩共用）
+│   │   └── SePlugin.js    插件扩展点注册表
 │   ├── map/
 │   │   ├── SeMap.js       地图加载、RLE、通行/覆盖查询
 │   │   ├── SeTileset.js   图块组加载/解码/查询
@@ -430,7 +429,7 @@ window.SeCommandHandlers.XXXModel = { execute(cmd, ctx) { /* 返回 Promise 表�
    - **`VariableModel` 的 `parm` 含义用户仍在破解，未定，别猜**。
 
 ### P1 — 功能缺口
-3. ~~启动入口缺失~~ ✅ 已补（2026-11-22）：`index.html` 加了启动遮罩 + 选择文件夹按钮 + 错误提示。
+3. ~~启动入口缺失~~ ✅ 已补（2026-11-22）：当时根目录 `index.html` 加了启动遮罩 + 选择文件夹按钮 + 错误提示；2026-12-25 已移除播放器网页，改为按 [`player/README.md`](player/README.md) 自行接入。
 4. ~~`pickFolder` 取消不处理~~ ✅ 已修（2026-11-22）：靠 `focus` + 600ms 延时推断取消，reject `取消选择`，Promise 不再永挂起。
 5. **地图切换/传送**：`SeMap.load` 新地图 + `SeEvent` 重载 + 玩家归位 + 相机重置 + 渲染器换图集（`loadAssets` 需按新地图的 `TileID` 重载）。
 6. ~~事件 `Execute` 的 1/3/4~~ ✅ 已实现：接触触发、并行（不阻塞玩家）、自动（阻塞玩家）；原作没有 2，同样不做。

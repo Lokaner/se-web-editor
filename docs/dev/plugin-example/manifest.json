@@ -1,0 +1,10 @@
+{
+    "id": "example-notes",
+    "name": "示例备注插件",
+    "type": "feature",
+    "entry": "plugin.js",
+    "assets": ["example-theme.css"],
+    "priority": 0,
+    "requires": [],
+    "conflicts": []
+}

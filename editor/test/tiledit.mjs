@@ -1,4 +1,4 @@
-﻿/**
+/**
  * tiledit 测试 — 桩 DOM + 桩 canvas，验证通行/四向/覆盖三种模式的点击语义、写回与撤销。
  * 运行：node editor/test/tiledit.mjs
  */

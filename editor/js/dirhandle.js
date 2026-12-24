@@ -1,5 +1,5 @@
 /**
- * dirhandle.js — 把「工程文件夹」的句柄存进 IndexedDB，刷新后可一键恢复
+ * dirhandle.js — 把目录句柄（工程目录 / 工作区）存进 IndexedDB，刷新后可一键恢复
  *
  * 背景：
  *   <input webkitdirectory> 只能拿到 File 列表，拿不到目录句柄，刷新即丢。
@@ -68,30 +68,39 @@
         }));
     }
 
-    /** 记住工程目录句柄（同时记下名字和时间，便于界面提示） */
-    function save(handle) {
+    /**
+     * 记住目录句柄（同时记下名字和时间，便于界面提示）。
+     * opts.key 省略时为旧的 'project'；工作区用 'workspace'。
+     * opts.extra 里的字段会一并存进记录（如 lastProject）。
+     */
+    function save(handle, opts) {
         if (!handle) return Promise.resolve(false);
+        const key = (opts && opts.key) || KEY;
+        const extra = (opts && opts.extra) || {};
         return withStore('readwrite', (store) => store.put({
+            ...extra,
             handle,
             name: handle.name || '',
             savedAt: Date.now()
-        }, KEY)).then(() => true);
+        }, key)).then(() => true);
     }
 
     /** 读取上次记住的句柄：{ handle, name, savedAt } 或 null */
-    function load() {
+    function load(opts) {
         if (!supported()) return Promise.resolve(null);
-        return withStore('readonly', (store) => store.get(KEY)).then((rec) => rec || null);
+        const key = (opts && opts.key) || KEY;
+        return withStore('readonly', (store) => store.get(key)).then((rec) => rec || null);
     }
 
-    function clear() {
+    function clear(opts) {
         if (!supported()) return Promise.resolve();
-        return withStore('readwrite', (store) => store.delete(KEY)).then(() => true);
+        const key = (opts && opts.key) || KEY;
+        return withStore('readwrite', (store) => store.delete(key)).then(() => true);
     }
 
     /** 让用户选一个目录（readwrite），返回句柄 */
-    function pick() {
-        return window.showDirectoryPicker({ id: 'seweb-project', mode: 'readwrite' });
+    function pick(opts) {
+        return window.showDirectoryPicker({ id: (opts && opts.id) || 'seweb-project', mode: 'readwrite' });
     }
 
     function query(handle, mode) {

@@ -582,6 +582,10 @@
     }
 
     function update() {
+        // 标题 / 菜单等全屏界面打开时暂停世界事件与移动动画
+        if (window.SeRuntimeUI && typeof SeRuntimeUI.isWorldBlocked === 'function' && SeRuntimeUI.isWorldBlocked()) {
+            return;
+        }
         frameCount++;
 
         // 变量/开关改动打标记，下一帧统一重判；另外低频兜底一次

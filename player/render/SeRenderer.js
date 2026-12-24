@@ -33,6 +33,12 @@
     let flashFrames = 0;
     let flashStep = 0;
 
+    // 画面震动（PictureModel 模式 5）：null 表示无震动
+    // speed 1..9（每秒往复次数，按 30 帧/秒）
+    // strength 1..9（每级 2 像素振幅）
+    // smooth 0..3（0 偏三角波 → 3 偏圆波）
+    let shake = null;
+
     // 摄像机（第一版固定 0,0，将来改这里）
     const camera = {
         x: 0,
@@ -60,6 +66,7 @@
         flash = null;
         flashFrames = 0;
         flashStep = 0;
+        shake = null;
 
         console.log(`[SeRenderer] 初始化完成，视口 ${VIEW_WIDTH}×${VIEW_HEIGHT}`);
     }
@@ -221,12 +228,19 @@
     // ========== 远景 ==========
 
     /**
-     * 远景：拉伸铺满整个画面（Se 的远景不是视差，是整张拉满的背景）
+     * 远景：按地图宽高拉伸，完全贴合整张地图（不保持原图比例，也不是铺满视口）
+     * 画在世界层内，随镜头位置与缩放一起变化，与图块/事件格对齐
      */
     function drawFar() {
         if (!farImg || !ctx) return;
         if (!farImg.width || !farImg.height) return;
-        ctx.drawImage(farImg, 0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+        const mapW = (window.SeMap && typeof SeMap.getWidth === 'function' ? SeMap.getWidth() : 0) * TILE_SIZE;
+        const mapH = (window.SeMap && typeof SeMap.getHeight === 'function' ? SeMap.getHeight() : 0) * TILE_SIZE;
+        if (mapW > 0 && mapH > 0) {
+            ctx.drawImage(farImg, -camera.x, -camera.y, mapW, mapH);
+        } else {
+            ctx.drawImage(farImg, 0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+        }
     }
 
     // ========== 主渲染流程 ==========
@@ -237,15 +251,16 @@
     function draw() {
         if (!ctx) return;
         const cam = SeCamera.getPosition();
-        camera.x = cam.x;
+        // 画面震动：只偏移世界画布这一帧的绘制，不修改 SeCamera 本体，
+        // 所以 UI 画布（SeUI）和对话框定位都不受影响
+        const shakeX = currentShakeOffset();
+        if (shake) shake.offset = shakeX;
+        camera.x = cam.x + shakeX;
         camera.y = cam.y;
         camera.zoom = (typeof SeCamera.getZoom === 'function' && SeCamera.getZoom() > 0) ? SeCamera.getZoom() : 1;
 
         // 清屏
         ctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
-
-        // ---------- 0. 远景（视差 0.5，平铺） ----------
-        drawFar();
 
         // 缩放（画面指令「特写」）：世界层缩放，远景和 UI 不受影响
         const useZoom = Math.abs(camera.zoom - 1) > 1e-6
@@ -254,6 +269,9 @@
             ctx.save();
             ctx.scale(camera.zoom, camera.zoom);
         }
+
+        // ---------- 0. 远景（贴合整张地图，随镜头与缩放变化） ----------
+        drawFar();
 
         // ---------- 1. 画所有 c2=0 的图块（按层 0→1→2） ----------
         for (let layer = 0; layer < 3; layer++) {
@@ -315,6 +333,7 @@
         // 画面闪烁在色调之上，同样只作用于世界画布，不影响 UI 层
         applyFlash();
         stepFlash();
+        stepShake();
     }
 
     // ========== 画面色调 ==========
@@ -467,6 +486,89 @@
         }
     }
 
+    // ========== 画面震动 ==========
+
+    function shakeInt(v, min, max, dflt) {
+        const n = Math.round(Number(v));
+        if (!Number.isFinite(n)) return dflt;
+        return Math.max(min, Math.min(max, n));
+    }
+
+    /**
+     * 横向震动的瞬时位移（尚未取整）
+     * 圆波 = sin(phase)，三角波 = (2/π)·asin(sin(phase))；用 smooth/3 在两者间插值。
+     */
+    function shakeOffsetAt(step, speed, strength, smooth, frames) {
+        const phase = 2 * Math.PI * speed * (step / 30);
+        const sine = Math.sin(phase);
+        const triangle = (2 / Math.PI) * Math.asin(sine);
+        const k = smooth / 3;
+        const wave = triangle * (1 - k) + sine * k;
+        // 开始时不从最大振幅突然跳入；最后 20% 时间线性收回到 0
+        const progress = frames > 0 ? step / frames : 1;
+        const fade = progress <= 0.8 ? 1 : Math.max(0, (1 - progress) / 0.2);
+        return wave * strength * 2 * fade;
+    }
+
+    function currentShakeOffset() {
+        if (!shake) return 0;
+        // 像素风格：取整，避免横向平移时的亚像素抖动
+        return Math.round(shakeOffsetAt(shake.step, shake.speed, shake.strength, shake.smooth, shake.frames));
+    }
+
+    /**
+     * 设置画面震动（PictureModel 模式 5）
+     * @param {{speed:number,strength:number,smooth:number}} next
+     * @param {number} frames 持续帧数（1..600，0 表示取消）
+     */
+    function setShake(next, frames) {
+        const s = next || {};
+        const speed = shakeInt(s.speed, 1, 9, 5);
+        const strength = shakeInt(s.strength, 0, 9, 4);
+        const smooth = shakeInt(s.smooth, 0, 3, 2);
+        const n = Math.min(600, Math.floor(Number(frames) || 0));
+        if (n <= 0 || strength <= 0) {
+            resetShake();
+            return;
+        }
+        // 并行事件反复触发同一个震动时不要重置进度
+        if (shake && shake.speed === speed && shake.strength === strength
+            && shake.smooth === smooth && shake.frames === n && shake.step < shake.frames) {
+            return;
+        }
+        shake = {
+            speed: speed,
+            strength: strength,
+            smooth: smooth,
+            frames: n,
+            step: 0,
+            offset: 0
+        };
+    }
+
+    function resetShake() {
+        shake = null;
+    }
+
+    function getShake() {
+        return shake ? {
+            speed: shake.speed,
+            strength: shake.strength,
+            smooth: shake.smooth,
+            frames: shake.frames,
+            step: shake.step,
+            offset: shake.offset
+        } : null;
+    }
+
+    function stepShake() {
+        if (!shake) return;
+        shake.step++;
+        if (shake.step >= shake.frames) {
+            shake = null;
+        }
+    }
+
     // ========== 对外暴露 ==========
     window.SeRenderer = {
         VIEW_WIDTH: VIEW_WIDTH,
@@ -483,6 +585,9 @@
         setFlash: setFlash,
         resetFlash: resetFlash,
         getFlash: getFlash,
+        setShake: setShake,
+        resetShake: resetShake,
+        getShake: getShake,
 
         // 预留
         collectSprites: collectSprites

@@ -1,7 +1,7 @@
 /**
  * pages.mjs — 事件页条件 / 四种触发（交互 / 接触 / 并行 / 自动）
  * 用桩模拟 SeConfig / SeMap / SePlayer / SeInput / SeCommand / SeInterpreter，
- * 加载真实的 js/actor/SeEvent.js 后直接驱动 update()。
+ * 加载真实的 player/actor/SeEvent.js 后直接驱动 update()。
  *
  * 运行：node editor/test/pages.mjs
  */
@@ -10,7 +10,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
-const SE = path.join(ROOT, 'js');
+const SE = path.join(ROOT, 'player');
 
 let pass = 0;
 let fail = 0;
