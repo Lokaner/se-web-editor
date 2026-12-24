@@ -8,10 +8,11 @@
 
 ---
 
-## 两个入口
+## 入口
 
 | 入口 | 文件 | 用途 |
 |---|---|---|
+| 🏠 **Pages 首页** | `index.html` | 发布到 GitHub Pages 后的入口页，汇总编辑器、手机端与运行时指南 |
 | ✏️ **编辑器** | `editor/index.html` | 打开工程 → 改地图 / 事件 / 指令 / 数据库 → 保存或导出 |
 | 📱 **手机端编辑器** | `mobile/index.html` | 全屏页式 UI，无浮窗，触屏友好 |
 
@@ -94,6 +95,7 @@ node mobile/test/check-dom.mjs
 │   ├── seweb/              #   旧 Se ↔ SeWeb 桥接与往返测试（bridge/）
 │   └── reference/          #   反编译源码参考（se_src/，仅本地，不入库）
 ├── PROJECT_NOTES.md        # 播放器运行时笔记
+├── index.html              # GitHub Pages 入口页
 └── README.md
 ```
 
