@@ -6,18 +6,6 @@
 
 > ⚠️ 本项目**不是**该引擎的官方工具，也不包含引擎本体或其反编译源码。数据格式来自抓包与逆向分析，用于给已有的游戏工程做互操作性工具。
 
----
-
-## 入口
-
-| 入口 | 文件 | 用途 |
-|---|---|---|
-| 🏠 **Pages 首页** | `index.html` | 发布到 GitHub Pages 后的入口页，汇总编辑器、手机端与运行时指南 |
-| ✏️ **编辑器** | `editor/index.html` | 打开工程 → 改地图 / 事件 / 指令 / 数据库 → 保存或导出 |
-| 📱 **手机端编辑器** | `mobile/index.html` | 全屏页式 UI，无浮窗，触屏友好 |
-
-播放器运行时在 `player/`，**不再提供独立的播放器网页**。在自己的页面里按需加载 `player/` 的脚本即可播放项目文件夹，见 [`player/README.md`](player/README.md)。
-
 ## 快速开始
 
 ### 1. 跑播放器
@@ -131,13 +119,25 @@ node mobile/test/check-dom.mjs
 
 ---
 
+## 插件
+
+仓库内置了一套插件扩展接口，宿主实现位于 [`player/core/SePlugin.js`](player/core/SePlugin.js)，完整开发文档见 [`docs/dev/plugin-api.md`](docs/dev/plugin-api.md)，可直接运行的最小示例在 [`docs/dev/plugin-example/`](docs/dev/plugin-example/)。
+
+插件通过受控的 `SePlugin.createApi(pluginId)` 接入，可以注册或覆盖事件指令、给数据库实体扩展字段与导入/导出策略、在编辑器插槽挂载组件、注册运行时 widget / 主题 / UI 包、监听生命周期事件，并使用按插件 id 隔离的本地存储。
+
+目前还没有插件加载器：打开工作区时会扫描 `plugins/` 并校验、展示 manifest，但不会自动执行插件脚本；运行示例需要手工在 `editor/index.html` 的 `SePlugin.js` 与 `app.js` 之间引入一行 `<script>`。插件市场与依赖解析也尚未实现。
+
+---
+
 ## 已知限制
 
-- 嵌套指令（`layer > 0`）目前被跳过——这是最重要的待办，引擎的条件分支全靠它。
-- 音频、多主角切换、`auto` 圆角图块尚未接入。
-- 仅验证过 Chrome / Edge；Firefox 不支持 `webkitdirectory` 的同等行为。
+- 多主角 / 队伍切换尚未接入：运行时目前只使用 `system.role[0]` 指定的角色。
+- 地图自带的 BGM / 环境音字段不会自动播放（`AudioModel` 指令可用）。
+- 部分事件指令尚未实现：`AttrModel`、`MoreModel` 模式 2（动画）、`PictureModel` 模式 6（天气）；其余未确认槽位见 [`docs/spec/OPEN_QUESTIONS.md`](docs/spec/OPEN_QUESTIONS.md)。
+- 插件没有自动加载器、插件市场和依赖解析，当前需手工引入脚本。
+- 仅验证过 Chrome / Edge；Firefox 等浏览器对本地文件夹选择的 `webkitdirectory` 支持不同。
 
-路线图与逐条进度见 [`PROJECT_NOTES.md`](PROJECT_NOTES.md)（§9 已知问题 / §11 进度快照）。
+更细的进度与历史笔记见 [`PROJECT_NOTES.md`](PROJECT_NOTES.md)。
 
 ---
 
