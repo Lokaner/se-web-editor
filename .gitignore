@@ -15,6 +15,28 @@ tools/android/logs/
 *.tmp
 *.bak
 
+# 截图与媒体产物：仓库只放项目手册与项目代码
+docs/assets/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.mp4
+*.webm
+*.mp3
+*.ogg
+*.wav
+
+# 临时抓取/分析产物
+.shots/
+.tmp-wiki*/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
 # 依赖与构建产物（一旦引入即可忽略）
 node_modules/
 dist/

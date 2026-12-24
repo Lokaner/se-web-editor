@@ -90,13 +90,10 @@ node mobile/test/check-dom.mjs
 ├── editor/                 # 电脑端编辑器（浮动窗口 UI）+ 测试
 ├── mobile/                 # 手机端编辑器（全屏页 UI）+ 测试
 ├── docs/                   # 文档（按 spec / core / ui / wiki / dev 分层）
-│   └── assets/             # 截图（screenshots/）与皮肤相关素材（skin/）
 ├── tools/                  # 开发工具与参考资料
 │   ├── android/            #   模拟器 / SDK 辅助脚本
 │   ├── seweb/              #   旧 Se ↔ SeWeb 桥接与往返测试（bridge/）
-│   ├── reference/          #   反编译源码参考（se_src/，不入库）
-│   ├── tmp-wiki4/          #   wiki 抓取临时产物（不入库）
-│   └── gh-test/            #   远古 git push 测试仓库（不入库）
+│   └── reference/          #   反编译源码参考（se_src/，仅本地，不入库）
 ├── PROJECT_NOTES.md        # 播放器运行时笔记
 └── README.md
 ```

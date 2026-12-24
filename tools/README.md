@@ -7,5 +7,5 @@
 | `android/` | Android 模拟器 / SDK 辅助脚本（`logs/` 不入库） | 是（日志除外） |
 | `seweb/bridge/` | 旧 Se ↔ SeWeb 格式桥接与往返测试（已被 `core/` 取代，保留作对照） | 是 |
 | `reference/se_src/` | 反编译源码参考与派生产物（查证用） | 否（`.gitignore`） |
-| `tmp-wiki4/` | wiki 页面抓取临时产物 | 否（`.gitignore`） |
-| `gh-test/` | 早期的 git push 测试仓库 | 否（`.gitignore`） |
+
+截图、日志、抓取临时产物等一律保留在本地且不入库（见根目录 `.gitignore`）。
