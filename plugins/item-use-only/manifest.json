@@ -1,0 +1,14 @@
+{
+    "id": "item-use-only",
+    "name": "物品仅使用",
+    "version": "1.0.0",
+    "type": "feature",
+    "entry": "plugin.js",
+    "priority": 0,
+    "requires": [],
+    "conflicts": [],
+    "config": [
+        { "key": "disableMove", "label": "隐藏「移动」", "type": "boolean", "default": true, "description": "关闭物品页内建的移动功能" },
+        { "key": "disableDiscard", "label": "隐藏「丢弃」", "type": "boolean", "default": true, "description": "关闭物品页内建的丢弃功能" }
+    ]
+}

@@ -34,8 +34,8 @@
 | 3 | 开始游戏 | 6 | 0 | -1 | PictureModel MoreModel SysEveModel VariableModel JumpModel AddModel |
 | 4 | 设置 | 28 | 0 | -1 | SysEveModel OptionModel/ElseModel ×5 + MoveModel 组 |
 
-- **指令块有结束标记**：`AddModel` 在每条事件的末尾都出现，`JudgeEndModel` 用于关闭 `DecideModel` 块——与地图事件一致，扁平数组 + `layer` 表达嵌套（见 [SEWEB_FORMAT](../spec/SEWEB_FORMAT.md)）；
-- `triggerSwitch = 8` 对应 `system.Switches[8]`，**0 基**：网站实测记录（2026-12-06）确认 `8` 在界面上显示为 `S9`（[Q5](../spec/OPEN_QUESTIONS.md) 已结案）。
+- **指令块有结束标记**：`AddModel` 在每条事件的末尾都出现，`JudgeEndModel` 用于关闭 `DecideModel` 块——与地图事件一致，扁平数组 + `layer` 表达嵌套；
+- `triggerSwitch = 8` 对应 `system.Switches[8]`，**0 基**：网站实测记录（2026-12-06）确认 `8` 在界面上显示为 `S9`。
 
 ## execute：触发器
 
@@ -52,7 +52,7 @@
 - `execute=1`：与地图自动事件同构——`triggerSwitch` 条件满足期间循环执行、阻塞玩家，同一时刻只跑一条。
 - `execute=2`：与地图并行事件同构——条件满足期间循环并行执行、不阻塞玩家，每条公共事件各自 busy + 跑完冷却一帧。
 - `triggerSwitch`：`-1`（或缺省）= 无条件；`≥0` 要求 `system.Switches[triggerSwitch]` 为开。
-- 实现位置：`SeInterpreter.updateCommonEvents`（由 `SeEvent.update` 每帧调用）；见 `editor/test/commonautorun.mjs`。
+- 实现位置：`SeInterpreter.updateCommonEvents`（由 `SeEvent.update` 每帧调用）。
 - 注意：上表「游戏一开始跑一遍」是原站下拉提示语；本编辑器运行时按条件循环执行，是否与原版一致待实机核对。
 
 ## 与其它表的关系

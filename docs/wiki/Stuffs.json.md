@@ -66,7 +66,7 @@
 
 ## 与其它表的关系
 
-- 页面字段、指令结构与 `mapN.json` 的 `MapEventList` 完全同构，可以共用同一套模型（见 [SE_SPEC](../spec/SE_SPEC.md) §1）；
+- 页面字段、指令结构与 `mapN.json` 的 `MapEventList` 完全同构，可以共用同一套模型；
 - 编辑器里靠 `UI_DropStuffPop`（`m_list` / `m_probability` / `m_confirm`）选取模板并投放到地图。
 
 ## 待确认

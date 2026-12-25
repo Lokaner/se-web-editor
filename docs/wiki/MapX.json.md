@@ -51,7 +51,7 @@
 | `HeadIndex` | 行走图索引（4×4 图，0 起）；当 `HeadPath` 为「[地图原件]」时，`HeadIndex` 取图块编号（tile id） |
 | `HeadPath` | 行走图文件名，取自 `image/character/`；没设行走图的页**没有这个键** |
 | `MoveRout` | 预设移动路线（`MoveModel`）；无则 `null` |
-| `CommandList` | 指令数组（扁平 + `layer`，见 [SEWEB_FORMAT](../spec/SEWEB_FORMAT.md)） |
+| `CommandList` | 指令数组（扁平 + `layer`） |
 
 真实工程核对：15 张地图共 129 页，页码字段 17 个齐全；`HeadPath` 只有 53 页有。
 
@@ -68,7 +68,7 @@
 
 - `-1` = 空格；
 - `≥ 0` = 图集内普通图块（`row × width + col`，0 基）；
-- 负数 `-1` 为空图块，`-2 … -8` 为自动图块（见 [Tilesets](Tilesets.json.md)），已确认（[Q12](../spec/OPEN_QUESTIONS.md)）；
+- 负数 `-1` 为空图块，`-2 … -8` 为自动图块（见 [Tilesets](Tilesets.json.md)），已确认；
 - 真实工程核对：全部地图的负数只有 `-1` 与 `-5`，其中 `map0` 第 1 层有 12 个 `-5`。
 
 ## 待确认

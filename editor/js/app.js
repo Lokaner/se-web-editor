@@ -456,6 +456,148 @@
     }
 
     /** 检查/申请权限并扫描工作区；成功后更新 state */
+    async function syncWorkspacePlugins(info) {
+        if (!window.SePluginManager || !info) return null;
+        try {
+            return await SePluginManager.configure(info, { target: 'editor' });
+        } catch (e) {
+            console.warn('[plugin] 读取工作区插件失败', e);
+            setStatus('插件加载失败：' + (e && e.message ? e.message : e), true);
+            return null;
+        }
+    }
+
+    async function saveWorkspacePluginConfig(rec, key, value) {
+        try {
+            const res = await SePluginManager.setConfig(rec.key, { [key]: value });
+            if (!res || !res.ok) {
+                setStatus('保存插件配置失败：' + ((res && res.error) || '未知错误'), true);
+                return false;
+            }
+            return true;
+        } catch (e) {
+            setStatus('保存插件配置失败：' + (e && e.message ? e.message : e), true);
+            return false;
+        }
+    }
+
+    function pluginConfigControl(rec, field) {
+        const value = rec.config && Object.prototype.hasOwnProperty.call(rec.config, field.key)
+            ? rec.config[field.key] : field.default;
+        const commit = async (v) => {
+            const ok = await saveWorkspacePluginConfig(rec, field.key, v);
+            if (ok) renderWorkspaceDialog(state.workspaceInfo);
+        };
+        if (field.type === 'boolean') {
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = !!value;
+            cb.addEventListener('change', () => commit(!!cb.checked));
+            return cb;
+        }
+        if (field.type === 'select') {
+            const sel = document.createElement('select');
+            sel.className = 'select input-sm';
+            for (const o of (field.options || [])) {
+                const op = document.createElement('option');
+                op.value = String(o.value);
+                op.textContent = o.label != null ? String(o.label) : String(o.value);
+                if (String(o.value) === String(value)) op.selected = true;
+                sel.appendChild(op);
+            }
+            sel.addEventListener('change', () => commit(sel.value));
+            return sel;
+        }
+        const input = document.createElement(field.type === 'textarea' ? 'textarea' : 'input');
+        input.className = 'input input-sm';
+        if (field.type === 'number') {
+            input.type = 'number';
+            if (field.min !== undefined) input.min = String(field.min);
+            if (field.max !== undefined) input.max = String(field.max);
+        } else if (field.type !== 'textarea') {
+            input.type = 'text';
+        }
+        input.value = value == null ? '' : String(value);
+        input.addEventListener('change', () => {
+            let v = input.value;
+            if (field.type === 'number') {
+                v = Number(v);
+                if (!Number.isFinite(v)) v = field.default;
+                if (field.min !== undefined) v = Math.max(field.min, v);
+                if (field.max !== undefined) v = Math.min(field.max, v);
+            }
+            commit(v);
+        });
+        return input;
+    }
+
+    function renderPluginManagerList(plist, info) {
+        const recs = (window.SePluginManager && typeof SePluginManager.getPlugins === 'function')
+            ? SePluginManager.getPlugins() : [];
+        const plugins = recs.length ? recs : (Array.isArray(info.plugins) ? info.plugins : []);
+        const managed = recs.length > 0;
+        if (!plugins.length) {
+            plist.appendChild(wsEl('div', 'ws-empty', '还没有插件。把插件放进 plugins/<id>/manifest.json，重新打开工作区即可在这里启用和配置。'));
+            return 0;
+        }
+        for (const p of plugins) {
+            const row = wsEl('div', 'ws-plugin' + (p.valid ? '' : ' ws-plugin-bad') + (managed && p.enabled === false ? ' ws-plugin-off' : ''));
+            const head = wsEl('div', 'ws-plugin-head');
+            const toggle = wsEl('label', 'ws-plugin-toggle');
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = managed ? (p.enabled !== false && p.status !== 'disabled') : !!p.valid;
+            if (!managed || !p.valid || p.status === 'builtin') cb.disabled = true;
+            cb.title = managed
+                ? (p.status === 'builtin' ? '内置插件不能在这里开关' : '启用 / 停用插件')
+                : '当前无法加载插件';
+            if (managed) {
+                cb.addEventListener('change', async () => {
+                    const res = await SePluginManager.setEnabled(p.key, cb.checked);
+                    if (!res || !res.ok) {
+                        setStatus('插件「' + (p.name || p.id) + '」' + ((res && res.error) || '操作失败'), true);
+                        cb.checked = !cb.checked;
+                    }
+                    renderWorkspaceDialog(state.workspaceInfo);
+                });
+            }
+            toggle.appendChild(cb);
+            toggle.appendChild(wsEl('span', 'ws-badge', p.type || 'plugin'));
+            toggle.appendChild(wsEl('span', 'ws-plugin-name', p.name || p.id || p.folder || '未命名插件'));
+            head.appendChild(toggle);
+            if (managed) {
+                const st = p.status === 'loaded' ? '已启用'
+                    : (p.status === 'disabled' ? '已停用'
+                    : (p.status === 'error' ? '加载失败'
+                    : (p.status === 'builtin' ? '内置加载'
+                    : (p.valid ? '' : '清单无效'))));
+                if (st) head.appendChild(wsEl('span', 'ws-plugin-state ws-plugin-state-' + (p.status || 'invalid'), st));
+            } else if (!p.valid) {
+                head.appendChild(wsEl('span', 'ws-plugin-state ws-plugin-state-error', '清单无效'));
+            }
+            row.appendChild(head);
+            const meta = [p.id || p.folder || '', p.version ? 'v' + p.version : '', p.path || ''].filter(Boolean).join(' · ');
+            if (meta) row.appendChild(wsEl('div', 'ws-plugin-meta', meta));
+            if (p.description) row.appendChild(wsEl('div', 'ws-plugin-desc', p.description));
+            if (!p.valid && p.error) row.appendChild(wsEl('div', 'ws-plugin-err-line', p.error));
+            if (managed && p.status === 'error' && p.error) row.appendChild(wsEl('div', 'ws-plugin-err-line', p.error));
+            if (managed && p.schema && p.schema.length) {
+                const cfg = wsEl('div', 'ws-plugin-config');
+                for (const f of p.schema) {
+                    const line = wsEl('label', 'ws-plugin-field');
+                    line.appendChild(wsEl('span', 'ws-plugin-field-label', f.label || f.key));
+                    line.appendChild(pluginConfigControl(p, f));
+                    if (f.description) line.appendChild(wsEl('span', 'ws-plugin-field-desc', f.description));
+                    cfg.appendChild(line);
+                }
+                row.appendChild(cfg);
+            }
+            row.title = p.path || '';
+            plist.appendChild(row);
+        }
+        return plugins.length;
+    }
+
     async function scanWorkspaceHandle(handle) {
         if (!handle) throw new Error('没有工作区目录');
         const perm = await DirHandle.query(handle);
@@ -470,6 +612,7 @@
         state.workspaceInfo = info;
         state.workspaceSource = 'fsa';
         state.workspaceMap = null;
+        await syncWorkspacePlugins(info);
         return info;
     }
 
@@ -500,6 +643,7 @@
             catch (e) { setStatus('已取消选择', false); return null; }
             const info = await SeWorkspace.scanMap(picked.map, picked.name);
             adoptMapWorkspace(picked, info);
+            await syncWorkspacePlugins(info);
             return info;
         }
         return null;
@@ -516,10 +660,13 @@
         const projects = Array.isArray(info.projects) ? info.projects : [];
         const plugins = Array.isArray(info.plugins) ? info.plugins : [];
         const warnings = Array.isArray(info.warnings) ? info.warnings : [];
+        const managedPlugins = (window.SePluginManager && typeof SePluginManager.getPlugins === 'function')
+            ? SePluginManager.getPlugins() : [];
+        const pluginTotal = managedPlugins.length || plugins.length;
 
         const sub = $('wsSub');
         if (sub) {
-            const parts = [info.name || state.workspaceName || '工作区', `${projects.length} 个项目`, `${plugins.length} 个插件`];
+            const parts = [info.name || state.workspaceName || '工作区', `${projects.length} 个项目`, `${pluginTotal} 个插件`];
             if (info.source === 'map' || state.workspaceSource === 'map') parts.push('只读模式（webkitdirectory）');
             sub.textContent = parts.join(' · ');
         }
@@ -557,21 +704,10 @@
 
         const plist = $('wsPlugins');
         const pcount = $('wsPluginCount');
-        if (pcount) pcount.textContent = plugins.length ? `${plugins.length} 个` : '';
         if (plist) {
             plist.innerHTML = '';
-            if (!plugins.length) {
-                plist.appendChild(wsEl('div', 'ws-empty', '还没有插件。把插件放进 plugins/<id>/manifest.json 就会被发现（这里只列清单，不会自动执行脚本）。'));
-            }
-            for (const p of plugins) {
-                const row = wsEl('div', 'ws-plugin' + (p.valid ? '' : ' ws-plugin-bad'));
-                row.appendChild(wsEl('span', 'ws-badge', p.type || 'plugin'));
-                row.appendChild(wsEl('span', '', p.name || p.folder || p.id || '未命名插件'));
-                row.appendChild(wsEl('span', 'ws-plugin-id', p.id || p.folder || ''));
-                if (!p.valid && p.error) row.appendChild(wsEl('span', 'ws-plugin-err', p.error));
-                row.title = p.path || '';
-                plist.appendChild(row);
-            }
+            const shown = renderPluginManagerList(plist, info);
+            if (pcount) pcount.textContent = shown ? `${shown} 个` : '';
         }
 
         const warn = $('wsWarnings');
@@ -600,7 +736,7 @@
 
     /** 顶栏「打开工作区」 */
     async function openWorkspace(opts) {
-        // 没有工作区模块（旧浏览器 / 无头测试）时保持原来的打开工程流程
+        // 没有工作区模块（旧浏览器 / 无工作区模块）时保持原来的打开工程流程
         if (!window.SeWorkspace) return openProject(opts);
         const opt = opts || {};
         try {
@@ -738,6 +874,7 @@
                 const info = await SeWorkspace.scan(state.workspaceHandle);
                 state.workspaceInfo = info;
                 state.workspaceName = info.name || state.workspaceName;
+                await syncWorkspacePlugins(info);
             } catch (e) { /* 扫描失败不影响打开新项目 */ }
             await openProject({ project: entry });
         } catch (e) {
@@ -2712,7 +2849,7 @@
             }
             return null;
         },
-        /** 给测试/调试用的只读快照 */
+        /** 给调试用的只读快照 */
         getState() {
             return {
                 mapId: state.current ? state.current.id : null,
@@ -2740,15 +2877,15 @@
                 redoDepth: history.redoDepth()
             };
         },
-        /** 供测试/调试：当前地图顺序（mapinfos.json 的内存数据） */
+        /** 供调试：当前地图顺序（mapinfos.json 的内存数据） */
         getMapOrder() {
             const raw = state.dbs.mapinfos && state.dbs.mapinfos.raw;
             const list = raw && Array.isArray(raw.MapList) ? raw.MapList : state.mapinfos;
             return list.map((m) => ({ MapID: m.MapID, Order: m.Order, MapName: m.MapName }));
         },
-        /** 供测试/调试：上移（-1）/下移（+1）一张地图 */
+        /** 供调试：上移（-1）/下移（+1）一张地图 */
         moveMapOrder,
-        /** 供测试/调试：手动触发一次撤销 / 重做 */
+        /** 供调试：手动触发一次撤销 / 重做 */
         undo,
         redo,
         // PLUGIN API：预演将写出的文件列表（不落盘）
@@ -2796,5 +2933,24 @@
         // PLUGIN API：启动完成，插件可在此注册命令/schema/插槽贡献
         pluginEmit('init', { api: P.api, target: 'editor' });
     }
+
+    // 给插件的受控工程数据接口：只允许读写当前已加载的设置原始对象，并复用编辑器的标脏/保存流程
+    function installPluginProjectAdapter() {
+        const P = window.SePlugin;
+        if (!P || typeof P.setProjectAdapter !== 'function') return;
+        P.setProjectAdapter({
+            getDbRaw: (key) => (state.dbs && state.dbs[key] ? state.dbs[key].raw : null),
+            touchDb: (key) => {
+                if (!state.dbs || !state.dbs[key]) return false;
+                state.dbDirty[key] = true;
+                markDirty();
+                updateSaveUi();
+                if (window.DBPanel) DBPanel.render();
+                return true;
+            },
+            getProjectKey: () => state.projectKey || ''
+        });
+    }
+    installPluginProjectAdapter();
     registerPluginHostUI();
 })();

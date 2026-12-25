@@ -299,13 +299,13 @@
     });
 
     const MORE_MODES = [
-        [0, '等待帧数'], [1, '公共事件'], [3, '事件中断'], [4, '输入数值'],
+        [0, '等待帧数'], [1, '公共事件'], [2, '播放动画'], [3, '事件中断'], [4, '输入数值'],
         [5, '暂态代理'], [6, '输入点击'], [7, '跳出循环']
     ];
 
     def({
         type: 'MoreModel', cn: '其他', group: '其他',
-        // 模式 0/1/3/4/5/6/7，槽位见 docs/spec/MODELS.md §更多
+        // 模式 0/1/2/3/4/5/6/7
         fields: (c) => {
             const p = (c && c.parm) || [];
             const mode = p[0] ?? 0;
@@ -317,6 +317,13 @@
             }
             if (mode === 1) {
                 return [modeField, { p: 1, label: '公共事件编号', kind: 'num', min: 0 }];
+            }
+            if (mode === 2) {
+                return [
+                    modeField,
+                    { p: 1, label: '对象', kind: 'event' },
+                    { p: 2, label: '动画序号', kind: 'num', min: 0 }
+                ];
             }
             if (mode === 3 || mode === 7) {
                 return [modeField];
@@ -344,6 +351,11 @@
             const mode = p[0] ?? 0;
             if (mode === 0) return '等待 ' + (p[1] ?? 0) + ' 帧';
             if (mode === 1) return '公共事件 ' + (p[1] ?? 0);
+            if (mode === 2) {
+                const who = p[1] | 0;
+                const target = who === -1 ? '本事件' : (who === 0 ? '主角' : '事件 ' + who);
+                return '播放动画 ' + (p[2] ?? 0) + ' → ' + target;
+            }
             if (mode === 3) return '事件中断';
             if (mode === 4) return '输入数值 → 变量 ' + (p[1] ?? 0);
             if (mode === 5) {
@@ -359,7 +371,7 @@
 
     def({
         type: 'SysEveModel', cn: '系统事件', group: '其他',
-        // operate 0–11 由作者口述确认（2026-12-20，见 docs/spec/MODELS.md）
+        // operate 0–11 由作者口述确认（2026-12-20）
         fields: [{
             key: 'operate', label: '操作', kind: 'select',
             options: [

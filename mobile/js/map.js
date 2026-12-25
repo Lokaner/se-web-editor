@@ -134,7 +134,7 @@
         return { x: cx, y: cy };
     }
 
-    /** 格子中心在页面里的坐标（测试和外部定位用） */
+    /** 格子中心在页面里的坐标（外部定位用） */
     function cellToClient(cx, cy) {
         if (!canvas) return null;
         const r = canvas.getBoundingClientRect();

@@ -29,7 +29,7 @@ Switches, Variables, menuSwitch, aiList, nlist, btnsc
 
 - **开关/变量只有名字**：`Switches` / `Variables` 是纯字符串数组，开关的 on/off、变量的值存在存档里（`SaveDataServer`，参考工程没有存档样本）。所以「开关 8」在 `system.json` 里只体现为第 9 个名字；
 - `StartPos` 是格索引而不是 `{x, y}`：证据是 `map2` 的事件 `Pos` 落在 `0…157`（16×10 = 160 格），与 `y × width + x` 一致；
-- `role` 语义已确认（网站 2026-12 实测）：`role[0]` 为 `rolelist` 的 id（0 基），选「啊啊」→ `[0,2,-1,-1,-1]`、选「小黑」→ `[1,2,-1,-1,-1]`；后四槽没有界面入口，保持原值。参考工程旧值 `role[1]=2` 指向不存在的角色（历史残留），见 [Q8](../spec/OPEN_QUESTIONS.md)（已结案）。
+- `role` 语义已确认（网站 2026-12 实测）：`role[0]` 为 `rolelist` 的 id（0 基），选「啊啊」→ `[0,2,-1,-1,-1]`、选「小黑」→ `[1,2,-1,-1,-1]`；后四槽没有界面入口，保持原值。参考工程旧值 `role[1]=2` 指向不存在的角色（历史残留）。
 
 ## Switches / Variables
 
@@ -66,7 +66,7 @@ Switches, Variables, menuSwitch, aiList, nlist, btnsc
 | 5 | 不死 |
 | 6 | 标题 |
 
-实测：`[true,true,true,true,true,false,true]` 关掉物品与装备 → `[false,true,false,true,true,false,true]`。参考工程 `[true,true,true,false,false,false,false]` 即只开物品/存档/装备。[Q9](../spec/OPEN_QUESTIONS.md) 已结案。
+实测：`[true,true,true,true,true,false,true]` 关掉物品与装备 → `[false,true,false,true,true,false,true]`。参考工程 `[true,true,true,false,false,false,false]` 即只开物品/存档/装备。
 
 ## aiList：8 个系统素材槽
 
@@ -92,7 +92,6 @@ Switches, Variables, menuSwitch, aiList, nlist, btnsc
 - 这是**跨目录的素材名字表**（图片/音频混在同一个数组里）。网站给出的参考值为 `["", "001-Title01.jpg", "001-Gameover01.jpg", "Town1.mp3", "Town1.mp3", "System01.ogg", "System02.ogg", "System03.ogg"]`；本工程作者改过其中几项的名字，槽位含义不变。
 - 同目录下还有 `001-Title01.jpg`（`image/title/`）没被引用，说明作者换过标题图。
 - **作者口述（2026-12-15）**：`aiList[0]` 这一项始终为空；自定义皮肤不需要改 data，直接替换 `image/system/Skin.png` 这张图（切片表见 [Skin.png](Skin.png.md)）。
-- [Q10](../spec/OPEN_QUESTIONS.md) 已结案。
 
 ## nlist：32 条界面文本
 
@@ -141,7 +140,7 @@ Switches, Variables, menuSwitch, aiList, nlist, btnsc
 | 30 | 单价 | 杂项（推断） |
 | 31 | 文件 | 杂项（推断） |
 
-参考工程的 `nlist[12]` 与 `nlist[2]` 都叫「退出」，同一词可在不同菜单重复出现；3–31 未逐一实机核对（[Q11](../spec/OPEN_QUESTIONS.md)）。
+参考工程的 `nlist[12]` 与 `nlist[2]` 都叫「退出」，同一词可在不同菜单重复出现；3–31 未逐一实机核对。
 
 ## btnsc：屏幕按钮
 
@@ -153,7 +152,7 @@ Switches, Variables, menuSwitch, aiList, nlist, btnsc
 | `id` | `type=2` 时是物品 id，`type=3` 时是公共事件 id，`0/1` 时忽略（`-1`/`0`） |
 | `freeze` | `1` 锁 / `0` 不锁 |
 
-实测导出：`[{"type":3,"id":0,"freeze":1},{"type":0,"id":0,"freeze":0}]`。面板提示：**运行时快捷键只能放物品**。数组固定 2 个对象。与 SeWeb 内部格式的 `touchButtons` 对应（见 [SEWEB_FORMAT](../spec/SEWEB_FORMAT.md)）。[Q15](../spec/OPEN_QUESTIONS.md) 已结案。
+实测导出：`[{"type":3,"id":0,"freeze":1},{"type":0,"id":0,"freeze":0}]`。面板提示：**运行时快捷键只能放物品**。数组固定 2 个对象。与 SeWeb 内部格式的 `touchButtons` 对应。
 
 ## 核对记录（2026-12-06，网站）
 

@@ -1,7 +1,7 @@
 /**
  * core/command-tree.js — 结构层：Se 扁平指令数组 ↔ 指令树
  *
- * 规则（与 tools/seweb/bridge 的实测一致）：
+ * 规则（与实测一致）：
  *   1. cmd.layer 小于当前层 → 关闭当前块；
  *   2. LoopModel / DecideModel / OptionModel 开块，JudgeEndModel 关闭最近的块（同层）；
  *   3. ElseModel 是共享标记：前面最近的块是 OptionModel → 选项分支（content=选项文字）；

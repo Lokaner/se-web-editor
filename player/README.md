@@ -57,6 +57,7 @@
 <script src="player/command/DialogModel.js"></script>
 <script src="player/command/SeCommand.js"></script>
 <script src="player/command/SeInterpreter.js"></script>
+<script src="plugins/multilanguage/plugin.js"></script>
 ```
 
 启动代码（按钮点击后再选文件夹，浏览器要求由用户手势触发）：
@@ -97,7 +98,7 @@ document.getElementById('pick').addEventListener('click', async () => {
 
 | 目录 | 职责 | 文件 |
 |---|---|---|
-| `core/` | 全局配置、资源读取、启动与主循环 | `SeConfig.js`、`SeLoader.js`、`SeRunner.js`、`SeMain.js`、`SePlugin.js` |
+| `core/` | 全局配置、资源读取、启动与主循环 | `SeConfig.js`、`SeLoader.js`、`SeRunner.js`、`SeMain.js`、`SePlugin.js`、`SePluginManager.js` |
 | `map/` | 地图与图块数据 | `SeMap.js`（加载/RLE/通行）、`SeTileset.js`（图块组 c1/c2）、`SeAutoTile.js`（自动图块拼合） |
 | `render/` | 画面与镜头 | `SeRenderer.js`（三层地图 + 角色 y 排序）、`SeCamera.js`（跟随/切换）、`SeTint.js`（画面色调） |
 | `input/` | 键盘与触控 | `SeInput.js`（8 键状态）、`SeTouch.js`（虚拟方向键 + ABXY） |
@@ -110,6 +111,7 @@ document.getElementById('pick').addEventListener('click', async () => {
 - `window.SeLoader`：`pickFolder()`、`pickFolderFSA()`、`adoptFileMap(map)`、`loadJSON(path)`、`loadText(path)`、`loadImage(path)`、`loadAudio(path)`、`exists(path)`、`putText(path, text, type)`、`listFiles(prefix)`、`isReady()`、`fileCount`。
 - `window.SeMain`：`start(mapId?)`。
 - `window.SeRunner`：`start(opts)`、`stop()`；`opts` 可传 `fps`、`maxSteps`、`updates`、`draws`、`onError`、`onFrame`。
+- `window.SePlugin` / `window.SePluginManager`：扩展点注册表与工作区插件管理器（清单校验、入口脚本读取/执行、启用/停用、`manifest.config` 配置读取与保存、失败卸载回滚）；由编辑器/手机端外壳把工作区扫描结果交给 `SePluginManager.configure(info, { target })`，运行时本身不主动扫描目录。
 - 其余 `window.SeConfig`、`window.SeMap`、`window.SeTileset`、`window.SeRenderer`、`window.SeInput`、`window.SePlayer`、`window.SeEvent`、`window.SeInterpreter` 等由各自文件暴露。
 
 加载顺序约束：
@@ -118,6 +120,8 @@ document.getElementById('pick').addEventListener('click', async () => {
 3. `map/`、`render/`、`actor/`、`input/`、`ui/` 的模块要在 `command/SeInterpreter.js` 之前；
 4. `command/SeCommand.js` 在 `command/SeInterpreter.js` 之前；
 5. `SeMain.js` 需要前面列出的运行时脚本，且 `#mapCanvas` 已存在；编辑器/手机端不加载它，只加载 `SeRunner.js` 等模块并由 `editor/js/play.js` / 各自外壳驱动。
+
+插件脚本：`SePlugin.js` 之后加载 `SePluginManager.js`；页面内置的 `plugins/multilanguage/plugin.js`、`plugins/item-use-only/plugin.js` 由宿主页面用 `<script>` 加载（放在 `SeInterpreter.js` 之后、启动前），工作区 `plugins/<id>/` 下的插件则由编辑器/手机端在打开工作区后交给管理器自动读取入口脚本并执行。多语言插件暴露 `window.SeLanguage`，按 `system._i18n` 翻译运行时 UI 与对话/选项；不加载时运行时使用原文。详见 [`plugins/multilanguage/README.md`](../plugins/multilanguage/README.md) 与 [`docs/dev/plugin-api.md`](../docs/dev/plugin-api.md)。
 
 ## 与编辑器的关系
 

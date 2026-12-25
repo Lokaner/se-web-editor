@@ -100,6 +100,15 @@
             farImg = null;
         }
         if (farImg) console.log(`[SeRenderer] 远景已加载: ${farPath} (${farImg.width}×${farImg.height})`);
+
+        // 动画（data/animations.json，可缺省；贴图缺失时只警告一次）
+        if (window.SeAnimation && typeof SeAnimation.load === 'function') {
+            try {
+                await SeAnimation.load();
+            } catch (e) {
+                console.warn('[SeRenderer] 动画加载失败（已忽略）:', e && e.message ? e.message : e);
+            }
+        }
     }
 
     // ========== 摄像机 ==========（没用了）
@@ -323,6 +332,12 @@
                     s.draw(ctx, camera.x, camera.y);
                 }
             }
+        }
+
+        // 动画（MoreModel 模式 2）：画在世界层内，同样受相机/缩放/震动影响
+        if (window.SeAnimation && typeof SeAnimation.draw === 'function') {
+            SeAnimation.draw(ctx, camera);
+            SeAnimation.update();
         }
 
         if (useZoom) ctx.restore();

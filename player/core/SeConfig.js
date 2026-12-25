@@ -231,7 +231,7 @@
     };
     const UI_TILES = Object.assign({
         skin: 'image/system/Skin.png',
-        // 语义别名（按 docs/ui/runtime-ui.md 截图形状）：对话框/选项底 = box，
+        // 语义别名（按截图实测）：对话框/选项底 = box，
         // 气泡底 = mini，气泡尖角 = triangle
         dialogBox: SKIN_SLOTS.box,
         bubbleBox: SKIN_SLOTS.mini,
@@ -245,7 +245,7 @@
     }, SKIN_SLOTS);
 
     // ==================== 运行期 UI 布局 ====================
-    // 参考截图见 docs/ui/runtime-ui.md：
+    // 运行期参考布局：
     //   横屏参考 2400×1176（有效游戏区 x=24..2375，右侧停靠到 2375）
     //   竖屏参考 1176×2400（有效游戏区 y=133..1466）
     // 所有坐标按参考分辨率换算到逻辑画布（默认 1152×720），文字/方块按比例缩放。

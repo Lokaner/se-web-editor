@@ -1,7 +1,7 @@
 /**
  * core/move.js —— 移动指令模型（MoveModel / MoveItemModel / JumpItemModel）
  *
- * 事实来源：docs/spec/MODELS.md §移动（2026-12-13 作者口述补全）。
+ * 事实来源：2026-12-13 作者口述补全。
  *
  * 只做“数据 ↔ 模型”的转换与校验，不依赖 DOM、不执行移动：
  *   - palette()  取 5×5 调色板 25 格（19 动作 + 速度 + 频率 + 4 坐标）

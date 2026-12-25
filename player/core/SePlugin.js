@@ -576,6 +576,7 @@
     const componentHides = new Map(); // id -> Map(token -> true)
     const widgets = new Map(); // token -> { id, slot, layer, order, render, subscribe, token }
     const stateSubscribers = new Map(); // token -> fn
+    const itemActionFilters = new Map(); // token -> (actions, info) => actions
     const uiPackages = new Map([['default', Object.freeze({ id: 'default', title: '原版 UI', render: null })]]);
     const themes = new Map(); // id -> { id, href, options }
     let activePackage = 'default';
@@ -775,6 +776,39 @@
 
     function getState() { return stateSnapshot; }
 
+    // 运行时物品操作过滤：默认动作是 使用/移动/丢弃，插件可返回过滤后的数组
+    // （例如只保留 use）。返回空/非法结果时回退默认动作，避免菜单不可用。
+    function filterItemActions(actions, info) {
+        const base = Array.isArray(actions) ? actions.slice() : [];
+        if (!itemActionFilters.size) return base;
+        let out = base.slice();
+        const allowed = { use: true, move: true, discard: true };
+        for (const fn of Array.from(itemActionFilters.values())) {
+            const r = callSafe(fn, null, [out.slice(), info || {}], 'ui.itemActions');
+            if (!Array.isArray(r)) continue;
+            const seen = new Set();
+            const next = [];
+            for (const a of r) {
+                if (!a || typeof a.action !== 'string' || !allowed[a.action] || seen.has(a.action)) continue;
+                seen.add(a.action);
+                next.push({
+                    action: a.action,
+                    label: typeof a.label === 'string' && a.label ? a.label : a.action
+                });
+            }
+            if (!next.length) return base;
+            out = next;
+        }
+        return out;
+    }
+
+    function registerItemActionFilter(fn) {
+        if (typeof fn !== 'function') throw new Error('[SePlugin] registerItemActionFilter 需要函数');
+        const token = ++seq;
+        itemActionFilters.set(token, fn);
+        return makeHandle(function () { itemActionFilters.delete(token); });
+    }
+
     function drawWidgets(ctx, phase, state) {
         const ph = phase === 'under' ? 'under' : 'over';
         const st = state === undefined ? stateSnapshot : state;
@@ -906,6 +940,8 @@
         subscribe,
         publishState,
         getState,
+        filterItemActions,
+        registerItemActionFilter,
         drawWidgets,
         registerPackage,
         usePackage,
@@ -923,7 +959,53 @@
     // manifest / 类型预留
     // =====================================================================
     const MANIFEST_TYPES = ['theme', 'ui', 'feature', 'bundle'];
+    const CONFIG_TYPES = ['text', 'textarea', 'number', 'boolean', 'select'];
     const manifests = new Map(); // id -> manifest
+
+    function normalizeConfigField(raw) {
+        if (!raw || typeof raw !== 'object') throw new Error('[SePlugin] manifest.config 字段必须是对象');
+        const key = requireString(raw.key, 'manifest.config.key');
+        const type = CONFIG_TYPES.indexOf(raw.type) >= 0 ? raw.type : 'text';
+        const field = {
+            key,
+            label: raw.label ? String(raw.label) : key,
+            type,
+            description: raw.description ? String(raw.description) : ''
+        };
+        if (type === 'boolean') {
+            field.default = raw.default === true;
+        } else if (type === 'number') {
+            const d = Number(raw.default);
+            field.default = Number.isFinite(d) ? d : 0;
+            if (raw.min !== undefined && Number.isFinite(Number(raw.min))) field.min = Number(raw.min);
+            if (raw.max !== undefined && Number.isFinite(Number(raw.max))) field.max = Number(raw.max);
+        } else if (type === 'select') {
+            const opts = Array.isArray(raw.options) ? raw.options : [];
+            field.options = Object.freeze(opts.map(function (o) {
+                if (o && typeof o === 'object') return { value: String(o.value), label: o.label ? String(o.label) : String(o.value) };
+                return { value: String(o), label: String(o) };
+            }));
+            const df = field.options.some(function (o) { return o.value === String(raw.default); })
+                ? String(raw.default) : (field.options.length ? field.options[0].value : '');
+            field.default = df;
+        } else {
+            field.default = raw.default == null ? '' : String(raw.default);
+        }
+        return Object.freeze(field);
+    }
+
+    function normalizeManifestConfig(input) {
+        if (!Array.isArray(input)) return Object.freeze([]);
+        const out = [];
+        const seen = new Set();
+        for (const raw of input) {
+            const f = normalizeConfigField(raw);
+            if (seen.has(f.key)) throw new Error('[SePlugin] manifest.config.key 重复: ' + f.key);
+            seen.add(f.key);
+            out.push(f);
+        }
+        return Object.freeze(out);
+    }
 
     function validateManifest(input) {
         if (!input || typeof input !== 'object') throw new Error('[SePlugin] manifest 需要对象');
@@ -933,11 +1015,14 @@
         const m = {
             id,
             type,
+            version: input.version ? String(input.version) : '',
+            description: input.description ? String(input.description) : '',
             entry: input.entry || null,
             assets: Array.isArray(input.assets) ? input.assets.slice() : [],
             priority: Number.isFinite(Number(input.priority)) ? Number(input.priority) : 0,
             requires: Array.isArray(input.requires) ? input.requires.slice() : [],
             conflicts: Array.isArray(input.conflicts) ? input.conflicts.slice() : [],
+            config: normalizeManifestConfig(input.config),
             name: input.name || id
         };
         return Object.freeze(m);
@@ -955,31 +1040,203 @@
     function listManifests() { return Array.from(manifests.values()); }
 
     // =====================================================================
+    // 工程数据适配器（由宿主编辑器注入；插件只能通过受控 api.project 访问）
+    // 没有注入时所有方法安全降级为空值，方便在无编辑器环境下加载插件。
+    // =====================================================================
+    let projectAdapter = null;
+
+    function setProjectAdapter(adapter) {
+        projectAdapter = adapter && typeof adapter === 'object' ? adapter : null;
+    }
+
+    const project = Object.freeze({
+        available: function () { return !!projectAdapter; },
+        getDbRaw: function (key) {
+            if (!projectAdapter || typeof projectAdapter.getDbRaw !== 'function') return null;
+            return projectAdapter.getDbRaw(String(key));
+        },
+        touchDb: function (key) {
+            if (!projectAdapter || typeof projectAdapter.touchDb !== 'function') return false;
+            return projectAdapter.touchDb(String(key));
+        },
+        getProjectKey: function () {
+            if (!projectAdapter || typeof projectAdapter.getProjectKey !== 'function') return '';
+            return projectAdapter.getProjectKey();
+        }
+    });
+
+    // =====================================================================
     // 受控 api 对象（不暴露 window.editor / 裸 DOM 入口）
     // =====================================================================
+    // 按插件 id 记录它通过受控 api 注册的句柄与事件，便于工作区插件管理卸载/重载。
+    const pluginScopes = new Map(); // pid -> { disposers:Set, handlers:Map<event,Set<rec>> }
+    const pluginConfigs = new Map(); // pid -> config values
+    let pluginHandlerOrder = 0;
+
+    function scopeFor(pid) {
+        let s = pluginScopes.get(pid);
+        if (!s) { s = { disposers: new Set(), handlers: new Map() }; pluginScopes.set(pid, s); }
+        return s;
+    }
+
+    function trackHandle(pid, handle) {
+        if (typeof handle === 'function') scopeFor(pid).disposers.add(handle);
+        return handle;
+    }
+
+    function removeScopeRecord(scope, event, rec) {
+        const set = scope.handlers.get(event);
+        if (!set) return;
+        set.delete(rec);
+        if (!set.size) scope.handlers.delete(event);
+    }
+
+    function trackedOn(pid, event, handler, options, onceOnly) {
+        const ev = requireString(event, 'event');
+        if (typeof handler !== 'function') throw new Error('[SePlugin] on(event, handler) 的 handler 必须是函数');
+        const rawOpts = (typeof options === 'number') ? { priority: options }
+            : (options && typeof options === 'object' ? Object.assign({}, options) : {});
+        if (onceOnly) rawOpts.once = true;
+        const scope = scopeFor(pid);
+        const priority = Number.isFinite(Number(rawOpts.priority)) ? Number(rawOpts.priority) : 0;
+        const rec = { handler, priority, order: ++pluginHandlerOrder, once: !!rawOpts.once, off: null };
+        const base = function (payload, meta) {
+            if (rec.once) removeScopeRecord(scope, ev, rec);
+            return handler(payload, meta);
+        };
+        rec.off = on(ev, base, rawOpts);
+        if (!scope.handlers.has(ev)) scope.handlers.set(ev, new Set());
+        scope.handlers.get(ev).add(rec);
+        const dispose = makeHandle(function () {
+            if (rec.off) { try { rec.off(); } catch (e) { /* ignore */ } }
+            removeScopeRecord(scope, ev, rec);
+        });
+        scope.disposers.add(dispose);
+        return dispose;
+    }
+
+    function trackedOff(pid, event, handler) {
+        const ev = String(event);
+        const scope = pluginScopes.get(String(pid));
+        const set = scope && scope.handlers.get(ev);
+        if (!set || !set.size) return false;
+        let removed = false;
+        for (const rec of Array.from(set)) {
+            if (typeof handler === 'function' && rec.handler !== handler) continue;
+            if (rec.off) { try { rec.off(); } catch (e) { /* ignore */ } }
+            removeScopeRecord(scope, ev, rec);
+            removed = true;
+        }
+        return removed;
+    }
+
+    async function emitTo(pid, event, payload) {
+        const ev = String(event);
+        const scope = pluginScopes.get(String(pid));
+        const set = scope && scope.handlers.get(ev);
+        const out = [];
+        if (!set || !set.size) return out;
+        const list = Array.from(set).sort(function (a, b) {
+            return (b.priority - a.priority) || (a.order - b.order);
+        });
+        for (const rec of list) {
+            if (rec.once) removeScopeRecord(scope, ev, rec);
+            try {
+                out.push(await rec.handler(payload, { event: ev, pluginId: String(pid) }));
+            } catch (e) {
+                console.warn('[SePlugin] 事件 ' + ev + ' 处理失败', e);
+                out.push(undefined);
+            }
+        }
+        return out;
+    }
+
+    function getPluginConfig(pid) {
+        return Object.assign({}, pluginConfigs.get(String(pid)) || {});
+    }
+
+    function setPluginConfig(pid, values) {
+        const id = String(pid);
+        const next = Object.assign({}, pluginConfigs.get(id) || {}, (values && typeof values === 'object') ? values : {});
+        pluginConfigs.set(id, next);
+        return Object.assign({}, next);
+    }
+
+    function isPluginLoaded(pid) {
+        return pluginScopes.has(String(pid));
+    }
+
+    function loadedPlugins() {
+        return Array.from(pluginScopes.keys());
+    }
+
+    function unloadPlugin(pid) {
+        const id = String(pid);
+        const scope = pluginScopes.get(id);
+        if (!scope) return false;
+        for (const set of Array.from(scope.handlers.values())) {
+            for (const rec of Array.from(set)) {
+                if (rec.off) { try { rec.off(); } catch (e) { /* ignore */ } }
+            }
+        }
+        for (const h of Array.from(scope.disposers).reverse()) {
+            try { h(); } catch (e) { /* ignore */ }
+        }
+        pluginScopes.delete(id);
+        pluginConfigs.delete(id);
+        return true;
+    }
+
     function createApi(pluginId) {
         const pid = pluginId || 'host';
+        scopeFor(pid);
         const api = {
-            commands: Object.freeze({ registerCommand, get: commands.get, has: commands.has, list: commands.list }),
-            schema: Object.freeze({ extendSchema, getEntity: schema.getEntity, listEntities: schema.listEntities, applyExportStrategy: schema.applyExportStrategy, importEntity: schema.importEntity }),
-            ui: Object.freeze({
-                defineSlot: function (name, element) { return defineSlot(name, element); },
-                mount,
-                registerComponent,
-                override: function (componentId, renderer) { return override(componentId, renderer); },
-                wrap: function (componentId, fn) { return wrap(componentId, fn); },
-                hide: function (componentId) { return hide(componentId); },
-                renderComponent,
-                registerWidget,
-                subscribe,
-                getState,
-                registerPackage,
-                usePackage,
-                registerTheme,
-                useTheme
+            commands: Object.freeze({
+                registerCommand: function (input) { return trackHandle(pid, registerCommand(input)); },
+                get: commands.get, has: commands.has, list: commands.list
             }),
-            events: Object.freeze({ on, once, off }),
-            storage: createStorage(pid)
+            schema: Object.freeze({
+                extendSchema: function () { return trackHandle(pid, extendSchema.apply(null, arguments)); },
+                getEntity: schema.getEntity, listEntities: schema.listEntities,
+                applyExportStrategy: schema.applyExportStrategy, importEntity: schema.importEntity
+            }),
+            ui: Object.freeze({
+                defineSlot: function () { return trackHandle(pid, defineSlot.apply(null, arguments)); },
+                mount: function () { return trackHandle(pid, mount.apply(null, arguments)); },
+                registerComponent: function () { return trackHandle(pid, registerComponent.apply(null, arguments)); },
+                override: function () { return trackHandle(pid, override.apply(null, arguments)); },
+                wrap: function () { return trackHandle(pid, wrap.apply(null, arguments)); },
+                hide: function () { return trackHandle(pid, hide.apply(null, arguments)); },
+                renderComponent,
+                registerWidget: function () { return trackHandle(pid, registerWidget.apply(null, arguments)); },
+                registerItemActionFilter: function () { return trackHandle(pid, registerItemActionFilter.apply(null, arguments)); },
+                subscribe: function () { return trackHandle(pid, subscribe.apply(null, arguments)); },
+                getState,
+                registerPackage: function () { return trackHandle(pid, registerPackage.apply(null, arguments)); },
+                usePackage: function () { return trackHandle(pid, usePackage.apply(null, arguments)); },
+                registerTheme: function () { return trackHandle(pid, registerTheme.apply(null, arguments)); },
+                useTheme: function () { return trackHandle(pid, useTheme.apply(null, arguments)); }
+            }),
+            events: Object.freeze({
+                on: function (event, handler, options) { return trackedOn(pid, event, handler, options, false); },
+                once: function (event, handler, options) { return trackedOn(pid, event, handler, options, true); },
+                off: function (event, handler) { return trackedOff(pid, event, handler); }
+            }),
+            storage: createStorage(pid),
+            config: Object.freeze({
+                get: function (key) {
+                    const cfg = pluginConfigs.get(pid) || {};
+                    if (key === undefined) return Object.assign({}, cfg);
+                    return Object.prototype.hasOwnProperty.call(cfg, key) ? cfg[key] : undefined;
+                },
+                set: function (values) {
+                    const next = setPluginConfig(pid, values);
+                    Promise.resolve(emitTo(pid, 'config:change', { config: Object.assign({}, next) })).catch(function () {});
+                    return Object.assign({}, next);
+                },
+                subscribe: function (handler) { return trackedOn(pid, 'config:change', handler, {}, false); }
+            }),
+            project
         };
         return Object.freeze(api);
     }
@@ -991,10 +1248,18 @@
         commands,
         schema,
         ui,
-        events: Object.freeze({ on, once, off, emit }),
+        events: Object.freeze({ on, once, off, emit, emitTo }),
         storage: createStorage('host'),
         createApi,
         api,
+        project,
+        setProjectAdapter,
+        getPluginConfig,
+        setPluginConfig,
+        isPluginLoaded,
+        loadedPlugins,
+        unloadPlugin,
+        emitTo,
         manifest: Object.freeze({ validate: validateManifest, register: registerManifest, get: getManifest, list: listManifests }),
         themeTypes: MANIFEST_TYPES.slice()
     });

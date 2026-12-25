@@ -156,6 +156,10 @@
             <span class="li-main"><span class="li-name">地图信息</span><span class="li-sub">名称 / 图块组 / 音乐 / 远景</span></span>
             <span class="li-arrow">›</span>
         </button>
+        <button id="btnMultiLang" class="list-item menu-item">
+            <span class="li-main"><span class="li-name">多语言</span><span class="li-sub">语言变量 / 语言列表 / 翻译管理</span></span>
+            <span class="li-arrow">›</span>
+        </button>
         <button id="btnExport" class="list-item menu-item">
             <span class="li-main"><span class="li-name">导出</span><span class="li-sub">下载改动文件（ZIP，含 .bak）</span></span>
             <span class="li-arrow">›</span>
@@ -164,6 +168,47 @@
             <span class="li-main"><span class="li-name">试玩</span><span class="li-sub">从当前地图开始运行</span></span>
             <span class="li-arrow">›</span>
         </button>
+    </div>
+</section>
+
+<!-- 工作区：选择工作区后在这里选项目；新建项目也在这里进 -->
+<section id="screenWorkspace" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
+        <h2>工作区</h2>
+        <button id="btnWsRefresh" class="btn icon" title="刷新" aria-label="刷新工作区">↻</button>
+        <button id="btnWsNew" class="btn solid">新建项目</button>
+    </div>
+    <div class="page-scroll">
+        <div id="wsInfo" class="page-note ws-pad"></div>
+        <div class="ws-section">
+            <div class="ws-section-title">项目</div>
+            <div id="wsProjects"></div>
+        </div>
+        <div class="ws-section">
+            <div class="ws-section-title">插件</div>
+            <div id="wsPlugins"></div>
+        </div>
+        <div class="ws-pad">
+            <button id="btnWsChoose" class="btn block">选择其他工作区…</button>
+        </div>
+        <div id="wsHint" class="page-note ws-pad"></div>
+    </div>
+</section>
+
+<!-- 新建项目：把内置示例项目模板写到工作区 projects/<项目名>/ -->
+<section id="screenNewProject" class="screen sheet">
+    <div class="bar">
+        <button class="btn icon" data-back title="返回">‹</button>
+        <h2>新建项目</h2>
+        <button id="btnNewProjectCreate" class="btn solid">创建</button>
+    </div>
+    <div class="page-scroll">
+        <div class="ws-pad ws-form-label">项目名（同时是 projects/ 下的文件夹名）</div>
+        <div class="ws-pad">
+            <input id="newProjectName" class="input" type="text" maxlength="40" placeholder="例如：我的新游戏" autocomplete="off">
+        </div>
+        <div id="newProjectInfo" class="page-note ws-pad"></div>
     </div>
 </section>
 
@@ -226,7 +271,10 @@
 <div id="toast" class="toast hidden"></div>
 
     <script src="../player/core/SeConfig.js"></script>
-    <script src="../player/core/SePlugin.js"></script>
+<script src="../player/core/SePlugin.js"></script>
+<script src="../player/core/SePluginManager.js"></script>
+<script src="../plugins/multilanguage/plugin.js"></script>
+<script src="../plugins/item-use-only/plugin.js"></script>
 <script src="../player/core/SeLoader.js"></script>
 <script src="../player/render/SeTint.js"></script>
 <script src="../player/map/SeTileset.js"></script>
@@ -235,6 +283,7 @@
 <script src="../player/render/SeCamera.js"></script>
 <script src="../player/actor/SeEvent.js"></script>
 <script src="../player/render/SeRenderer.js"></script>
+<script src="../player/render/SeAnimation.js"></script>
 <script src="../player/input/SeInput.js"></script>
 <script src="../player/actor/SePlayer.js"></script>
 <script src="../player/ui/SeUI.js"></script>
@@ -252,6 +301,9 @@
 <script src="../editor/js/dbmodel.js"></script>
 <script src="../editor/js/cmdschema.js"></script>
 <script src="../editor/js/save.js"></script>
+<script src="../editor/js/dirhandle.js"></script>
+<script src="../editor/js/project-template.js"></script>
+<script src="../editor/js/workspace.js"></script>
 <script src="../editor/js/evsprite.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/map.js"></script>

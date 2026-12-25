@@ -10,7 +10,7 @@
 
 ## 条目字段
 
-键序（实测）：`para, path, id, name`（默认新建时 `para` 排在最前；序列化顺序见 [serialize](../core/serialize.md)）。
+键序（实测）：`para, path, id, name`（默认新建时 `para` 排在最前）。
 
 | 键 | 类型 | 说明 |
 |---|---|---|

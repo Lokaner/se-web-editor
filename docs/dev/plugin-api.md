@@ -2,13 +2,14 @@
 
 本文件面向要写插件的人。宿主侧实现位于 [`player/core/SePlugin.js`](../../player/core/SePlugin.js)，入口参数通过 `createApi(pluginId)` 注入。
 
-> **现状**：已实现扩展点注册表、事件、编辑器插槽、运行时 UI 钩子和可撤销句柄；**还没有实现插件加载器、插件市场、依赖解析和自动执行**。工作区的 `plugins/` 目录现在会被「打开工作区」扫描：`plugins/<id>/manifest.json` 或 `plugins/<name>.json` 会显示在工作区对话框的插件列表里（含类型与校验错误），但这只是发现与展示，不会自动加载脚本。目前要把插件跑起来，仍需要手工在 `editor/index.html` 里用 `<script>` 引入插件脚本（见下）。
+> **现状**：已实现扩展点注册表、事件、编辑器插槽、运行时 UI 钩子、可撤销句柄，以及**工作区插件管理器**（`SePluginManager`）：打开工作区时会扫描 `plugins/` 清单并自动读取、执行启用插件的入口脚本，支持逐个启用/停用、`manifest.config` 配置表单与按工作区持久化。**尚未实现**：插件市场、`requires`/`conflicts` 依赖与冲突解析、隔离作用域（当前入口脚本用 `new Function` 在当前页面执行，仅通过受控 `api` 约束）、发布器的运行时插件包打包。页面内置插件仍通过 `<script>` 加载（见下），与工作区插件并存时由工作区同名插件接管。
 
 ## 文件与入口
 
 | 文件 | 作用 |
 |---|---|
 | [`player/core/SePlugin.js`](../../player/core/SePlugin.js) | 全部注册表、事件总线、受控 `createApi`、主题/manifest |
+| [`player/core/SePluginManager.js`](../../player/core/SePluginManager.js) | 从工作区加载/启停插件，按工作区保存配置，脚本读取与卸载回滚 |
 | [`editor/js/cmdschema.js`](../../editor/js/cmdschema.js) | 内建指令注册进命令表；`CmdSchema` 读取注册表 |
 | [`player/command/SeInterpreter.js`](../../player/command/SeInterpreter.js) | 执行链优先调用命令注册表里的 `execute` |
 | [`editor/js/dbmodel.js`](../../editor/js/dbmodel.js) | 数据库结构读取 `extendSchema` 的字段/新实体 |
@@ -23,24 +24,32 @@
 ├── projects/<项目名>/     项目（data/ + image/）
 └── plugins/
     └── my-plugin/
-        ├── manifest.json  必填：id / name / type / entry（可选 assets / priority / requires / conflicts）
-        └── plugin.js      未来加载器读取入口；目前需手工挂到页面
+        ├── manifest.json  必填：id / name / type / entry；可选 version / description / assets / priority / requires / conflicts / config
+        └── plugin.js      入口脚本（管理器按 manifest.entry 读取并执行）
 ```
 
-- 「打开工作区」使用 [`editor/js/workspace.js`](../../editor/js/workspace.js) 扫描 `plugins/`，在对话框里列出清单；清单通过 `SePlugin.manifest.validate` 校验（`type` 必须是 `theme` / `ui` / `feature` / `bundle`），无效项会显示错误信息。
-- 没有 `manifest.json` 的插件目录会进入扫描警告并被忽略；插件脚本目前不会被自动执行。
+- 「打开工作区」使用 [`editor/js/workspace.js`](../../editor/js/workspace.js) 扫描 `plugins/`；清单通过 `SePlugin.manifest.validate` 校验（`type` 必须是 `theme` / `ui` / `feature` / `bundle`），无效项会显示错误信息。
+- 扫描完成后宿主调用 `SePluginManager.configure(info, { target: 'editor' | 'mobile' })`：插件**默认启用**，按 `priority` 从高到低加载启用插件的 `entry` 脚本；脚本通过 `new Function` 执行，必须调用 `SePlugin.createApi(pluginId)` 登记自己。管理器随即向该插件派发一次 `init`（payload 含 `target`、`workspace`、`plugin` 等）。
+- 工作区对话框/手机端工作区页的插件列表由 `SePluginManager.getPlugins()` 驱动：勾选即调用 `setEnabled(key, bool)`，禁用会通过 `SePlugin.unloadPlugin(id)` 撤销该插件通过受控 api 注册的命令、schema、插槽、组件、widget、事件、配置订阅；重新启用会重新读取脚本并保留已保存的配置。页面用 `<script>` 预先加载的同 id 插件会被工作区版本先卸载再接管；工作区里没有的内置插件保持加载（状态 `builtin`，不能在管理列表里开关）。
+- `manifest.config` 声明配置表单（见下文「Manifest」），管理器按工作区持久化到 `localStorage` 的 `seweb:plugins:<工作区名>`；修改后立即 `SePlugin.setPluginConfig` 并向插件派发 `config:change`。没有 localStorage 时退化为内存保存。
+- 没有 `manifest.json` 的插件目录会进入扫描警告并被忽略；入口脚本报错、未调用 `createApi` 的插件会标记为 `error` 并回滚它半途注册的内容，不影响其他插件。
 
-`editor/index.html` 的脚本顺序：`SePlugin.js` 在第 349 行左右，`app.js` 在第 395 行左右。**示例脚本要放在 `SePlugin.js` 之后、`app.js` 之前**，这样它注册的 `init` 监听能在编辑器初始化时收到。
+`editor/index.html` / `mobile/index.html` 的脚本顺序：`SePlugin.js` → `SePluginManager.js` → 页面内置插件（`plugins/multilanguage/plugin.js`、`plugins/item-use-only/plugin.js`）→ 运行时与 `app.js`。工作区插件在打开工作区后由管理器加载，不需要手工写 `<script>`。
 
-## 快速开始（手工加载）
+## 快速开始
+
+### 推荐：放进工作区
+
+把插件目录放到工作区的 `plugins/<插件 id>/`（含 `manifest.json` 与入口脚本），在「打开工作区」/手机端工作区页打开该工作区：插件会出现在列表里并默认启用，可随时勾选停用或在表单里改 `config`。入口脚本里的 API 用法与下方手工加载相同。
+
+### 手工加载（页面内置插件）
 
 1. 复制 [`docs/dev/plugin-example/`](plugin-example/) 里的文件作为起点（或只复制 `plugin.js`）。
-2. 在 `editor/index.html` 的 `SePlugin.js` 与 `app.js` 之间加一行：
+2. 在 `editor/index.html` 的 `SePlugin.js`/`SePluginManager.js` 之后、`app.js` 之前加一行：
    ```html
    <script src="../docs/dev/plugin-example/plugin.js"></script>
    ```
 3. 打开编辑器：插件会在 `init` 时向 `toolbar-right` 插槽挂一个按钮、注册一个自定义指令 `ExampleNoteModel`、给 `item` 加字段 `_note`、注册一个运行时 widget（在运行画面左下角显示备注）。
-4. `node editor/test/plugin.mjs` 和 `node editor/test/plugin-example.mjs` 是可运行的回归示例。
 
 最小骨架：
 
@@ -83,17 +92,28 @@
 
 ## 受控 API 一览
 
-`SePlugin.createApi(pluginId)` 返回冻结对象，只含五组：
+`SePlugin.createApi(pluginId)` 返回冻结对象，含六组：
 
 | 组 | 方法 |
 |---|---|
 | `api.commands` | `registerCommand(input)`、`get(id)`、`has(id)`、`list()` |
 | `api.schema` | `extendSchema(type, fields, options)`、`getEntity(type)`、`listEntities()`、`applyExportStrategy(type, raw, target)`、`importEntity(type, raw, target)` |
-| `api.ui` | `defineSlot`、`mount`、`registerComponent`、`override`、`wrap`、`hide`、`renderComponent`、`registerWidget`、`subscribe`、`getState`、`registerPackage`、`usePackage`、`registerTheme`、`useTheme` |
+| `api.ui` | `defineSlot`、`mount`、`registerComponent`、`override`、`wrap`、`hide`、`renderComponent`、`registerWidget`、`registerItemActionFilter`、`subscribe`、`getState`、`registerPackage`、`usePackage`、`registerTheme`、`useTheme` |
 | `api.events` | `on(event, handler, {priority, once})`、`once(event, handler)`、`off(event, handler)` |
 | `api.storage` | `get(key, fallback)`、`set(key, value)`、`remove(key)`、`clear()`、`keys()` |
+| `api.project` | `available()`、`getDbRaw(key)`、`touchDb(key)`、`getProjectKey()` |
 
 宿主完整对象 `window.SePlugin` 还暴露 `version`、`events.emit`、`commands`、`schema`、`ui`（含 `publishState/drawWidgets/renderPackage/shouldSkipDefaultRender/createUIDocument`）、`manifest` 等，那是宿主内部用的；插件请只用 `createApi` 返回的受控接口。`storage` 使用 `localStorage`，键前缀 `seweb:plugin:<pluginId>:`，不可用时退回内存。
+
+### `api.project` 工程数据接口
+
+`api.project` 是冻结对象：未注入适配器时 `available()` 返回 `false`，其余方法安全返回空值。编辑器宿主通过 `SePlugin.setProjectAdapter({ getDbRaw, touchDb, getProjectKey })` 注入（`editor/js/app.js` 的 `installPluginProjectAdapter()`）；纯运行时/未注入时不会报错。
+
+- `getDbRaw(key)`：取当前工程已加载的原始设置对象（如 `system`、`db`、`mapinfo`）；项目尚未打开时返回 `null`。插件可读取或原地修改它；**应把它当作跨工程不稳定的临时引用**，`project:load` 后重新获取。
+- `touchDb(key)`：通知编辑器该设置已变更（标脏/刷新），返回是否成功；不负责保存/导出。
+- `getProjectKey()`：当前工程键，可用于重置插件内部缓存。
+
+插件不能借该接口直接接触文件句柄或写盘；保存/导出仍由宿主完成。移动端编辑器现在也在 `mobile/js/app.js` 的 `init()` 中通过 `SePlugin.setProjectAdapter(...)` 注入适配器（读取 `state.dbs`/`state.system`，修改后同步 `SeLoader` 内存文件，保存/导出仍由宿主完成）。
 
 ## 1. 命令注册
 
@@ -230,6 +250,18 @@ const off = api.ui.registerWidget({
 
 `api.ui.subscribe(fn)` 在每次状态发布时回调（注册时若已有快照会立即调用一次）；返回注销句柄。`api.ui.getState()` 取最近一次快照。
 
+### 物品操作过滤
+
+`api.ui.registerItemActionFilter(fn)` 让插件决定运行期物品页操作菜单里出现哪些动作。`fn(actions, info)` 收到默认动作数组与 `{ mode }`，返回过滤/重排后的数组；动作只接受 `use`（使用）、`move`（移动）、`discard`（丢弃），同一 `action` 只保留一次；返回空数组或非法结果时回退默认三项。过滤器只剩一个操作时，运行期物品页选中行按 A 会直接执行该操作，不再弹出操作菜单；例如 `plugins/item-use-only` 下按 A 就是直接使用。注册返回撤销句柄，`dispose` 后恢复默认。
+
+```js
+const off = api.ui.registerItemActionFilter(function (actions) {
+    return actions.filter(function (a) { return a.action === 'use'; });
+});
+```
+
+仓库自带示例 [`plugins/item-use-only/`](../../plugins/item-use-only/)（`manifest.json` + `plugin.js`）就是只保留「使用」，用来还原原版物品只能使用的行为；它已通过 `<script>` 在 `editor/index.html` 与 `mobile/index.html` 的 `SePluginManager.js` 之后作为内置插件加载，删掉对应那一行即可恢复内建的 使用/移动/丢弃；放进工作区 `plugins/` 且同 id 时由工作区版本接管。
+
 ### 自定义 UI 包
 
 ```js
@@ -288,32 +320,34 @@ SePlugin.manifest.validate({
     id: 'example-notes', name: '示例备注插件',
     type: 'feature',              // theme | ui | feature | bundle
     entry: 'plugin.js',
+    version: '1.0.0',
+    description: '在编辑器工具栏加一个示例按钮',
     assets: ['example-theme.css'],
     priority: 0,
     requires: [],
-    conflicts: []
+    conflicts: [],
+    config: [
+        { key: 'note', label: '默认备注', type: 'text', default: '你好' },
+        { key: 'show', label: '启用备注 widget', type: 'boolean', default: true }
+    ]
 });
 ```
 
 - 必填 `id`、`type`；`type` 必须是 `theme/ui/feature/bundle` 之一。
-- 可选 `entry`（默认 `null`）、`assets`（数组，默认 `[]`）、`priority`（数字，默认 0）、`requires`/`conflicts`（字符串数组，默认 `[]`）、`name`（默认 `id`）。返回冻结对象；其它字段不保留。
-- `SePlugin.manifest.register(input)` 返回注销句柄，`get(id)`/`list()` 读取。**它只是数据结构**：宿主目前不会扫描目录、按 manifest 加载脚本，也不会自动检查/排序 `requires`/`conflicts`。
+- 可选 `entry`（默认 `null`）、`assets`（数组，默认 `[]`）、`priority`（数字，默认 0）、`requires`/`conflicts`（字符串数组，默认 `[]`）、`name`（默认 `id`）、`version`/`description`（字符串，默认空）、`config`（配置字段数组，默认 `[]`）。返回冻结对象；其它字段不保留。
+- `config` 每项为 `{ key, label, type, default, options?, min?, max?, description? }`：`type` 支持 `text` / `textarea` / `number` / `boolean` / `select`（`select` 的 `options` 形如 `[{ value, label }]`），未知类型回退为 `text`。编辑器与手机端会把它渲染成表单，保存后调用 `SePlugin.setPluginConfig(id, config)`，加载时插件可通过 `api.config.get(key, fallback)` / `api.config.all()` 读取当前值，并监听 `api.events.on('config:change', ({ config }) => ...)`。
+- `SePlugin.manifest.register(input)` 返回注销句柄，`get(id)`/`list()` 读取（纯数据结构）；实际的工作区扫描/加载由 `SePluginManager` 完成。依赖与冲突目前仅作声明保留，**不会自动排序加载顺序或阻止冲突插件同时启用**。
 
 ## 7. 目前是占位 / 未接通
 
-- 插件加载器（自动发现 manifest、按 `entry` 执行、依赖排序/冲突检查、隔离作用域）、插件市场、发布器：**未实现**。手工用 `<script>` 加载是当前唯一方式。
+- 插件市场、依赖排序/冲突检查（`requires`/`conflicts`）、真实隔离作用域、发布器自动打包插件：**未实现**。插件加载器已实现为工作区级别的 `SePluginManager`（自动发现、按 `entry` 执行、启停、配置、失败回滚）；页面内置插件仍通过 `<script>` 加载。
 - “+ 插入指令”弹窗只显示固定的内建指令列表，自定义指令不会自动出现在选择器里。
 - `override`/`wrap` 只影响 `api.ui.renderComponent()` 的返回值，宿主内建按钮不会自动经由它重渲染；`hide` 对已有元素立即生效。
 - 发布运行时自动加载插件包/主题：接口已就绪，发行器尚未接入。
 - 新实体 `extendSchema` 的文件加载/自动读取尚未验证，当前重点是字段默认值、`DBModel` 注册和导出策略。
 
-## 8. 测试与手动验证
+## 8. 手动验证
 
-```powershell
-# 插件核心 + 集成（无需数据目录）
-node editor/test/plugin.mjs
-# 示例插件
-node editor/test/plugin-example.mjs
-```
+按“快速开始”把示例脚本加入 `editor/index.html` 后打开编辑器，看 `toolbar-right` 是否多出“示例”按钮、数据库物品是否多出“插件备注”字段；进入试玩，执行 `ExampleNoteModel` 后运行画面应显示备注 widget。
 
-全量测试见 [`docs/dev/testing.md`](testing.md)。手动验证：按“快速开始”把示例脚本加入 `editor/index.html` 后打开编辑器，看 `toolbar-right` 是否多出“示例”按钮、数据库物品是否多出“插件备注”字段；进入试玩，执行 `ExampleNoteModel` 后运行画面应显示备注 widget。
+仓库自带插件：`plugins/item-use-only/`（物品操作只保留「使用」）与 `plugins/multilanguage/`（多语言；使用说明见 [`plugins/multilanguage/README.md`](../../plugins/multilanguage/README.md)）。两者已在 `editor/index.html`、`mobile/index.html` 通过 `<script>` 作为内置插件加载；放进工作区 `plugins/` 且同 id 时会被工作区版本接管。删除对应 `<script>` 可关闭内置版本。

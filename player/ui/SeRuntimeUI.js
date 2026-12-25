@@ -1,6 +1,6 @@
 /**
  * SeRuntimeUI.js
- * 运行期界面：标题、HUD、主菜单、装备、存读档、退出面板（布局按 docs/ui/runtime-ui.md）
+ * 运行期界面：标题、HUD、主菜单、装备、存读档、退出面板
  * 同时管理世界阻塞（标题/菜单打开时暂停玩家与事件）与触控透明度。
  * 依赖：SeConfig、SeUI、SeLoader、SeInput、SePlayer、SeInterpreter、SeMap、SeCamera、SeTouch（后几个按需判空）
  * 暴露：window.SeRuntimeUI
@@ -13,6 +13,26 @@
     const W = CFG.LOGICAL_WIDTH;
     const H = CFG.LOGICAL_HEIGHT;
     const FONT = 'sans-serif';
+
+    /** 多语言插件（可选）：所有进入画布的文字都先经过它；未加载时原样返回 */
+    function translateText(value) {
+        const L = window.SeLanguage;
+        if (!L || typeof L.t !== 'function') return value;
+        try { return L.t(value); } catch (e) { return value; }
+    }
+
+    function formatText(template, args) {
+        const L = window.SeLanguage;
+        if (L && typeof L.format === 'function') {
+            try { return L.format(template, args); } catch (e) { /* fall through */ }
+        }
+        if (typeof template !== 'string') return template;
+        if (!args || typeof args !== 'object') return template;
+        return template.replace(/\{([A-Za-z0-9_]+)\}/g, function (m, key) {
+            return Object.prototype.hasOwnProperty.call(args, key) && args[key] !== undefined && args[key] !== null
+                ? String(args[key]) : m;
+        });
+    }
 
     // 模式：none | title | gameover | game | menu | items | equip | save | load | quit | shop
     let mode = 'none';
@@ -41,6 +61,10 @@
     let equipTab = 0; // 0 武器 / 1 防具
     let itemsTab = 0; // 0 物品 / 1 武器 / 2 防具
     let itemsIndex = 0; // 当前页签选中行
+    // 背包各页签的自定义顺序（id 列表）；itemsIndex 始终指向当前页签行数组的下标
+    let itemOrder = { items: [], weapons: [], armors: [] };
+    let itemMenu = -1; // 物品操作菜单选中项：-1 关闭
+    let itemMove = null; // 移动模式：{ kind, tab, order, index }
     let shopTab = 0; // 0 物品 / 1 武器 / 2 防具（仅出售列表分类；购买列表展示全部商品，-1 表示未选页签）
     let shopSele = 0; // ShopModel.sele：0 买卖 / 1 只买 / 2 只卖
     let shopAction = 0; // 0 购买 / 1 出售
@@ -52,7 +76,7 @@
     let statBonus = [0, 0, 0, 0, 0]; // [生命上限, 攻击, 防御, 敏捷, 幸运]
 
     let cooldown = 0;
-    let notice = { text: '', frames: 0 };
+    let notice = { text: '', args: null, frames: 0 };
     let touchAlpha = -1;
     let inputHidden = false; // 系统操作：隐藏输入
     let hudHidden = false;   // 系统操作：隐藏血条/HUD
@@ -72,7 +96,7 @@
             mode,
             hudHidden,
             inputHidden,
-            notice: notice.frames > 0 ? notice.text : '',
+            notice: notice.frames > 0 ? formatText(notice.text, notice.args) : '',
             title: null,
             menu: null,
             quit: null,
@@ -130,7 +154,14 @@
                 perPage: metrics.perPage,
                 rows: rows.map((r) => ({
                     kind: r.kind, id: r.id, name: r.name, icon: r.icon, count: r.count
-                }))
+                })),
+                menu: itemMenu >= 0
+                    ? {
+                        index: itemMenu,
+                        actions: itemActions().map((a) => ({ action: a.action, label: a.label }))
+                    }
+                    : null,
+                moving: itemMove ? { index: itemsIndex, kind: itemMove.kind } : null
             };
         } else if (mode === 'shop') {
             const layout = getLayout();
@@ -217,20 +248,24 @@
         ctx.restore();
     }
 
-    function drawText(ctx, str, x, y, size, color, align, baseline) {
+    /**
+     * @param {boolean} [raw] 传 true 表示调用方已经完成翻译（例如用 formatText 拼装），不再二次查表
+     */
+    function drawText(ctx, str, x, y, size, color, align, baseline, raw) {
         ctx.save();
         ctx.font = size + 'px ' + FONT;
         ctx.fillStyle = color || COLORS.text || '#d4d5dc';
         ctx.textAlign = align || 'left';
         ctx.textBaseline = baseline || 'top';
-        ctx.fillText(String(str === undefined || str === null ? '' : str), x, y);
+        const value = str === undefined || str === null ? '' : String(str);
+        ctx.fillText(raw ? value : String(translateText(value)), x, y);
         ctx.restore();
     }
 
     function measure(ctx, str, size) {
         ctx.save();
         ctx.font = size + 'px ' + FONT;
-        const w = ctx.measureText(String(str || '')).width;
+        const w = ctx.measureText(String(translateText(str || ''))).width;
         ctx.restore();
         return w;
     }
@@ -286,10 +321,21 @@
     function resetActorState() {
         hpCur = null;
         statBonus = [0, 0, 0, 0, 0];
+        itemOrder = { items: [], weapons: [], armors: [] };
+        itemMenu = -1;
+        itemMove = null;
     }
 
     function getActorState() {
-        return { hp: hpCur, bonus: statBonus.slice() };
+        return {
+            hp: hpCur,
+            bonus: statBonus.slice(),
+            order: {
+                items: itemOrder.items.slice(),
+                weapons: itemOrder.weapons.slice(),
+                armors: itemOrder.armors.slice()
+            }
+        };
     }
 
     function setActorState(state) {
@@ -299,6 +345,11 @@
                 : Math.trunc(Number(state.hp) || 0);
             if (Array.isArray(state.bonus)) {
                 statBonus = [0, 1, 2, 3, 4].map((i) => Math.trunc(Number(state.bonus[i]) || 0));
+            }
+            if (state.order && typeof state.order === 'object') {
+                itemOrder = normalizeItemOrder(state.order);
+                itemMenu = -1;
+                itemMove = null;
             }
         }
         return getActorState();
@@ -344,10 +395,6 @@
     function getEquipEntries(role) {
         const entries = EQUIP_LABELS.map((label) => ({ label, item: null }));
         if (!role) return entries;
-        const career = findCareer(role.careerid);
-        let careerEquis = career ? career.equis : null;
-        if (careerEquis && !Array.isArray(careerEquis)) careerEquis = [careerEquis];
-        const types = Array.isArray(careerEquis) ? careerEquis.map((e) => Number(e && e.type)) : [];
         const equips = Array.isArray(role.equips) ? role.equips : [];
         const weapons = weaponsData && Array.isArray(weaponsData.weapons) ? weaponsData.weapons : [];
         const armors = armorsData && Array.isArray(armorsData.armors) ? armorsData.armors : [];
@@ -355,9 +402,9 @@
         equips.forEach((eq, i) => {
             if (!eq || Number(eq.id) < 0) return;
             const id = Number(eq.id);
-            let slot = Number.isInteger(types[i]) ? types[i] : i;
-            if (slot < 0 || slot > 4) slot = i;
-            if (slot < 0 || slot > 4) return;
+            // role.equips 下标固定为 0 武器 / 1 头部 / 2 身体 / 3 足部 / 4 饰品
+            if (i < 0 || i > 4) return;
+            const slot = i;
             let item = null;
             if (slot === 0) {
                 item = weapons.find((w) => Number(w.id) === id) || null;
@@ -413,6 +460,38 @@
 
     function inventoryKind(tab) {
         return tab === 1 ? 'weapons' : (tab === 2 ? 'armors' : 'items');
+    }
+
+    function inventoryKindByRow(rowKind) {
+        return rowKind === 'weapon' ? 'weapons' : (rowKind === 'armor' ? 'armors' : 'items');
+    }
+
+    function normalizeOrderList(raw) {
+        const out = [];
+        const seen = new Set();
+        if (!Array.isArray(raw)) return out;
+        for (const v of raw) {
+            const id = Number(v);
+            if (!Number.isFinite(id) || id < 0 || !Number.isInteger(id) || seen.has(id)) continue;
+            seen.add(id);
+            out.push(id);
+        }
+        return out;
+    }
+
+    function normalizeItemOrder(raw) {
+        const src = raw && typeof raw === 'object' ? raw : {};
+        return {
+            items: normalizeOrderList(src.items),
+            weapons: normalizeOrderList(src.weapons),
+            armors: normalizeOrderList(src.armors)
+        };
+    }
+
+    function resetItemOrder() {
+        itemOrder = { items: [], weapons: [], armors: [] };
+        itemMenu = -1;
+        itemMove = null;
     }
 
     function quickSlotConfig(slot) {
@@ -642,7 +721,7 @@
         }
         setShopMoney(money - row.price);
         shopAdd(inventoryKind(row.tab), row.id, 1);
-        setNotice('购买了 ' + (row.name || ''));
+            setNotice('购买了 {name}', { name: row.name || '' });
         return true;
     }
 
@@ -658,7 +737,7 @@
         }
         shopAdd(inventoryKind(row.tab), row.id, -1);
         setShopMoney(shopMoney() + row.price);
-        setNotice('出售了 ' + (row.name || '') + '，获得 ' + row.price);
+            setNotice('出售了 {name}，获得 {price}', { name: row.name || '', price: row.price });
         return true;
     }
 
@@ -753,7 +832,7 @@
             if (window.SeInterpreter && typeof SeInterpreter.reset === 'function') SeInterpreter.reset();
             if (window.SeInterpreter && typeof SeInterpreter.loadMap === 'function') {
                 const ok = await SeInterpreter.loadMap(Number(data.mapId) || 0);
-                if (!ok) throw new Error('地图 ' + data.mapId + ' 加载失败');
+                if (!ok) throw new Error(formatText('地图 {map} 加载失败', { map: data.mapId }));
             }
             if (window.SeInterpreter && typeof SeInterpreter.setState === 'function') {
                 SeInterpreter.setState({
@@ -762,8 +841,13 @@
                     inventory: data.inventory && typeof data.inventory === 'object' ? data.inventory : undefined
                 });
             }
-            if (data.actor && typeof data.actor === 'object') setActorState(data.actor);
-            else resetActorState();
+            if (data.actor && typeof data.actor === 'object') {
+                setActorState(data.actor);
+                // 旧存档没有 order 字段：不沿用读档前背包里残留的顺序
+                if (!data.actor.order) resetItemOrder();
+            } else {
+                resetActorState();
+            }
             if (window.SePlayer && typeof SePlayer.setPosition === 'function') {
                 SePlayer.setPosition(Number(data.x) || 0, Number(data.y) || 0, data.dir || 'down');
             }
@@ -777,7 +861,7 @@
             return true;
         } catch (e) {
             console.error('[SeRuntimeUI] 读档失败', e);
-            setNotice('读档失败：' + (e && e.message ? e.message : String(e)));
+            setNotice('读档失败：{error}', { error: e && e.message ? e.message : String(e) });
             return false;
         }
     }
@@ -813,12 +897,16 @@
         mode = m;
         cooldown = 2;
         if (m === 'title') titleIndex = 0;
+        if (m === 'items') {
+            itemMenu = -1;
+            itemMove = null;
+        }
         if (m === 'game' || m === 'title' || m === 'none') resolveOverlay();
         syncTouchAlpha();
     }
 
-    function setNotice(text) {
-        notice = { text: String(text || ''), frames: 90 };
+    function setNotice(text, args) {
+        notice = { text: String(text || ''), args: args || null, frames: 90 };
     }
 
     function isWorldBlocked() {
@@ -902,8 +990,11 @@
         if (!role) return;
         const data = getRoleStats(role);
         const hud = layout.hud;
-        const nameText = 'lv.' + data.level + ' ' + (role.name || '');
-        drawText(ctx, nameText, hud.name.x, hud.name.y, hud.nameFont, COLORS.text, 'left', 'top');
+        const nameText = formatText('lv.{level} {name}', {
+            level: data.level,
+            name: translateText(role.name || '')
+        });
+        drawText(ctx, nameText, hud.name.x, hud.name.y, hud.nameFont, COLORS.text, 'left', 'top', true);
 
         const hp = hud.hp;
         drawPanel(ctx, 'hpbg1', hp.x, hp.y, hp.w, hp.h);
@@ -995,7 +1086,7 @@
             const rowY = sv.rowTop + i * sv.spacing;
             if (i === saveIndex) drawPanel(ctx, 'select', sv.rowX, rowY, sv.rowW, sv.rowH);
             const textY = sv.textTop + i * sv.spacing;
-            drawText(ctx, base + (i + 1), sv.labelX, textY, sv.font, COLORS.text, 'left', 'top');
+            drawText(ctx, translateText(base) + (i + 1), sv.labelX, textY, sv.font, COLORS.text, 'left', 'top', true);
             const data = slots[i];
             const dateText = formatDate(data && data.at);
             drawText(ctx, dateText, sv.rightX, textY, sv.dateFont,
@@ -1066,14 +1157,15 @@
     }
 
     /**
-     * 背包列表行：按当前页签读取库存持有数，数量 >0 的条目按数据顺序列出。
+     * 背包列表行：按当前页签读取库存持有数，数量 >0 的条目按玩家自定义顺序（itemOrder）列出，
+     * 尚未排过序的新条目追加在末尾。
      * 行字段：kind('item'|'weapon'|'armor')、id、name、icon、count、describe、data。
      */
     function getItemRows(tab) {
         const t = tab === undefined ? itemsTab : tab;
         const list = inventoryList(t);
         const counts = inventoryCounts(t);
-        const rows = [];
+        const byId = new Map();
         for (let i = 0; i < list.length; i++) {
             const data = list[i];
             if (!data) continue;
@@ -1081,7 +1173,7 @@
             if (!Number.isFinite(id) || id < 0) continue;
             const count = Math.max(0, Math.trunc(Number(counts[id]) || 0));
             if (count <= 0) continue;
-            rows.push({
+            byId.set(id, {
                 kind: t === 1 ? 'weapon' : (t === 2 ? 'armor' : 'item'),
                 id,
                 name: data.name || '',
@@ -1091,7 +1183,75 @@
                 data
             });
         }
+        const kind = inventoryKind(t);
+        const seen = new Set();
+        const rows = [];
+        const order = Array.isArray(itemOrder[kind]) ? itemOrder[kind] : [];
+        for (const oid of order) {
+            const id = Number(oid);
+            const row = byId.get(id);
+            if (!row || seen.has(id)) continue;
+            seen.add(id);
+            rows.push(row);
+        }
+        for (const [id, row] of byId) {
+            if (seen.has(id)) continue;
+            rows.push(row);
+        }
+        itemOrder[kind] = rows.map((r) => r.id);
         return rows;
+    }
+
+    function itemActions() {
+        const base = [
+            { action: 'use', label: nlist(28, '使用') },
+            { action: 'move', label: '移动' },
+            { action: 'discard', label: '丢弃' }
+        ];
+        const ui = pluginUI();
+        if (ui && typeof ui.filterItemActions === 'function') {
+            try {
+                const filtered = ui.filterItemActions(base, { mode });
+                if (Array.isArray(filtered) && filtered.length) return filtered;
+            } catch (e) {
+                console.warn('[SeRuntimeUI] 物品操作过滤失败', e && e.message);
+            }
+        }
+        return base;
+    }
+
+    /**
+     * 职业可穿戴装备列表：careers.json 的 equis 既可能是数组，也可能是单个对象
+     * （参考数据里猎人就是单对象）。undefined/null 表示未配置、不做限制；
+     * 空数组表示该职业没有任何可穿戴装备。
+     */
+    function careerEquisList(career) {
+        if (!career || career.equis === undefined || career.equis === null) return null;
+        const raw = Array.isArray(career.equis) ? career.equis : [career.equis];
+        return raw.filter((e) => e && typeof e === 'object');
+    }
+
+    function equipAllowed(role, slot, row) {
+        if (!role || !row) return false;
+        const career = findCareer(role.careerid);
+        if (!career) return true;
+        const list = careerEquisList(career);
+        if (list === null) return true;
+        const id = Number(row.id);
+        return list.some((e) => Number(e.type) === Number(slot) && Number(e.id) === id);
+    }
+
+    function playItemAudio(item) {
+        const audio = item && typeof item.audio === 'string' ? item.audio.trim() : '';
+        if (!audio) return false;
+        if (!window.SeAudio || typeof SeAudio.play !== 'function') return false;
+        try {
+            SeAudio.play(audio, 2, false);
+            return true;
+        } catch (e) {
+            console.warn('[SeRuntimeUI] 物品音效播放失败:', e && e.message);
+            return false;
+        }
     }
 
     function selectedItemRow() {
@@ -1111,12 +1271,93 @@
         return true;
     }
 
+    /** 最后一件装备被丢弃后，清掉角色身上对应的装备槽 */
+    function clearEquipIfGone(kind, id) {
+        const role = getHudRole();
+        if (!role || !Array.isArray(role.equips)) return;
+        const inv = getInventory();
+        if (kind === 'weapons') {
+            const left = Array.isArray(inv.weapons) ? Number(inv.weapons[id]) || 0 : 0;
+            if (left <= 0 && role.equips[0] && Number(role.equips[0].id) === id) role.equips[0].id = -1;
+            return;
+        }
+        if (kind === 'armors') {
+            const armor = inventoryList(2).find((a) => Number(a.id) === id) || null;
+            const slot = armor ? Number(armor.part) : -1;
+            if (!(slot >= 1 && slot <= 4)) return;
+            const left = Array.isArray(inv.armors) ? Number(inv.armors[id]) || 0 : 0;
+            if (left <= 0 && role.equips[slot] && Number(role.equips[slot].id) === id) role.equips[slot].id = -1;
+        }
+    }
+
+    /** 丢弃一个（每次减 1）；最后一件丢弃后同步卸下对应装备 */
+    function discardItemRow(row) {
+        if (!row) return false;
+        const count = Math.max(0, Math.trunc(Number(row.count) || 0));
+        if (count <= 0) return false;
+        const id = Number(row.id);
+        const kind = inventoryKindByRow(row.kind);
+        if (window.SeInterpreter && typeof SeInterpreter.addInventory === 'function') {
+            SeInterpreter.addInventory(kind, id, -1);
+        }
+        clearEquipIfGone(kind, id);
+        clampItemSelection(getLayout());
+        setNotice('丢弃了 {name}', { name: row.name || '' });
+        return true;
+    }
+
+    /** 进入移动模式：保存进入时的顺序与选中位置，X 取消时恢复 */
+    function startMoveMode() {
+        const rows = getItemRows();
+        if (rows.length < 2) {
+            setNotice('没有可移动的位置');
+            return false;
+        }
+        const kind = inventoryKind(itemsTab);
+        itemMove = {
+            kind,
+            tab: itemsTab,
+            order: itemOrder[kind].slice(),
+            index: itemsIndex
+        };
+        itemMenu = -1;
+        return true;
+    }
+
+    /** 移动模式下把当前选中项与相邻项交换位置（delta = -1/1） */
+    function moveItem(delta) {
+        if (!itemMove) return false;
+        const rows = getItemRows();
+        const order = itemOrder[itemMove.kind];
+        if (!Array.isArray(order) || order.length !== rows.length) return false;
+        const from = itemsIndex;
+        const to = from + delta;
+        if (to < 0 || to >= rows.length) return false;
+        const tmp = order[from];
+        order[from] = order[to];
+        order[to] = tmp;
+        itemsIndex = to;
+        return true;
+    }
+
+    function cancelMoveMode() {
+        if (!itemMove) return;
+        itemOrder[itemMove.kind] = itemMove.order.slice();
+        itemsIndex = itemMove.index;
+        itemsTab = itemMove.tab;
+        itemMove = null;
+    }
+
     /** 装备武器/防具：写入当前角色的 equips 对应槽位（手持 0，防具按 part 1..4） */
     function equipRow(row) {
         const role = getHudRole();
         if (!role || !row) return false;
         const slot = row.kind === 'weapon' ? 0 : Number(row.data && row.data.part);
         if (!(slot >= 0 && slot <= 4)) return false;
+        if (!equipAllowed(role, slot, row)) {
+        setNotice('该职业无法装备 {name}', { name: row.name || '' });
+            return false;
+        }
         if (!Array.isArray(role.equips)) role.equips = [];
         while (role.equips.length <= slot) role.equips.push({ id: -1, freeze: 0 });
         const cur = role.equips[slot];
@@ -1135,7 +1376,7 @@
         if (!row) return false;
         if (row.kind !== 'item') {
             const ok = equipRow(row);
-            if (ok) setNotice('已装备 ' + (row.name || ''));
+        if (ok) setNotice('已装备 {name}', { name: row.name || '' });
             return ok;
         }
         const item = row.data || {};
@@ -1157,13 +1398,15 @@
                 : false;
             if (started) {
                 consumed();
+                playItemAudio(item);
                 enterMode('game');
                 return true;
             }
-            setNotice('事件未能执行：' + eventId);
+        setNotice('事件未能执行：{id}', { id: eventId });
             return true;
         }
         consumed();
+        playItemAudio(item);
         return true;
     }
 
@@ -1185,12 +1428,42 @@
             const started = window.SeInterpreter && typeof SeInterpreter.triggerCommonEvent === 'function'
                 ? SeInterpreter.triggerCommonEvent(eventId)
                 : false;
-            if (started) { consumeOne(); return true; }
-            setNotice('事件未能执行：' + eventId);
+            if (started) { consumeOne(); playItemAudio(item); return true; }
+        setNotice('事件未能执行：{id}', { id: eventId });
             return true;
         }
         consumeOne();
+        playItemAudio(item);
         return true;
+    }
+
+    function drawItemMenu(ctx, layout) {
+        const it = layout.items;
+        const s = layout.scale || 1;
+        const acts = itemActions();
+        const w = 360 * s;
+        const rowH = 76 * s;
+        const padY = 18 * s;
+        const h = acts.length * rowH + padY * 2;
+        const x = it.list.x + (it.list.w - w) / 2;
+        const y = it.list.y + (it.list.h - h) / 2;
+        drawPanel(ctx, 'bg', x, y, w, h, 0.98);
+        for (let i = 0; i < acts.length; i++) {
+            const rowX = x + 12 * s;
+            const rowY = y + padY + i * rowH;
+            const selected = i === itemMenu;
+            if (selected) drawPanel(ctx, 'select', rowX, rowY, w - 24 * s, rowH - 4 * s);
+            drawText(ctx, acts[i].label, x + w / 2, rowY + rowH / 2, it.font,
+                selected ? (COLORS.useGreen || '#1f8f1f') : COLORS.text, 'center', 'middle');
+        }
+    }
+
+    function drawMoveHint(ctx, layout) {
+        const it = layout.items;
+        const s = layout.scale || 1;
+        drawText(ctx, '移动模式：↑↓ 调整位置  A 确认  X 取消',
+            it.list.x + it.list.w / 2, it.list.y + it.list.h - 24 * s, 32 * s,
+            COLORS.accent || '#f59b5e', 'center', 'bottom');
     }
 
     function drawQuickSlots(ctx, layout) {
@@ -1280,14 +1553,16 @@
         // 面板外右侧：持有数 / 选中武器防具的描述
         const sel = rows.length ? rows[Math.min(itemsIndex, rows.length - 1)] : null;
         if (sel) {
-            drawText(ctx, nlist(29, '持有') + sel.count, it.sideX, it.holdY, it.font,
-                COLORS.text, 'right', 'top');
+            drawText(ctx, translateText(nlist(29, '持有')) + sel.count, it.sideX, it.holdY, it.font,
+                COLORS.text, 'right', 'top', true);
             if ((itemsTab === 1 || itemsTab === 2) && sel.describe) {
                 drawText(ctx, sel.describe, it.sideX, it.descY, it.font, COLORS.text, 'right', 'top');
             }
         }
         // 只在物品页显示快捷使用槽（btnsc type=2 绑定了使用物品功能的按钮）
         if (itemsTab === 0) drawQuickSlots(ctx, layout);
+        if (itemMove) drawMoveHint(ctx, layout);
+        if (itemMenu >= 0) drawItemMenu(ctx, layout);
     }
 
     // ==================== 商店绘制 ====================
@@ -1300,8 +1575,8 @@
 
         // 顶部标题（居中） + 右上金钱（变量 0）
         drawText(ctx, nlist(3, '商店'), p.x + p.w / 2, sh.titleY, sh.font, COLORS.text, 'center', 'top');
-        drawText(ctx, String(shopMoney()) + nlist(4, '币'), sh.moneyX, sh.moneyY, sh.font,
-            COLORS.accent || '#f59b5e', 'right', 'top');
+        drawText(ctx, String(shopMoney()) + translateText(nlist(4, '币')), sh.moneyX, sh.moneyY, sh.font,
+            COLORS.accent || '#f59b5e', 'right', 'top', true);
 
         // 两面板之间的分类页签：购买列表展示全部商品（所有页签无选中态），
         // 出售时只列当前分类背包物品并高亮选中的页签。
@@ -1361,11 +1636,11 @@
                     sh.font, COLORS.text, 'left', 'top');
             }
             // 面板外右侧：单价 / 出售时的持有数
-            drawText(ctx, sel.price > 0 ? nlist(30, '单价') + sel.price : '非卖品',
-                sh.sideX, sh.priceY, sh.font, COLORS.text, 'right', 'top');
+            drawText(ctx, sel.price > 0 ? translateText(nlist(30, '单价')) + sel.price : translateText('非卖品'),
+                sh.sideX, sh.priceY, sh.font, COLORS.text, 'right', 'top', true);
             if (shopAction === 1) {
-                drawText(ctx, nlist(29, '持有') + sel.count, sh.sideX, sh.holdY, sh.font,
-                    COLORS.text, 'right', 'top');
+                drawText(ctx, translateText(nlist(29, '持有')) + sel.count, sh.sideX, sh.holdY, sh.font,
+                    COLORS.text, 'right', 'top', true);
             }
         } else {
             const emptyText = shopAction === 1 ? '没有可出售的物品' : '没有商品';
@@ -1430,13 +1705,14 @@
             const layout = getLayout();
             const scale = layout ? layout.scale : 1;
             const size = 38 * scale;
-            const tw = measure(ctx, notice.text, size);
+            const text = formatText(notice.text, notice.args);
+            const tw = measure(ctx, text, size);
             const w = Math.max(330 * scale, tw + 80 * scale);
             const h = 100 * scale;
             const x = (W - w) / 2;
             const y = H * 0.08;
             drawPanel(ctx, 'box', x, y, w, h);
-            drawText(ctx, notice.text, W / 2, y + h / 2, size, COLORS.white, 'center', 'middle');
+            drawText(ctx, text, W / 2, y + h / 2, size, COLORS.white, 'center', 'middle');
         }
         if (ui && typeof ui.drawWidgets === 'function') {
             try { ui.drawWidgets(ctx, 'over', getViewState()); } catch (e) { console.warn('[SeRuntimeUI] over 组件渲染失败', e && e.message); }
@@ -1478,7 +1754,7 @@
             enterMode('game');
         } catch (e) {
             console.error('[SeRuntimeUI] 开始新游戏失败', e);
-            setNotice('开始失败：' + (e && e.message ? e.message : String(e)));
+        setNotice('开始失败：{error}', { error: e && e.message ? e.message : String(e) });
         }
     }
 
@@ -1491,7 +1767,7 @@
             enterMode('title');
         } catch (e) {
             console.error('[SeRuntimeUI] 返回标题失败', e);
-            setNotice('返回标题失败：' + (e && e.message ? e.message : String(e)));
+        setNotice('返回标题失败：{error}', { error: e && e.message ? e.message : String(e) });
         }
     }
 
@@ -1707,6 +1983,49 @@
     function updateItems() {
         const layout = getLayout();
         const rows = layout ? clampItemSelection(layout) : getItemRows();
+        // 移动模式：上下交换位置，A 确认，X 取消并恢复进入前的顺序
+        if (itemMove) {
+            if (pressed('up')) {
+                consume('up');
+                moveItem(-1);
+            } else if (pressed('down')) {
+                consume('down');
+                moveItem(1);
+            } else if (pressed('A')) {
+                consume('A');
+                itemMove = null;
+                setNotice('已移动');
+            } else if (backPressed()) {
+                consumeBack();
+                cancelMoveMode();
+            }
+            return;
+        }
+        // 操作菜单：使用 / 移动 / 丢弃
+        if (itemMenu >= 0) {
+            const acts = itemActions();
+            if (pressed('up')) {
+                consume('up');
+                itemMenu = (itemMenu + acts.length - 1) % acts.length;
+            } else if (pressed('down')) {
+                consume('down');
+                itemMenu = (itemMenu + 1) % acts.length;
+            } else if (backPressed()) {
+                consumeBack();
+                itemMenu = -1;
+            } else if (pressed('A')) {
+                consume('A');
+                const act = acts[Math.max(0, Math.min(itemMenu, acts.length - 1))];
+                const row = selectedItemRow();
+                itemMenu = -1;
+                if (row) {
+                    if (act.action === 'use') useItemRow(row);
+                    else if (act.action === 'move') startMoveMode();
+                    else if (act.action === 'discard') discardItemRow(row);
+                }
+            }
+            return;
+        }
         // 物理方块键 / 三角键（btnsc 绑定了使用物品功能）：把当前选中物品绑到该键
         if (itemsTab === 0 && rows.length > 0) {
             for (let slot = 0; slot < 2; slot++) {
@@ -1716,7 +2035,7 @@
                 if (pressed(key)) {
                     consume(key);
                     const row = rows[Math.min(itemsIndex, rows.length - 1)];
-                    if (bindQuickSlot(slot, row)) setNotice('已绑定 ' + (row.name || '') + ' 到快捷键');
+        if (bindQuickSlot(slot, row)) setNotice('已绑定 {name} 到快捷键', { name: row.name || '' });
                     return;
                 }
             }
@@ -1725,10 +2044,12 @@
             consume('left');
             itemsTab = (itemsTab + 2) % 3;
             itemsIndex = 0;
+            itemMenu = -1;
         } else if (pressed('right')) {
             consume('right');
             itemsTab = (itemsTab + 1) % 3;
             itemsIndex = 0;
+            itemMenu = -1;
         } else if (pressed('up')) {
             consume('up');
             if (rows.length) itemsIndex = (itemsIndex + rows.length - 1) % rows.length;
@@ -1741,7 +2062,18 @@
         } else if (pressed('A')) {
             consume('A');
             const row = selectedItemRow();
-            if (row) useItemRow(row);
+            if (row) {
+                const acts = itemActions();
+                if (acts.length === 1) {
+                    // 插件把操作过滤到只剩一个时直接执行，不再要求二次确认
+                    const only = acts[0];
+                    if (only.action === 'use') useItemRow(row);
+                    else if (only.action === 'move') startMoveMode();
+                    else if (only.action === 'discard') discardItemRow(row);
+                } else {
+                    itemMenu = 0;
+                }
+            }
         }
     }
 
@@ -1861,11 +2193,14 @@
     async function init(options) {
         opts = options || {};
         system = opts.system || null;
+        if (window.SeLanguage && typeof SeLanguage.setSystem === 'function') {
+            try { SeLanguage.setSystem(system); } catch (e) { /* ignore */ }
+        }
         roleList = Array.isArray(opts.roleList) ? opts.roleList : [];
         titleImg = null;
         iconImg = null;
         gameoverImg = null;
-        notice = { text: '', frames: 0 };
+        notice = { text: '', args: null, frames: 0 };
         touchAlpha = -1;
         titleIndex = 0;
         menuIndex = 0;
@@ -1913,7 +2248,7 @@
     function reset() {
         initialized = false;
         mode = 'none';
-        notice = { text: '', frames: 0 };
+        notice = { text: '', args: null, frames: 0 };
         touchAlpha = -1;
         inputHidden = false;
         hudHidden = false;
@@ -1945,7 +2280,7 @@
         isWorldBlocked,
         getMode,
         getLayout: getLayout,
-        // 供测试 / 调试
+        // 供调试
         getTitleItems: titleItems,
         getMenuItems: buildMenuItems,
         getQuitItems: quitItems,
@@ -1953,6 +2288,13 @@
         getItemsTab: () => itemsTab,
         getItemRows,
         getItemsIndex: () => itemsIndex,
+        getItemActions: itemActions,
+        getItemOrder: () => ({
+            items: itemOrder.items.slice(),
+            weapons: itemOrder.weapons.slice(),
+            armors: itemOrder.armors.slice()
+        }),
+        getItemMenu: () => itemMenu,
         getShopTabs: shopTabs,
         getShopActions: shopActions,
         getShopRows,
@@ -1979,6 +2321,13 @@
             useItemRow,
             quickUseFromSlot,
             bindQuickSlot,
+            equipRow,
+            equipAllowed,
+            discardItemRow,
+            startMoveMode,
+            moveItem,
+            cancelMoveMode,
+            playItemAudio,
             applyItemEffects,
             getActorState,
             setActorState

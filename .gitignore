@@ -1,51 +1,17 @@
-# ---- 本仓库不跟踪的内容 ----
-
-# 反编译得到的第三方引擎源码：仅本地参考，不上传
-tools/reference/se_src/
-
-# 独立的测试仓库（内含自己的 .git）
-tools/gh-test/
-
-# wiki 抓取临时产物
-tools/tmp-wiki4/
-
-# 日志与临时产物
+# ---- 本地临时产物 ----
 *.log
-tools/android/logs/
 *.tmp
 *.bak
 
-# 截图与媒体产物：仓库只放项目手册与项目代码
-docs/assets/
-*.png
-*.jpg
-*.jpeg
-*.gif
-*.webp
-*.bmp
-*.mp4
-*.webm
-*.mp3
-*.ogg
-*.wav
-
-# 临时抓取/分析产物
-.shots/
-.tmp-wiki*/
-
-# Python 缓存
+# Python / Node 依赖与构建产物
 __pycache__/
 *.pyc
-
-# 依赖与构建产物（一旦引入即可忽略）
 node_modules/
 dist/
 build/
 
-# 本地 AI 工具产物
+# 本地工具与编辑器杂项
 .dsh/
-
-# 系统与编辑器杂项
 .DS_Store
 Thumbs.db
 desktop.ini

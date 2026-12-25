@@ -31,6 +31,9 @@
         dbIndex: -1,
         refs: {},
         dirHandle: null,
+        workspace: null,
+        workspaceHandle: null,
+        projectEntry: null,
         /* 地图编辑 */
         layer: 0,          // 0 | 1 | 2 | 'events'
         tool: 'pan',       // pan | brush | erase | rect | fill
@@ -106,6 +109,89 @@
         }
     }
 
+    /* ================= 多语言插件适配 ================= */
+
+    function langButton(getText) {
+        if (!window.SeLanguageEditor || typeof SeLanguageEditor.makeButton !== 'function') return null;
+        try {
+            return SeLanguageEditor.makeButton({ getText: getText });
+        } catch (e) {
+            console.warn('[mobile] 多语言按钮创建失败', e);
+            return null;
+        }
+    }
+
+    function appendLangButton(row, getText) {
+        const btn = langButton(getText);
+        if (!btn) return row;
+        btn.classList.add('ml-mobile-btn');
+        const ctl = row.querySelector ? row.querySelector('.control') : null;
+        if (ctl) ctl.appendChild(btn);
+        else row.appendChild(btn);
+        return row;
+    }
+
+    function isTranslatableDbField(f) {
+        return !!f && (f.type === 'text' || f.type === 'textarea') &&
+            (f.k === 'GameName' || f.k === 'name' || f.k === 'descript' || f.k === 'describe');
+    }
+
+    function systemDbEntry() {
+        if (state.dbs.system) return state.dbs.system;
+        if (!state.system || !window.DBModel) return null;
+        const def = (DBModel.LIST || []).find(function (d) { return d.key === 'system'; });
+        if (!def) return null;
+        const rawText = JSON.stringify(state.system, null, 2);
+        let style = 'json';
+        try {
+            if (window.SeSerialize && typeof SeSerialize.detect === 'function') style = SeSerialize.detect(rawText);
+        } catch (e) { /* ignore */ }
+        state.dbs.system = {
+            def: def, path: def.path, raw: state.system, rawText: rawText, style: style
+        };
+        return state.dbs.system;
+    }
+
+    function installLanguageProjectAdapter() {
+        if (!window.SePlugin || typeof SePlugin.setProjectAdapter !== 'function') return;
+        SePlugin.setProjectAdapter({
+            getDbRaw: function (key) {
+                if (key === 'system') {
+                    const entry = systemDbEntry();
+                    return entry ? entry.raw : null;
+                }
+                const entry = state.dbs[key];
+                return entry ? entry.raw : null;
+            },
+            touchDb: function (key) {
+                if (key !== 'system') {
+                    if (!state.dbs[key]) return false;
+                    markDirty();
+                    return true;
+                }
+                const entry = systemDbEntry();
+                if (!entry) return false;
+                /* 事件变量选择、试玩读取的 system 与插件编辑的保持同一份对象 */
+                state.system = entry.raw;
+                try {
+                    const r = Save.buildDbJson(entry);
+                    if (r && typeof r.text === 'string' && window.SeLoader && typeof SeLoader.putText === 'function') {
+                        SeLoader.putText(entry.path, r.text, 'application/json');
+                    }
+                } catch (e) {
+                    console.warn('[mobile] 多语言设置同步失败', e);
+                }
+                markDirty();
+                return true;
+            },
+            getProjectKey: function () {
+                if (state.projectEntry) return String(state.projectEntry.path || state.projectEntry.name || 'mobile');
+                if (state.workspace) return String(state.workspace.name || 'mobile');
+                return 'mobile';
+            }
+        });
+    }
+
     function setHint(text) {
         const node = $('mapHint');
         if (node) node.textContent = text;
@@ -113,44 +199,89 @@
 
     /* ================= 工程 / 地图 ================= */
 
+    function workspaceReady() {
+        return !!(window.SeWorkspace && typeof window.SeWorkspace.scan === 'function');
+    }
+
+    /** 把当前 SeLoader.fileMap（当前项目根）读进编辑器；工作区/传统选目录都走这里 */
+    async function loadProjectFromLoader() {
+        if (window.SeLanguageEditor && typeof SeLanguageEditor.closeAll === 'function') {
+            try { SeLanguageEditor.closeAll(); } catch (e) { /* ignore */ }
+        }
+        if (!SeLoader.exists('data/system.json')) {
+            const sample = SeLoader.listFiles('').slice(0, 4).join('、');
+            throw new Error('找不到 data/system.json，请选择工作区或游戏根目录' + (sample ? '（' + sample + '…）' : ''));
+        }
+        const sysText = await SeLoader.loadText('data/system.json');
+        const sys = JSON.parse(sysText);
+        const infoText = await SeLoader.loadText('data/mapinfos.json');
+        const infos = JSON.parse(infoText);
+        const tsText = await SeLoader.loadText('data/tilesets.json');
+        const tsRaw = JSON.parse(tsText);
+
+        state.system = sys;
+        state.mapinfos = infos.MapList || [];
+        state.mapinfosRaw = infos;
+        state.mapinfosText = infoText;
+        state.tilesets = tsRaw.tilesetList || [];
+        state.tsCache.clear();
+        state.dbs = {};
+        state.dbLoaded = false;
+        state.current = null;
+        state.selEventId = null;
+        state.selPage = 0;
+        state.selCmd = -1;
+        state.undo.length = 0;
+        state.redo.length = 0;
+        state.newMaps.length = 0;
+        clearDirty();
+
+        fillMapSelect();
+        const startId = sys.StartMapID;
+        const first = state.mapinfos.find((m) => m.MapID === startId) || state.mapinfos[0];
+        if (first) await loadMap(first.MapID, true);
+        updateSaveUi();
+    }
+
     async function openProject() {
         const btn = $('btnOpen');
         if (!btn || btn.disabled) return;
         btn.disabled = true;
         btn.textContent = '选择中…';
         try {
+            if (workspaceReady()) {
+                let info;
+                try {
+                    if (window.SeWorkspace.supported && SeWorkspace.supported()) {
+                        const handle = await SeWorkspace.pick();
+                        info = await SeWorkspace.scan(handle);
+                    } else {
+                        const picked = await SeWorkspace.pickMap();
+                        info = await SeWorkspace.scanMap(picked.map, picked.name);
+                    }
+                } catch (e) {
+                    toast('已取消选择');
+                    return;
+                }
+                state.workspace = info;
+                state.workspaceHandle = info.handle || null;
+                await syncWorkspacePlugins(info);
+                renderWorkspaceScreen();
+                UI.showScreen('screenWorkspace');
+                return;
+            }
+            // 没有工作区脚本时的兼容路径（如裁剪页面）：直接选工程文件夹
             try {
                 await SeLoader.pickFolder();
             } catch (e) {
                 toast('已取消选择');
                 return;
             }
-            if (!SeLoader.exists('data/system.json')) {
-                const sample = SeLoader.listFiles('').slice(0, 4).join('、');
-                toast('找不到 data/system.json，请选择游戏根目录' + (sample ? '（' + sample + '…）' : ''), true);
-                return;
-            }
-            const sysText = await SeLoader.loadText('data/system.json');
-            const sys = JSON.parse(sysText);
-            const infoText = await SeLoader.loadText('data/mapinfos.json');
-            const infos = JSON.parse(infoText);
-            const tsText = await SeLoader.loadText('data/tilesets.json');
-            const tsRaw = JSON.parse(tsText);
-
-            state.system = sys;
-            state.mapinfos = infos.MapList || [];
-            state.mapinfosRaw = infos;
-            state.mapinfosText = infoText;
-            state.tilesets = tsRaw.tilesetList || [];
-            state.tsCache.clear();
-            state.dbs = {};
-            state.dbLoaded = false;
-
-            fillMapSelect();
-            const startId = sys.StartMapID;
-            const first = state.mapinfos.find((m) => m.MapID === startId) || state.mapinfos[0];
-            if (first) await loadMap(first.MapID, true);
-            updateSaveUi();
+            state.workspace = null;
+            state.workspaceHandle = null;
+            state.projectEntry = null;
+            state.dirHandle = null;
+            await loadProjectFromLoader();
             toast('工程已打开：' + (state.mapinfos.length) + ' 张地图');
         } catch (e) {
             console.error(e);
@@ -158,6 +289,252 @@
         } finally {
             btn.disabled = false;
             btn.textContent = '打开工程';
+        }
+    }
+
+    function workspaceEditable(ws) {
+        return !!(ws && ws.source === 'fsa' && ws.handle && window.SeWorkspace && SeWorkspace.supported && SeWorkspace.supported());
+    }
+
+    async function syncWorkspacePlugins(info) {
+        if (!window.SePluginManager || !info) return null;
+        try {
+            return await SePluginManager.configure(info, { target: 'mobile' });
+        } catch (e) {
+            console.warn('[plugin] 读取工作区插件失败', e);
+            toast('插件加载失败：' + (e && e.message ? e.message : e), true);
+            return null;
+        }
+    }
+
+    async function saveWorkspacePluginConfig(rec, key, value) {
+        try {
+            const res = await SePluginManager.setConfig(rec.key, { [key]: value });
+            if (!res || !res.ok) {
+                toast('保存插件配置失败：' + ((res && res.error) || '未知错误'), true);
+                return false;
+            }
+            return true;
+        } catch (e) {
+            toast('保存插件配置失败：' + (e && e.message ? e.message : e), true);
+            return false;
+        }
+    }
+
+    function renderWorkspacePluginRow(p, managed) {
+        const row = el('div', { class: 'ws-plugin' + (p.valid ? '' : ' bad') + (managed && p.enabled === false ? ' off' : '') });
+        const head = el('label', { class: 'ws-plugin-head' }, []);
+        const cb = el('input', { type: 'checkbox' });
+        cb.checked = managed ? (p.enabled !== false && p.status !== 'disabled') : !!p.valid;
+        if (!managed || !p.valid || p.status === 'builtin') cb.disabled = true;
+        if (managed) {
+            cb.addEventListener('change', async () => {
+                const res = await SePluginManager.setEnabled(p.key, cb.checked);
+                if (!res || !res.ok) {
+                    toast('插件「' + (p.name || p.id) + '」' + ((res && res.error) || '操作失败'), true);
+                    cb.checked = !cb.checked;
+                }
+                renderWorkspaceScreen();
+            });
+        }
+        const stateText = managed
+            ? (p.status === 'loaded' ? '已启用'
+                : p.status === 'disabled' ? '已停用'
+                : p.status === 'error' ? '加载失败'
+                : p.status === 'builtin' ? '内置'
+                : p.valid ? '' : '无效')
+            : (p.valid ? '' : '无效');
+        head.appendChild(cb);
+        head.appendChild(el('span', { class: 'li-main' }, [
+            el('span', { class: 'li-name', text: p.name || p.id || p.folder || '未命名插件' }),
+            el('span', {
+                class: 'li-sub',
+                text: (p.valid ? ((p.type || '插件') + (p.version ? ' v' + p.version : '')) : '清单无效')
+                    + (p.path ? ' · ' + p.path : '')
+                    + (stateText ? ' · ' + stateText : '')
+            })
+        ]));
+        row.appendChild(head);
+        if (p.description) row.appendChild(el('div', { class: 'ws-plugin-desc', text: p.description }));
+        if (!p.valid && p.error) row.appendChild(el('div', { class: 'ws-plugin-err', text: p.error }));
+        if (managed && p.status === 'error' && p.error) row.appendChild(el('div', { class: 'ws-plugin-err', text: p.error }));
+        if (managed && p.schema && p.schema.length) {
+            const cfg = el('div', { class: 'ws-plugin-config' }, []);
+            for (const f of p.schema) {
+                const cur = p.config && Object.prototype.hasOwnProperty.call(p.config, f.key) ? p.config[f.key] : f.default;
+                const commit = (v) => saveWorkspacePluginConfig(p, f.key, v);
+                let control;
+                if (f.type === 'boolean') control = UI.check(!!cur, commit);
+                else if (f.type === 'select') {
+                    const opts = (f.options || []).map((o) => [o.value, o.label != null ? o.label : o.value]);
+                    control = UI.select(opts, cur, commit);
+                } else if (f.type === 'number') {
+                    control = UI.num(cur, commit, { min: f.min, max: f.max });
+                } else if (f.type === 'textarea') {
+                    control = UI.area(cur, commit);
+                } else {
+                    control = UI.text(cur, commit);
+                }
+                cfg.appendChild(UI.field(f.label || f.key, control));
+                if (f.description) cfg.appendChild(el('div', { class: 'ws-plugin-field-desc', text: f.description }));
+            }
+            row.appendChild(cfg);
+        }
+        return row;
+    }
+
+    function renderWorkspaceScreen() {
+        const ws = state.workspace;
+        if (!ws) return;
+        const recs = (window.SePluginManager && typeof SePluginManager.getPlugins === 'function')
+            ? SePluginManager.getPlugins() : [];
+        const managedPlugins = recs.length > 0;
+        const info = $('wsInfo');
+        if (info) {
+            const bits = [ws.name || '工作区', ws.source === 'fsa' ? '可写' : '只读'];
+            bits.push(((ws.projects || []).length) + ' 个项目');
+            bits.push(((managedPlugins ? recs.length : (ws.plugins || []).length)) + ' 个插件');
+            info.textContent = bits.join(' · ');
+        }
+        const box = $('wsProjects');
+        if (box) {
+            clear(box);
+            const list = ws.projects || [];
+            if (!list.length) {
+                box.appendChild(el('div', { class: 'ws-empty', text: '工作区里还没有项目，点右上「新建项目」创建一个。' }));
+            }
+            for (const p of list) {
+                const bits = [p.path || '.', (p.mapCount || 0) + ' 张地图'];
+                if (p.gameName && p.gameName !== p.name) bits.push(p.gameName);
+                const row = el('button', { class: 'list-item menu-item', type: 'button' }, [
+                    el('span', { class: 'li-main' }, [
+                        el('span', { class: 'li-name', text: p.name }),
+                        el('span', { class: 'li-sub', text: bits.join(' · ') })
+                    ]),
+                    el('span', { class: 'li-arrow', text: '›' })
+                ]);
+                row.addEventListener('click', () => openWorkspaceProject(p));
+                box.appendChild(row);
+            }
+        }
+        const pbox = $('wsPlugins');
+        if (pbox) {
+            clear(pbox);
+            const list = managedPlugins ? recs : (ws.plugins || []);
+            const warnings = ws.warnings || [];
+            if (!list.length && !warnings.length) {
+                pbox.appendChild(el('div', { class: 'ws-empty', text: '还没有插件（放在 plugins/<插件名>/manifest.json）' }));
+            }
+            for (const p of list) {
+                pbox.appendChild(renderWorkspacePluginRow(p, managedPlugins));
+            }
+            for (const w of warnings) {
+                pbox.appendChild(el('div', { class: 'ws-empty', text: w }));
+            }
+        }
+        const editable = workspaceEditable(ws);
+        const btnNew = $('btnWsNew');
+        if (btnNew) {
+            btnNew.disabled = !editable;
+            btnNew.title = editable ? '在工作区里新建项目' : '只读工作区不能新建项目（请用 Chrome / Edge 打开可写工作区）';
+        }
+        const hint = $('wsHint');
+        if (hint) {
+            hint.textContent = editable
+                ? '工作区目录约定：projects/<项目名>/ 放项目，plugins/<插件名>/manifest.json 放插件；点上面的项目打开。'
+                : '当前以只读方式打开工作区（浏览器不支持目录写入），可以打开已有项目，不能新建项目。';
+        }
+    }
+
+    async function openWorkspaceProject(project, opts) {
+        if (!project) return;
+        const force = !!(opts && opts.force);
+        if (!force && state.dirty && !confirm('当前地图有未保存的修改，切换项目会丢失。继续？')) return;
+        try {
+            const map = await SeWorkspace.projectFileMap(project);
+            SeLoader.adoptFileMap(map);
+            state.projectEntry = project;
+            state.dirHandle = project.source === 'fsa' && project.handle ? project.handle : null;
+            await loadProjectFromLoader();
+            UI.resetScreens();
+            toast('已打开项目：' + (project.gameName || project.name) + '（' + (state.mapinfos.length) + ' 张地图）');
+        } catch (e) {
+            console.error(e);
+            toast('打开项目失败：' + e.message, true);
+        }
+    }
+
+    async function refreshWorkspace() {
+        const ws = state.workspace;
+        if (!ws || !workspaceReady()) return;
+        const btn = $('btnWsRefresh');
+        if (btn) btn.disabled = true;
+        try {
+            let info;
+            if (ws.source === 'fsa' && ws.handle) info = await SeWorkspace.scan(ws.handle);
+            else if (ws.workspaceMap) info = await SeWorkspace.scanMap(ws.workspaceMap, ws.name);
+            else return;
+            state.workspace = info;
+            state.workspaceHandle = info.handle || null;
+            await syncWorkspacePlugins(info);
+            renderWorkspaceScreen();
+        } catch (e) {
+            console.error(e);
+            toast('刷新工作区失败：' + e.message, true);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    function openNewProjectScreen() {
+        if (!workspaceEditable(state.workspace)) {
+            toast('只读工作区不能新建项目，请用 Chrome / Edge 打开可写工作区', true);
+            return;
+        }
+        const inp = $('newProjectName');
+        if (inp) inp.value = '';
+        const info = $('newProjectInfo');
+        if (info) {
+            const t = (window.SeWorkspace && SeWorkspace.templateInfo) ? SeWorkspace.templateInfo() : null;
+            info.textContent = t
+                ? ('将写入内置模板「' + (t.name || '空白示例项目') + '」：' + (t.fileCount || 0) + ' 个文件（data/ + image/），含 16×12 示例地图和一个会说话的 NPC。' + (t.description ? ' ' + t.description : ''))
+                : '将写入内置示例模板。';
+        }
+        UI.showScreen('screenNewProject');
+        if (inp) { try { inp.focus(); } catch (e) { /* ignore */ } }
+    }
+
+    async function createNewProject() {
+        const ws = state.workspace;
+        if (!workspaceEditable(ws)) {
+            toast('当前工作区不可写，不能新建项目', true);
+            return;
+        }
+        const inp = $('newProjectName');
+        const v = SeWorkspace.validateName(inp ? inp.value : '');
+        if (!v.ok) {
+            toast(v.error, true);
+            if (inp) inp.focus();
+            return;
+        }
+        const btn = $('btnNewProjectCreate');
+        if (btn && btn.disabled) return;
+        if (btn) { btn.disabled = true; btn.textContent = '创建中…'; }
+        try {
+            const entry = await SeWorkspace.createProject(ws.handle, v.name);
+            try {
+                const info = await SeWorkspace.scan(ws.handle);
+                state.workspace = info;
+                state.workspaceHandle = info.handle || ws.handle;
+                await syncWorkspacePlugins(info);
+            } catch (e) { /* 扫描失败不影响打开刚创建的项目 */ }
+            await openWorkspaceProject(entry, { force: true });
+            toast('已创建项目「' + v.name + '」并打开');
+        } catch (e) {
+            console.error(e);
+            toast('创建失败：' + e.message, true);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '创建'; }
         }
     }
 
@@ -646,6 +1023,18 @@
         };
         const cur = getVal();
         if (f.kind === 'bool') return UI.field(f.label || ('参数 ' + f.p), UI.check(!!cur, (v) => setVal(v ? 1 : 0)));
+        if (f.kind === 'event') {
+            const opts = [[-1, '本事件'], [0, '主角']];
+            ((state.current && state.current.events) || []).forEach((ev) => {
+                if (!ev || ev.id === 0 || ev.id === -1) return;
+                opts.push([ev.id, ev.name || ('事件 ' + ev.id)]);
+            });
+            const val = cur == null ? 0 : Number(cur);
+            if (!opts.some((o) => Number(o[0]) === val)) {
+                opts.push([val, val === -1 ? '本事件' : (val === 0 ? '主角' : '事件 ' + val)]);
+            }
+            return UI.field(f.label || '对象', UI.select(opts, val, (v) => setVal(Number(v))));
+        }
         if (f.kind === 'select') {
             const opts = (f.options || []).map((o) => (Array.isArray(o) ? o : [o, String(o)]));
             return UI.field(f.label || ('参数 ' + f.p), UI.select(opts, cur ?? 0, (v) => setVal(Number(v))));
@@ -656,13 +1045,48 @@
             return UI.field(f.label || ('变量'), UI.select(opts, cur ?? -1, (v) => setVal(Number(v))));
         }
         if (f.kind === 'textarea' || f.kind === 'list') {
-            const textValue = Array.isArray(cur) ? cur.join('\n') : (cur == null ? '' : String(cur));
-            return UI.field(f.label || ('参数 ' + f.p), UI.area(textValue, (v) => {
-                setVal(f.kind === 'list' ? v.split('\n').filter((s) => s !== '') : v);
-            }), { col: true });
+            const isList = f.kind === 'list';
+            let lines = isList
+                ? (Array.isArray(cur) ? cur.slice() : (cur == null ? [] : String(cur).split('\n').filter((s) => s !== '')))
+                : [];
+            const textValue = isList ? lines.join('\n') : (cur == null ? '' : String(cur));
+            const area = UI.area(textValue, (v) => {
+                if (isList) {
+                    lines = v.split('\n').filter((s) => s !== '');
+                    setVal(lines.slice());
+                } else {
+                    setVal(v);
+                }
+            });
+            const row = UI.field(f.label || ('参数 ' + f.p), area, { col: true });
+            if (!isList) return appendLangButton(row, () => area.value);
+            const listBox = el('div', { class: 'ml-mobile-options' });
+            const refreshListButtons = () => {
+                clear(listBox);
+                lines.forEach((line, idx) => {
+                    if (String(line).trim() === '') return;
+                    const btn = langButton(() => String(lines[idx] == null ? '' : lines[idx]));
+                    if (!btn) return;
+                    btn.classList.add('ml-mobile-btn');
+                    listBox.appendChild(el('div', { class: 'ml-mobile-option' }, [
+                        el('span', { class: 'ml-mobile-option-text', text: (idx + 1) + '. ' + line }),
+                        btn
+                    ]));
+                });
+            };
+            area.addEventListener('input', () => {
+                lines = area.value.split('\n').filter((s) => s !== '');
+                refreshListButtons();
+            });
+            refreshListButtons();
+            const ctl = row.querySelector ? row.querySelector('.control') : null;
+            if (ctl) ctl.appendChild(listBox);
+            else row.appendChild(listBox);
+            return row;
         }
         if (f.kind === 'num') return UI.field(f.label || ('参数 ' + f.p), UI.num(cur ?? 0, (v) => setVal(v), { min: f.min, max: f.max }));
-        return UI.field(f.label || ('参数 ' + f.p), UI.text(cur, (v) => setVal(v)));
+        const inp = UI.text(cur, (v) => setVal(v));
+        return appendLangButton(UI.field(f.label || ('参数 ' + f.p), inp), () => inp.value);
     }
 
     /** 对话 / 图片：手机端专用简版表单 */
@@ -697,23 +1121,22 @@
                 opts.unshift([0, '主角']);
                 fields.splice(1, 0, UI.field('说话对象', UI.select(opts, p.targetID ?? 0, (v) => { p.targetID = Number(v); markDirty(); })));
             }
-            fields.push(UI.field('内容', contentArea, { col: true }));
+            fields.push(appendLangButton(UI.field('内容', contentArea, { col: true }), () => contentArea.value));
             body = UI.group('对话', true, fields);
             box.appendChild(body);
             return box;
         }
-        if (cmd.type === 'PhotoModel' || cmd.type === 'PictureModel') {
+        if (cmd.type === 'PhotoModel') {
             const p = ensureParm(cmd, 13);
-            const isPhoto = cmd.type === 'PhotoModel';
-            const modeOpts = isPhoto ? [[0, '显示'], [1, '动画'], [2, '隐藏']] : [[3, '色调'], [4, '模式4'], [6, '模式6']];
+            const modeOpts = [[0, '显示'], [1, '动画'], [2, '隐藏']];
             const op = p[0] ?? 0;
             const fields = [
                 UI.field('模式', UI.select(modeOpts, op, (v) => { p[0] = Number(v); markDirty(); renderCmdForm(); })),
                 UI.field('编号', UI.num(p[1] ?? 0, (v) => { p[1] = v; markDirty(); }, { min: 0 }))
             ];
-            if (isPhoto && op === 2) {
+            if (op === 2) {
                 // 隐藏只要编号
-            } else if (isPhoto) {
+            } else {
                 if (op === 0) {
                     fields.push(UI.field('图片文件', UI.text(cmd.path || '', (v) => { cmd.path = v; markDirty(); }, 'image/picture 下的文件名')));
                 } else {
@@ -726,16 +1149,172 @@
                 fields.push(UI.field('缩放 X', UI.num(p[4] ?? 100, (v) => { p[4] = v; markDirty(); }, { min: 1 })));
                 fields.push(UI.field('缩放 Y', UI.num(p[5] ?? 100, (v) => { p[5] = v; markDirty(); }, { min: 1 })));
                 fields.push(UI.field('转动 (°)', UI.num(p[8] ?? 0, (v) => { p[8] = v; markDirty(); }, { min: 0, max: 359 })));
-            } else {
-                // 色调：RGB / 灰度 / 时长
+            }
+            const box = el('div', {});
+            box.appendChild(UI.group('图片', true, fields));
+            return box;
+        }
+        if (cmd.type === 'PictureModel') {
+            const p = ensureParm(cmd, 6);
+            const op = Number(p[0]) || 0;
+            const eventOptions = () => {
+                const opts = [[-1, '本事件'], [0, '主角']];
+                const evs = (state.current && state.current.events) || [];
+                for (const e of evs) opts.push([e.id, '#' + e.id + ' ' + e.name]);
+                return opts;
+            };
+            const eventSel = (cur, onChange) => {
+                const val = cur == null ? 0 : Number(cur);
+                const opts = eventOptions();
+                if (!opts.some(([id]) => Number(id) === val)) {
+                    opts.push([val, val === -1 ? '本事件' : (val === 0 ? '主角' : '事件 ' + val + '（未找到）')]);
+                }
+                return UI.select(opts, val, (v) => onChange(Number(v)));
+            };
+            const fields = [
+                UI.field('模式', UI.select([[0, '跟随'], [1, '特写'], [2, '切换'], [3, '色调'], [4, '闪烁'], [5, '震动'], [6, '（模式 6）']], op, (v) => {
+                    const n = Number(v) || 0;
+                    p[0] = n;
+                    if (n === 1 && !(p[5] >= 0)) p[5] = 10;
+                    if (n === 4 && !(p[4] >= 1)) p[4] = 100;
+                    if (n === 5) {
+                        if (!(p[2] >= 1 && p[2] <= 9)) p[2] = 5;
+                        if (!(p[3] >= 1 && p[3] <= 9)) p[3] = 4;
+                        if (!(p[4] >= 0 && p[4] <= 3)) p[4] = 2;
+                        if (!(p[5] > 0)) p[5] = 27;
+                        p[1] = 0;
+                    }
+                    markDirty();
+                    renderCmdForm();
+                }))
+            ];
+            let title = '画面';
+            let note = '';
+            if (op === 0) {
+                title = '画面跟随';
+                fields.push(UI.field('目标', eventSel(p[1] ?? 0, (v) => { p[1] = v; markDirty(); })));
+                fields.push(UI.field('时间(帧)', UI.num(p[2] ?? 0, (v) => { p[2] = v; markDirty(); }, { min: 0 })));
+            } else if (op === 1) {
+                title = '画面特写';
+                fields.push(UI.field('级别', UI.select([[0, '近'], [1, '中'], [2, '远']], Math.max(0, Math.min(2, Number(p[1]) || 0)), (v) => { p[1] = Number(v); markDirty(); })));
+                fields.push(UI.field('等待结束', UI.check(!!p[4], (v) => { p[4] = v ? 1 : 0; markDirty(); })));
+                fields.push(UI.field('时长(帧)', UI.num(p[5] ?? 0, (v) => { p[5] = v; markDirty(); }, { min: 0 })));
+                note = '级别 0 近 / 1 中 / 2 远。原版倍数尚未实机确认，引擎暂按 2× / 1.5× / 1× 处理。';
+            } else if (op === 2) {
+                title = '画面切换';
+                fields.push(UI.field('目标', eventSel(p[1] ?? 0, (v) => { p[1] = v; markDirty(); })));
+                fields.push(UI.field('X', UI.num(p[2] ?? 0, (v) => { p[2] = v; markDirty(); }, { min: 0 })));
+                fields.push(UI.field('Y', UI.num(p[3] ?? 0, (v) => { p[3] = v; markDirty(); }, { min: 0 })));
+                fields.push(UI.field('时间(帧)', UI.num(p[4] ?? 0, (v) => { p[4] = v; markDirty(); }, { min: 0 })));
+                fields.push(UI.field('等待结束', UI.check(!!p[5], (v) => { p[5] = v ? 1 : 0; markDirty(); })));
+            } else if (op === 3) {
+                title = '画面色调';
                 fields.push(UI.field('R', UI.num(p[1] ?? 0, (v) => { p[1] = v; markDirty(); }, { min: -100, max: 100 })));
                 fields.push(UI.field('G', UI.num(p[2] ?? 0, (v) => { p[2] = v; markDirty(); }, { min: -100, max: 100 })));
                 fields.push(UI.field('B', UI.num(p[3] ?? 0, (v) => { p[3] = v; markDirty(); }, { min: -100, max: 100 })));
-                fields.push(UI.field('灰度 %', UI.num(p[4] ?? 0, (v) => { p[4] = v; markDirty(); }, { min: 0, max: 100 })));
-                fields.push(UI.field('时长（帧）', UI.num(p[5] ?? 10, (v) => { p[5] = v; markDirty(); }, { min: 0 })));
+                fields.push(UI.field('灰度', UI.num(p[4] ?? 0, (v) => { p[4] = v; markDirty(); }, { min: 0, max: 100 })));
+                fields.push(UI.field('时长(帧)', UI.num(p[5] ?? 0, (v) => { p[5] = v; markDirty(); }, { min: 0 })));
+                note = 'RGB 取 -100~100（0 不变，负值压暗通道，正值提亮）；灰度 0~100（0 原色，100 全灰）。';
+            } else if (op === 4) {
+                title = '画面闪烁';
+                fields.push(UI.field('R', UI.num(p[1] ?? 0, (v) => { p[1] = v; markDirty(); }, { min: -100, max: 100 })));
+                fields.push(UI.field('G', UI.num(p[2] ?? 0, (v) => { p[2] = v; markDirty(); }, { min: -100, max: 100 })));
+                fields.push(UI.field('B', UI.num(p[3] ?? 0, (v) => { p[3] = v; markDirty(); }, { min: -100, max: 100 })));
+                fields.push(UI.field('强度', UI.num(p[4] ?? 0, (v) => { p[4] = v; markDirty(); }, { min: 1, max: 100 })));
+                fields.push(UI.field('时长(帧)', UI.num(p[5] ?? 0, (v) => { p[5] = v; markDirty(); }, { min: 0 })));
+                note = 'RGB 取 -100~100；强度 1~100，越弱衰减越快；时长为帧数。衰减曲线暂按口述实现，待实机确认。';
+            } else if (op === 5) {
+                title = '画面震动';
+                const smooth = Math.max(0, Math.min(3, Number(p[4]) || 0));
+                fields.push(UI.field('速度', UI.num(p[2] ?? 5, (v) => { p[2] = v; markDirty(); }, { min: 1, max: 9 })));
+                fields.push(UI.field('强度', UI.num(p[3] ?? 4, (v) => { p[3] = v; markDirty(); }, { min: 1, max: 9 })));
+                fields.push(UI.field('平滑', UI.select([[0, '0 三角波'], [1, '1'], [2, '2'], [3, '3 圆波']], smooth, (v) => { p[4] = Number(v); markDirty(); })));
+                fields.push(UI.field('时间(帧)', UI.num(p[5] ?? 27, (v) => { p[5] = v; markDirty(); }, { min: 0 })));
+                note = '仅世界层横向震动，UI 层不动。速度 1~9（每秒往复次数）；强度 1~9（每级 2 像素振幅）；平滑 0 偏三角波、3 偏圆波；时间为持续帧数。';
+            } else {
+                title = '模式 ' + op + '：参数原样';
+                fields.push(UI.field('参数 1', UI.num(p[1] ?? 0, (v) => { p[1] = v; markDirty(); })));
+                fields.push(UI.field('参数 2', UI.num(p[2] ?? 0, (v) => { p[2] = v; markDirty(); })));
+                fields.push(UI.field('参数 3', UI.num(p[3] ?? 0, (v) => { p[3] = v; markDirty(); })));
+                fields.push(UI.field('参数 4', UI.num(p[4] ?? 0, (v) => { p[4] = v; markDirty(); })));
+                fields.push(UI.field('参数 5', UI.num(p[5] ?? 0, (v) => { p[5] = v; markDirty(); })));
+                note = '这个模式（非 3）的语义还没确认，先按原参数显示；实测里模式 4 用到全部 5 个槽，模式 6 只用参数 1 和参数 3。';
             }
             const box = el('div', {});
-            box.appendChild(UI.group(isPhoto ? '图片' : '色调', true, fields));
+            box.appendChild(UI.group(title, true, fields));
+            if (note) box.appendChild(el('div', { class: 'page-note', text: note }));
+            return box;
+        }
+        if (cmd.type === 'ShopModel') {
+            if (!Array.isArray(cmd.stuffs)) cmd.stuffs = [];
+            cmd.sele = Number.isFinite(Number(cmd.sele)) ? Number(cmd.sele) : 0;
+            const box = el('div', {});
+            box.appendChild(UI.group('商店', true, [
+                UI.field('模式', UI.select([[0, '买卖'], [1, '只买'], [2, '只卖']], cmd.sele, (v) => { cmd.sele = Number(v); markDirty(); renderCmdForm(); }))
+            ]));
+            box.appendChild(el('div', { class: 'page-note', text: '价格：-1 使用原价（prince），0 非卖品，其它数值为自定义单价。' }));
+            const kindNames = ['物品', '武器', '防具'];
+            const kindKeys = ['item', 'weapon', 'armor'];
+            const paraOf = (entry) => {
+                if (!entry || typeof entry !== 'object') return [0, 0, -1];
+                if (!Array.isArray(entry.para)) {
+                    entry.para = [Number(entry.type) || 0, Number(entry.id) || 0,
+                        entry.price == null ? -1 : Number(entry.price)];
+                }
+                while (entry.para.length < 3) entry.para.push(0);
+                entry.para[0] = Number(entry.para[0]) || 0;
+                entry.para[1] = Number(entry.para[1]) || 0;
+                entry.para[2] = entry.para[2] == null ? -1 : Number(entry.para[2]);
+                return entry.para;
+            };
+            for (let i = 0; i < cmd.stuffs.length; i++) {
+                const entry = cmd.stuffs[i] || (cmd.stuffs[i] = {});
+                const para = paraOf(entry);
+                const kindName = () => kindNames[para[0]] || '物品';
+                const dbEntry = () => (state.dbLoaded ? state.dbs[kindKeys[para[0]]] : null);
+                const dbList = () => (dbEntry() ? dbItems(dbEntry()) : []);
+                const objField = () => {
+                    const arr = dbList();
+                    if (arr.length) {
+                        const opts = arr.map((it, idx) => [idx, '#' + idx + ' ' + ((it && it.name) || (kindName() + ' ' + idx))]);
+                        if (!opts.some(([id]) => Number(id) === Number(para[1]))) {
+                            opts.push([para[1], '#' + para[1] + ' ' + kindName() + '（未找到）']);
+                        }
+                        return UI.select(opts, para[1], (v) => { para[1] = Number(v) || 0; markDirty(); });
+                    }
+                    return UI.num(para[1], (v) => { para[1] = v; markDirty(); }, { min: 0 });
+                };
+                const group = UI.group('商品 ' + (i + 1), true, [
+                    UI.field('类型', UI.select([[0, '物品'], [1, '武器'], [2, '防具']], para[0], (v) => {
+                        para[0] = Number(v) || 0;
+                        para[1] = 0;
+                        markDirty();
+                        renderCmdForm();
+                    })),
+                    UI.field('对象' + (dbEntry() ? '' : ' ID'), objField()),
+                    UI.field('价格', UI.num(para[2], (v) => { para[2] = v; markDirty(); }, { min: -1 }))
+                ]);
+                const del = el('button', { class: 'btn block', type: 'button', text: '删除商品' });
+                del.addEventListener('click', () => {
+                    cmd.stuffs.splice(i, 1);
+                    markDirty();
+                    renderCmdForm();
+                });
+                group.lastChild.appendChild(el('div', { class: 'ws-pad' }, [del]));
+                box.appendChild(group);
+            }
+            if (!cmd.stuffs.length) {
+                box.appendChild(el('div', { class: 'page-note', text: '还没有商品，点击下方按钮添加。' }));
+            }
+            const addWrap = el('div', { class: 'ws-pad' });
+            const add = el('button', { class: 'btn block', type: 'button', text: '＋ 添加商品' });
+            add.addEventListener('click', () => {
+                cmd.stuffs.push({ para: [0, 0, -1] });
+                markDirty();
+                renderCmdForm();
+            });
+            addWrap.appendChild(add);
+            box.appendChild(addWrap);
             return box;
         }
         return null;
@@ -852,6 +1431,7 @@
         if (!state.dbLoaded) {
             try {
                 for (const def of DBModel.LIST) {
+                    if (state.dbs[def.key]) continue;
                     const text = await SeLoader.loadText(def.path);
                     const raw = JSON.parse(text);
                     state.dbs[def.key] = { def, path: def.path, raw, rawText: text, style: SeSerialize.detect(text) };
@@ -950,8 +1530,16 @@
     function dbField(item, f, entry) {
         const val = item[f.k];
         const set = (v) => { item[f.k] = v; markDirty(); };
-        if (f.type === 'text') return UI.field(f.label, UI.text(val, set));
-        if (f.type === 'textarea') return UI.field(f.label, UI.area(val, set), { col: true });
+        if (f.type === 'text') {
+            const inp = UI.text(val, set);
+            const row = UI.field(f.label, inp);
+            return isTranslatableDbField(f) ? appendLangButton(row, () => inp.value) : row;
+        }
+        if (f.type === 'textarea') {
+            const ta = UI.area(val, set);
+            const row = UI.field(f.label, ta, { col: true });
+            return isTranslatableDbField(f) ? appendLangButton(row, () => ta.value) : row;
+        }
         if (f.type === 'num') return UI.field(f.label, UI.num(val ?? 0, set, { min: f.min, max: f.max }));
         if (f.type === 'bool') return UI.field(f.label, UI.check(!!val, set));
         if (f.type === 'icon') {
@@ -970,7 +1558,27 @@
             for (const it of refList) opts.push([it.id, (it.id + ' ' + (it.name || ''))]);
             return UI.field(f.label, UI.select(opts, val ?? -1, (v) => set(Number(v))));
         }
-        if (f.type === 'slots' || f.type === 'names' || f.type === 'bools') {
+        if (f.type === 'names') {
+            const arr = Array.isArray(val) ? val.slice() : [];
+            const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:6px' });
+            const labels = f.labels || [];
+            const n = Math.max(arr.length, labels.length, 1);
+            for (let i = 0; i < n; i++) {
+                const label = labels[i] || ('#' + i);
+                const inp = UI.text(arr[i] == null ? '' : arr[i], (v) => { arr[i] = v; set(arr); });
+                const ctl = el('div', { class: 'control' }, [inp]);
+                if (f.k === 'nlist' && window.SeLanguageEditor && typeof SeLanguageEditor.makeButton === 'function') {
+                    const btn = langButton(() => String(arr[i] == null ? '' : arr[i]));
+                    if (btn) {
+                        btn.classList.add('ml-mobile-btn');
+                        ctl.appendChild(btn);
+                    }
+                }
+                wrap.appendChild(el('div', { class: 'field' }, [el('label', { text: label }), ctl]));
+            }
+            return el('div', { class: 'field col' }, [el('label', { text: f.label }), wrap]);
+        }
+        if (f.type === 'slots' || f.type === 'bools') {
             const arr = Array.isArray(val) ? val.slice() : [];
             const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:6px' });
             const labels = f.labels || [];
@@ -1109,6 +1717,7 @@
                 if (entry.path === f.path) {
                     entry.rawText = f.text;
                     try { entry.raw = JSON.parse(f.text); } catch (e) { /* ignore */ }
+                    if (key === 'system') state.system = entry.raw;
                 }
             }
         }
@@ -1420,6 +2029,14 @@
 
     function bind() {
         $('btnOpen') && $('btnOpen').addEventListener('click', openProject);
+        $('btnWsRefresh') && $('btnWsRefresh').addEventListener('click', refreshWorkspace);
+        $('btnWsNew') && $('btnWsNew').addEventListener('click', openNewProjectScreen);
+        $('btnWsChoose') && $('btnWsChoose').addEventListener('click', openProject);
+        $('btnNewProjectCreate') && $('btnNewProjectCreate').addEventListener('click', createNewProject);
+        const npName = $('newProjectName');
+        if (npName) npName.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); createNewProject(); }
+        });
         $('btnSave') && $('btnSave').addEventListener('click', saveNow);
         for (const id of ['btnEvSave', 'btnDbItemSave', 'btnCmdSave']) {
             const b = $(id);
@@ -1477,6 +2094,13 @@
         $('btnMenu') && $('btnMenu').addEventListener('click', openMenu);
         $('btnNewMap') && $('btnNewMap').addEventListener('click', () => { UI.backScreen(); UI.showScreen('screenNewMap'); renderNewMapForm(); });
         $('btnMapInfo') && $('btnMapInfo').addEventListener('click', () => { UI.backScreen(); UI.showScreen('screenMapInfo'); renderMapInfoForm(); });
+        $('btnMultiLang') && $('btnMultiLang').addEventListener('click', () => {
+            if (!window.SeLanguageEditor || typeof SeLanguageEditor.openManager !== 'function') {
+                toast('多语言插件未加载', true);
+                return;
+            }
+            SeLanguageEditor.openManager();
+        });
         $('btnExport') && $('btnExport').addEventListener('click', () => {
             UI.backScreen();
             const files = collectFiles();
@@ -1537,6 +2161,7 @@
     }
 
     function init() {
+        installLanguageProjectAdapter();
         bind();
         if (window.MobileMap) {
             MobileMap.init($('mapCanvas'), {
@@ -1566,6 +2191,7 @@
 
     window.Mobile = {
         init, openProject, loadMap, saveNow, addEvent, deleteEvent,
+        openWorkspaceProject, renderWorkspaceScreen, refreshWorkspace, createNewProject,
         addCommand: insertCommand, moveCommand, deleteCommand,
         openEvent, goTab, state,
         setLayer, setTool, setBrush, undo, redo, renderEditBar, renderPalette,

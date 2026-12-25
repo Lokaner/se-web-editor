@@ -52,6 +52,27 @@
         renderSide();
     }
 
+    /* ---------------- 多语言字段按钮（插件可选） ---------------- */
+
+    function languageButton(getText) {
+        const E = window.SeLanguageEditor;
+        if (!E || typeof E.makeButton !== 'function') return null;
+        return E.makeButton({ getText });
+    }
+
+    function withLanguageControl(control, getText, multiline) {
+        const btn = languageButton(getText);
+        if (!btn) return control;
+        return UI.mk('div', { class: 'ml-field-wrap' + (multiline ? ' ml-field-area' : '') }, [control, btn]);
+    }
+
+    /** 数据库中属于“会显示在游戏里的文字”的普通文本字段 */
+    function isTranslatableField(f) {
+        if (f.type !== 'text' && f.type !== 'textarea') return false;
+        if (f.k === 'path' || f.k === 'audio' || f.k === 'fa' || f.k === 'ea') return false;
+        return f.k === 'GameName' || f.k === 'name' || f.k === 'descript' || f.k === 'describe';
+    }
+
     /* ---------------- 侧栏 ---------------- */
 
     function renderTabs() {
@@ -177,8 +198,14 @@
         const val = item[f.k];
         switch (f.type) {
             case 'text': {
-                const input = UI.textInput(val == null ? '' : val, (v) => setField(f, v));
+                const input = UI.textInput(val == null ? '' : val, (v) => {
+                    item[f.k] = v;
+                    commit();
+                });
                 if (f.k !== 'path' || !window.FilePicker || !window.FilePicker.makeButton) {
+                    if (isTranslatableField(f)) {
+                        return UI.field(f.label, withLanguageControl(input, () => item[f.k], false));
+                    }
                     return UI.field(f.label, input);
                 }
                 const btn = window.FilePicker.makeButton(
@@ -188,8 +215,16 @@
                 );
                 return UI.field(f.label, UI.mk('span', { class: 'inline-input' }, [input, btn]));
             }
-            case 'textarea':
-                return UI.field(f.label, UI.textArea(val == null ? '' : val, (v) => setField(f, v), 3));
+            case 'textarea': {
+                const area = UI.textArea(val == null ? '' : val, (v) => {
+                    item[f.k] = v;
+                    commit();
+                }, 3);
+                if (isTranslatableField(f)) {
+                    return UI.field(f.label, withLanguageControl(area, () => item[f.k], true));
+                }
+                return UI.field(f.label, area);
+            }
             case 'num':
                 return UI.field(f.label, UI.numInput(val == null ? 0 : val, (v) => setField(f, v), { min: f.min, max: f.max }));
             case 'bool':
@@ -329,6 +364,10 @@
                     UI.mk('span', { class: 'row-label muted', text: label })
                 ]);
                 row.appendChild(UI.textInput(arr[i] == null ? '' : arr[i], (nv) => { arr[i] = nv; commit(); }));
+                if (f.k === 'nlist') {
+                    const langBtn = languageButton(() => arr[i]);
+                    if (langBtn) row.appendChild(langBtn);
+                }
                 box.appendChild(row);
             }
             if (arr.length > count) {

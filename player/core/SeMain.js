@@ -70,6 +70,7 @@
                 if (window.SeAudio && SeAudio.stopAll) SeAudio.stopAll();
                 if (window.SeRenderer && SeRenderer.resetTint) SeRenderer.resetTint();
                 if (window.SeRenderer && SeRenderer.resetShake) SeRenderer.resetShake();
+                if (window.SeAnimation && SeAnimation.reset) SeAnimation.reset();
                 if (window.SeUI && SeUI.clearElements) SeUI.clearElements();
                 if (window.SeTouch && SeTouch.reset) SeTouch.reset();
                 SeInterpreter.init(system);

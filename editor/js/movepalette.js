@@ -1,7 +1,7 @@
 /**
  * movepalette.js — 移动指令的 5×5 调色板 + 步骤编辑
  *
- * 契约见 docs/ui/move-palette.md：
+ * 契约：
  *   - 25 格：19 个动作格 + 1 个速度格 + 1 个频率格 + 4 个坐标格
  *   - 点一格 = 把步骤插到当前选中步骤之后（没选中就插在末尾占位空行之前）
  *   - 只改 MoveModel.moveList；改完调 SeCore.move.mirror 重同步扁平列表里的镜像行

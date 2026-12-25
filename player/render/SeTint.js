@@ -38,7 +38,7 @@
         return n.r === 0 && n.g === 0 && n.b === 0 && n.gray === 0;
     }
 
-    /** 单像素（测试用）：返回 [r,g,b] */
+    /** 单像素（调试用）：返回 [r,g,b] */
     function tintPixel(r, g, b, t) {
         const n = norm(t);
         const k = n.gray / 100;
@@ -124,7 +124,7 @@
         return (s / 100) * Math.pow(1 - p, 100 / s);
     }
 
-    /** 闪烁逐像素（测试用）：返回 [r,g,b] */
+    /** 闪烁逐像素（调试用）：返回 [r,g,b] */
     function flashPixel(r, g, b, f, progress) {
         const n = flashNorm(f);
         const k = flashFactor(n.strength, progress);

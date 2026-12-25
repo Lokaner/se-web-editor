@@ -12,10 +12,11 @@
 │   └── 我的游戏/        （每个项目一个文件夹，内含 data/ 与 image/）
 └── plugins/
     └── my-plugin/
-        └── manifest.json （插件清单，会被启动页扫描并列出）
+        ├── manifest.json （插件清单：id/name/type/entry，可选 config 配置表单等）
+        └── plugin.js      （入口脚本，打开工作区时自动读取并执行）
 ```
 
-- 工作区对话框会列出所有项目（名称、路径、地图数，点「打开」进入）和插件（id、类型、manifest 是否有效）；无效清单会在列表里显示原因。
+- 工作区对话框会列出所有项目（名称、路径、地图数，点「打开」进入）和插件（id、类型、manifest 是否有效）；无效清单会在列表里显示原因。有效插件默认启用，可直接勾选开关、填写 manifest 声明的配置；详细规则见 [`docs/dev/plugin-api.md`](../docs/dev/plugin-api.md)。
 - 「＋ 新建项目」会复制内置的**空白示例项目**到 `projects/<项目名>/` 并立即打开。示例包含一张 16×12 的小地图和一个会说话的 NPC，以及自制的基础图块、角色、Skin、IconSet；所有文件内嵌在 `editor/js/project-template.js`，不依赖网络。
 - 兼容旧布局：工作区根目录本身是工程、或根目录下直接放若干工程文件夹（没有 `projects/` 外层），以及旧版「打开单个工程」按钮。
 - 不支持 File System Access API 的浏览器仍可通过 `webkitdirectory` 以**只读模式**打开工作区（能浏览/打开项目，不能新建项目）。
@@ -56,7 +57,6 @@
 - 所有 SVG 统一 `viewBox="0 0 24 24"`，不允许出现其它 `viewBox`；图标来源为 Tabler Icons（线性、24 网格）。
 - 全部图标集中定义在 `editor/js/icons.js` 的 `ICONS` 表里（改图标只改这一个文件）：页面用 `<span data-icon="名称">` 引用，JS 用 `SeIcons.svg('名称', 尺寸)`，CSS 下拉箭头用 `var(--icon-chevron)`（由 `chevron-down` 生成）。
 - 禁止在 `index.html` / CSS 里另写内联 `<svg>` 或 `data:image/svg+xml` 图标；新增图标先加进 `editor/js/icons.js`。
-- 由 `editor/test/icons.mjs` 静态 + 运行时校验，违规即测试失败。
 
 ## 地图列表与右键菜单
 
@@ -157,6 +157,7 @@
 - `DialogModel` / `PhotoModel` —— 交给原有 handler（打字机对话 / 图片显示与动画）
 - `AddModel` —— 空行
 - `MoreModel` —— `parm[0]=0` 等待 `parm[1]` 帧；`parm[0]=6` 输入点击：卡住直到玩家点地图上的格子，把格子绝对坐标 `width*y + x` 写进变量 `parm[1]`（按地图 512×320 视口 + CSS 缩放 + 特写 zoom 换算；点在画面外或非左键继续等，关掉试玩/重置会取消）
+- `MoreModel` 模式 2 —— 播放动画：`parm[1]` 对象（-1 本事件 / 0 主角 / 正整数事件 id），`parm[2]` 动画序号；由 `SeAnimation` 从 `data/animations.json` 读数据并画在世界层，瞬时触发，事件继续执行
 
 已实现：画面跟随 / 切换 / 特写 / 色调 / 闪烁 / 震动；`JumpModel`、`JumpItemModel`、`MoveModel`、`MoveItemModel`、`SysEveModel`、`AttrModel`、`AudioModel`、`MoreModel` 见引擎表。仍跳过：画面天气等缺少槽位定义的指令。
 
@@ -229,29 +230,36 @@
 | hpbg1 / hp1 / hp3 / hp2 | 0/52/104/156,448 50×50 | 10–15 | 血条 |
 | hpbg2 / hpbg3 | 212/264,448 50×50 | 15 | 血条底 |
 
-别名：`dialogBox = box`、`bubbleBox = mini`、`bubbleTail = triangle`、`dpadSkin = dir`、`btnA = c`、`btnB = q`、`btnX = x`、`btnY = s`。按 `docs/ui/runtime-ui.md` 截图，对话框底改用不透明的 `box`、气泡底改用青色的 `mini`；旧表里的 `dialogBox [0,0,96,96]` 实际落在方向键区域。回归测试 `node editor/test/skin.mjs`。
+别名：`dialogBox = box`、`bubbleBox = mini`、`bubbleTail = triangle`、`dpadSkin = dir`、`btnA = c`、`btnB = q`、`btnX = x`、`btnY = s`。对话框底使用不透明的 `box`、气泡底使用青色的 `mini`；旧表里的 `dialogBox [0,0,96,96]` 实际落在方向键区域。
 
 ## 运行期 UI（标题 / HUD / 菜单 / 对话）
 
-按 `docs/ui/runtime-ui.md` 的截图测量实现，布局统一由 `SeConfig.getLayout`（逻辑画布 1152×720，横屏 2400×1176 / 竖屏 1176×2400 参考坐标等比映射）和 `SeConfig.getTouchLayout`（触控画布 512×320）提供：
+布局统一由 `SeConfig.getLayout`（逻辑画布 1152×720，横屏 2400×1176 / 竖屏 1176×2400 参考坐标等比映射）和 `SeConfig.getTouchLayout`（触控画布 512×320）提供：
 
-- `player/ui/SeRuntimeUI.js`：标题画面（开始/读取/退出，标题图取 `image/title/<system.aiList[1]>`，缺图回退游戏名；竖屏按作者截图：标题图 `y=760*s`、菜单框居中 `508×377`、`main` 底框）、HUD（`lv.等级 名字` + 血条与 `当前/上限`，当前生命与成长加成由运行时状态维护）、物品（背包）页（页签 物品/武器/防具，菜单「背包」进入；列表为两列分页，每页 8 行×2 列=16 项，选中跨页自动翻页，无滚动条；持有数据由 `VariableModel` 4/5/6 增删物品/武器/防具，选中行显示绿色「使用」，未选中显示数量，右侧显示 `持有N` 与武器/防具 `descript`；A 键使用：武器/防具穿戴到角色 `equips` 对应槽，物品先结算 `hpper`/`hpcount` 回血（按最大生命百分比向下取整 + 固定值，封顶当前上限）与 `up`/`upcount` 永久成长（1 生命上限 / 2 攻击 / 3 防御 / 4 敏捷 / 5 幸运，四组可同时生效；生命上限成长同步提高当前生命），再触发 `eventid` 公共事件（`SeInterpreter.triggerCommonEvent`；启动失败时提示且不消耗）并按 `useup` 消耗，无事件物品按 `useup` 直接消耗；`system.btnsc` 槽 `type=2` 时物品页底部显示快捷按钮，未绑定显示按键皮肤，绑定后在其上以约 30% 不透明度叠画物品图标；物品页选中行后按实际方块键 □（B）或三角键 △（Y）绑定，游戏内按绑定键快捷使用，不打开背包）、主菜单（按 `menuSwitch` 过滤 背包/装备/存档/读档/退出）、退出面板（返回标题/退出应用）、存档/读档（5 槽，`localStorage` 键 `se-web-editor:saves:<游戏名>`，记录 `{mapId,x,y,dir,vars,switches,at,inventory,actor}`）、装备页（职业基础属性、手持/头部/身体/足部/饰品、武器/防具页签、`IconSet.png` 图标，显示角色 `equips` 当前数据；两个页签等高，先画页签再由列表板压住底边）。
+- `player/ui/SeRuntimeUI.js`：标题画面（开始/读取/退出，标题图取 `image/title/<system.aiList[1]>`，缺图回退游戏名；竖屏按作者截图：标题图 `y=760*s`、菜单框居中 `508×377`、`main` 底框）、HUD（`lv.等级 名字` + 血条与 `当前/上限`，当前生命与成长加成由运行时状态维护）、物品（背包）页（页签 物品/武器/防具，菜单「背包」进入；列表为两列分页，每页 8 行×2 列=16 项，选中跨页自动翻页，无滚动条；持有数据由 `VariableModel` 4/5/6 增删物品/武器/防具，选中行显示绿色「使用」，未选中显示数量，右侧显示 `持有N` 与武器/防具 `descript`；A 键打开操作菜单 **使用 / 移动 / 丢弃**（默认「使用」，↑/↓ 选择，A 确认，X 关闭菜单；操作项可由插件 `api.ui.registerItemActionFilter` 过滤，仓库自带 `plugins/item-use-only` 只保留「使用」并在入口默认加载，只剩一个操作时按 A 直接执行、不弹二次菜单）： 「使用」时武器/防具穿戴到角色 `equips` 固定下标 0..4（武器/头部/身体/足部/饰品），并按职业 `careers.equis`（`{type,id}`，type 0..4 对应上述槽位，可自由增删，缺省不限制、空数组全禁）校验可穿戴性，不满足时提示且不改动；物品先结算 `hpper`/`hpcount` 回血（按最大生命百分比向下取整 + 固定值，封顶当前上限）与 `up`/`upcount` 永久成长（1 生命上限 / 2 攻击 / 3 防御 / 4 敏捷 / 5 幸运，四组可同时生效；生命上限成长同步提高当前生命），再触发 `eventid` 公共事件（`SeInterpreter.triggerCommonEvent`；启动失败时提示且不消耗）并按 `useup` 消耗，无事件物品按 `useup` 直接消耗；使用成功（含快捷使用）后播放 `items.json` 的 `audio`（`audio/SE/<audio>`，`SeAudio.play(audio, 2, false)`），公共事件启动失败不播放；「移动」用 ↑/↓ 与相邻行交换（A 确认、X 取消恢复），顺序按页签记录并随存档 `actor.order` 保存/恢复；「丢弃」每次减 1，数量归零移除，若丢弃的是某槽最后一件对应装备则同时卸下该槽（`id=-1`）；`system.btnsc` 槽 `type=2` 时物品页底部显示快捷按钮，未绑定显示按键皮肤，绑定后在其上以约 30% 不透明度叠画物品图标；物品页选中行后按实际方块键 □（B）或三角键 △（Y）绑定，游戏内按绑定键快捷使用，不打开背包）、主菜单（按 `menuSwitch` 过滤 背包/装备/存档/读档/退出）、退出面板（返回标题/退出应用）、存档/读档（5 槽，`localStorage` 键 `se-web-editor:saves:<游戏名>`，记录 `{mapId,x,y,dir,vars,switches,at,inventory,actor}`）、装备页（职业基础属性、手持/头部/身体/足部/饰品、武器/防具页签、`IconSet.png` 图标，显示角色 `equips` 当前数据；两个页签等高，先画页签再由列表板压住底边）。
 - 商店（`ShopModel`）：`SeInterpreter` 执行器调用 `await SeRuntimeUI.openShop(cmd)`，打开期间阻塞事件，关闭返回后继续；`sele` 0 买卖 / 1 只买 / 2 只卖；`stuffs[].para=[类型,编号,价格]`（0 物品/1 武器/2 防具；价格 -1 用原价、0 非卖品、>0 自定义），也兼容平铺 `{type,id,price}`。布局见 `SeConfig.getLayout().shop`（2026-12-24 按参考图定稿）：顶部居中标题「商店」+ 右上「数字+币」金钱（`nlist[4]`），上方面板为商品列表（两列×4 行）、下方面板为选中商品描述，两面板之间右侧为 物品/武器/防具 分类页签，面板外右侧显示 单价（`nlist[30]`）/出售时的持有（`nlist[29]`）；选中行以绿色「购买」/「出售」替代价格，未选中行显示价格（买得起为黄色 `COLORS.price`）。购买列表展示全部货架商品（混排分类、页签不高亮），出售列表只列当前分类中持有 `>0` 的条目并高亮页签；列表自动翻页（每页 4 行×2 列=8 项，无滚动条/页码），`↑/↓` 选择、`←/→` 仅出售切换分类、`A` 交易、买卖模式 `B`（□）或 `Y`（△）切换购买/出售、`X` 关闭。金钱读写变量 0（`SeInterpreter.getVar(0)/setVar(0)`，无该接口时回退 `inventory.money`）；购买价取自定义价或原价（原价 `≤0` 不可买），出售价格：货架同商品 `price>0` 用货架价、`price=0` 非卖品、否则用原价；库存增减走 `addInventory`，购买失败（钱不足/非卖品）或出售无可卖项时提示且不改数据；reset 时中止并 resolve。
 - 按键：游戏中 `X`（红叉/C 键）打开菜单；菜单内 `确认=A`，返回统一接受 `X`（红叉/C 键），用于关闭菜单/退出/存档/装备/物品/商店等子页；`B`（□/方块）与 `Y`（△/三角）留给物品快捷使用绑定（物品页选中行时按下即绑定）与游戏内快捷使用，商店买卖模式下用于切换「购买/出售」。
 - 阻塞与触控：`SeRunner` 每帧先更新 `SeRuntimeUI`；标题/菜单/物品/存档/装备等模式下 `SePlayer`/`SeEvent` 暂停。触控透明度：标题隐藏、游戏中 50%、菜单等遮罩 18%；显示文字（对话框/选项/气泡）时保持 50%，不会变成不透明。系统操作 `SysEveModel.operate` 0–11 已接入：`SeInterpreter.runSysEve` 调用 `await SeRuntimeUI.systemOperate(operate)`，0 结束画面（`image/over/<aiList[2]>`，180 帧或 A/X 后离开）、1 返回标题（无标题页时重置到初始位置）、2/3/9/10/11 打开菜单/存档/读档/物品/装备并等待关闭、4/5 隐藏/显示输入（`SeTouch.setHidden` 同时停绘制、停响应并释放已按键位；只隐藏触控控件，地图点击输入 `MoreModel 6` 仍可用，世界不阻塞）、6/7 隐藏/显示 HUD 血条、8 退出应用；未知 operate 警告跳过。面板等待期间事件阻塞，reset 后旧事件中止。
 - `SeUI.draw` 在元素前调用 `SeRuntimeUI.drawUnder`（全屏底色/遮罩/面板），在元素后调用 `drawOver`（提示条）；`SeUI.drawNineSlice` 在目标宽高小于两倍边距时压缩目标角宽（小页签、血条不叠角变形）。
 - 对话/气泡/选项：`DialogModel` 与 `SeInterpreter.choose` 改用 `getLayout()` 的对话框/气泡/选项面板与 Skin 九宫格；对话底 `box`、气泡底 `mini`，尾巴在左下；对话/气泡布局字段 `font` / `lineH` 统一读取（同时兼容旧字段 `fontSize` / `lineHeight`），修复字体与行距为 `undefined` 导致文字不显示/坐标 NaN 的问题；选项最多 6 项（按 6 行测量；代码对异常多于 6 项的情况保留滚动兜底）。
-- 测试：`node editor/test/ui-runtime.mjs "<工程 data 目录>"`（147 项：布局、标题含竖屏、HUD、职业属性/装备、物品页三页签与切换/持有数/使用/装备/快捷绑定与快捷使用、物品回血与成长效果/公共事件触发/失败不消耗、角色状态随存档往返、菜单过滤、红叉返回键、存读档往返、阻塞、触控透明度（含显示文字时保持 50%）、系统操作 0–11 与隐藏输入/HUD（隐藏输入不阻塞点击输入）、各页绘制）；`node editor/test/shop.mjs "<工程 data 目录>"`（53 项：商店参考图布局/绘制、三模式、分类页签、购买/出售与 B/Y 切换、变量 0 金钱、非卖品与自定义价、失败提示、出售价格规则、商店 8 项/页与物品页 16 项/页的两列自动翻页（含绘制位置断言）、reset 中止、状态重置）；`node editor/test/playtitle.mjs "<工程 data 目录>"`（20 项：试玩启动进标题 → 开始回插入点 → 菜单退出 → 返回标题 → 再次开始 → 关闭）；`node editor/test/touch.mjs`（17 项：`SeTouch` 隐藏输入不绘制/不响应/释放已按键位、恢复与失活）；`node editor/test/dialogrender.mjs`（30 项：横竖屏对话/气泡布局 `font`/`lineH`、文字坐标有限、自动换行与行距）。
-- 已知限制：物品页移动/丢弃操作未实现；物品 `hpper`/`hpcount`/`up`/`upcount` 已在 `SeRuntimeUI` 按 item 数据结算（回血/成长，不含物品 `audio` 播放与使用目标选择）；商店已按参考图实现标题/金钱/两列翻页，原版商店标题图片槽位与页码样式未确认；装备没有职业/等级/性别限制与换装交换逻辑；`btnsc` 槽 0=□/B、槽 1=△/Y 为按作者口述推断；快捷使用绑定是否随存档保存尚未与原版对齐（当前随 `btnsc`/自拟存档保存）；HUD/装备页等级与基础属性仍取静态 `rolelist`/`careers.json`，当前生命与成长加成由运行时状态维护并随存档保存（无升级流程、不接收伤害）；装备页显示角色 `equips` 当前数据；编辑器试玩现在先显示标题画面，开始后回到编辑器试玩插入点；竖屏只映射 UI，地图视口仍是横屏 512×320；存档格式为自拟，未与原版兼容；参考数据里被截图物品作者说明图标已私下改过，按 data 的 icon 字段绘制。
+- 已知限制：物品数值效果默认作用于当前操控角色，尚无使用目标选择界面（物品移动/丢弃、使用音效 `audio` 与职业可穿戴限制已实现）；商店已按参考图实现标题/金钱/两列翻页，原版商店标题图片槽位与页码样式未确认；装备已按职业 `careers.equis` 做可穿戴限制（仍无等级/性别限制与换装交换逻辑）；`btnsc` 槽 0=□/B、槽 1=△/Y 为按作者口述推断；快捷使用绑定是否随存档保存尚未与原版对齐（当前随 `btnsc`/自拟存档保存）；HUD/装备页等级与基础属性仍取静态 `rolelist`/`careers.json`，当前生命与成长加成由运行时状态维护并随存档保存（无升级流程、不接收伤害）；装备页显示角色 `equips` 当前数据；编辑器试玩现在先显示标题画面，开始后回到编辑器试玩插入点；竖屏只映射 UI，地图视口仍是横屏 512×320；存档格式为自拟，未与原版兼容；参考数据里被截图物品作者说明图标已私下改过，按 data 的 icon 字段绘制。
 
-### 插件扩展接口（预留）
+### 插件扩展接口
 
-- `player/core/SePlugin.js` 提供宿主侧注册表（尚未实现插件加载器；但「打开工作区」会扫描 `plugins/*/manifest.json` 与 `plugins/*.json` 并在工作区对话框列出，能发现清单不代表插件脚本会被自动执行）：受控 `createApi(pluginId)` 只暴露 `commands` / `schema` / `ui` / `events` / `storage` 五组能力，不暴露 `window.editor` 或裸 DOM；所有注册返回可撤销 `dispose`（同时提供 `.dispose()`）。
+- `player/core/SePlugin.js` 提供宿主侧注册表与受控 `createApi(pluginId)`（只暴露 `commands` / `schema` / `ui` / `events` / `storage` / `config` / `project`，不暴露 `window.editor` 或裸 DOM；所有注册返回可撤销 `dispose`）。[`player/core/SePluginManager.js`](../player/core/SePluginManager.js) 是插件加载器：打开工作区/手机端工作区页后读取 `plugins/*/manifest.json` 与入口脚本并自动执行启用插件，可在工作区对话框逐个启停、编辑 `manifest.config` 配置（按工作区保存在 localStorage），卸载/失败时会撤销该插件注册的命令、schema、插槽、事件、主题和 UI 组件；工作区里旧版的同 id 静态 `<script>` 插件会被接管。
 - 已接入点：`editor/js/cmdschema.js` 与 `player/command/SeInterpreter.js` 从命令注册表读取/执行（保留内建回退，并支持插件覆盖内建）；`editor/js/dbmodel.js` 支持 `extendSchema` 新字段/新实体与字段 `default`；`editor/js/save.js` 支持 `EXPORT_TARGETS`（`compatible` 兼容导出保持旧格式、`full` 保留完整字段并生成 `sidecarFile` 与 `UI.json`）及 `exportStrategy`（`fallbackField` / `serialize`+`deserialize` / `sidecarFile`）。
 - 编辑器插槽（`[data-plugin-slot]`）：`toolbar-right`、`sidebar-left`、`sidebar-right`、`inspector-extra`、`stage-overlay`、`statusbar`；稳定组件 id 包括 `toolbar`、`toolbar.open/save/export/play/mapSelect`、`sidebar.left/right`、`stage`、`stage.canvas`、`statusbar`、`status`、`play.overlay/screen`、`panel.<pane key>`、`pane.hostLeft/right`。生命周期事件：`init`、`project:load`、`before:save`、`after:save`、`dispose`。
 - 运行期 UI 解耦：`SeRuntimeUI.getViewState()` 提供只读快照，`SePlugin.ui.publishState` 发布状态；`drawUnder/drawOver` 调用 `SePlugin.ui.drawWidgets`；`SePlugin.ui.usePackage(id)` 后由自定义 UI 包调用 `render(ctx, state, { phase, api })` 接管默认 UI 绘制（`phase` 为 `'under'` / `'over'`）。widget 的回调是 `render(ctx, state, { layer, slot, api })`。默认 UI 包为空时行为与原来一致。
-- 主题与 manifest：`SePlugin.manifest.validate/register/get/list` 支持 `id/type/entry/assets/priority/requires/conflicts`，`type` 为 `theme|ui|feature|bundle`；`registerTheme/useTheme` 通过 `<link>` + `html[data-theme]` 注入并带注销句柄。
-- 完整开发参考（手工加载步骤、受控 API 字段表、生命周期 payload、“可调用 vs 仅占位”清单、可照抄示例）见 [`docs/dev/plugin-api.md`](../../docs/dev/plugin-api.md)，示例在 [`docs/dev/plugin-example/`](../../docs/dev/plugin-example/)；单测 `node editor/test/plugin.mjs`（72 项，无需 data 目录）与 `node editor/test/plugin-example.mjs`（示例插件）。
+- 主题与 manifest：`SePlugin.manifest.validate/register/get/list` 支持 `id/name/type/entry/version/description/assets/priority/requires/conflicts/config`，`type` 为 `theme|ui|feature|bundle`；`registerTheme/useTheme` 通过 `<link>` + `html[data-theme]` 注入并带注销句柄；`config` 为 `{key,label,type,default,options?,min?,max?}` 数组，支持 `text/textarea/number/boolean/select`。
+- 完整开发参考（工作区自动加载、手工加载步骤、受控 API 字段表、生命周期 payload、“可调用 vs 仅占位”清单、可照抄示例）见 [`docs/dev/plugin-api.md`](../docs/dev/plugin-api.md)，示例在 [`docs/dev/plugin-example/`](../docs/dev/plugin-example/)。运行期物品操作过滤 `api.ui.registerItemActionFilter` 见 [`docs/dev/plugin-api.md`](../docs/dev/plugin-api.md)；仓库自带 `plugins/item-use-only/`（只保留「使用」，已在 `editor/index.html`、`mobile/index.html` 静态加载；放进工作区 `plugins/` 且同 id 时由工作区版本接管，删掉对应 `<script>` 可恢复内建三项）。
+- 工程数据接口 `api.project`（`available()`、`getDbRaw(key)`、`touchDb(key)`、`getProjectKey()`）由编辑器通过 `SePlugin.setProjectAdapter(...)` 注入；插件只拿到当前工程的原始设置对象并通知宿主标脏，不直接接触文件句柄。移动端编辑器也在 `mobile/js/app.js` 的 `init()` 中注入适配器。
+
+#### 多语言插件（`plugins/multilanguage/`）
+
+- 已在 `editor/index.html`、`mobile/index.html` 中作为页面内置插件在 `SePluginManager.js` 之后用 `<script>` 加载（删除对应 `<script>` 可关闭；放进工作区 `plugins/` 且同 id 时由工作区版本接管）。电脑端工具栏「多语言」：指定语言变量（0 基下标，`#0/#1/...`）与语言列表（默认语言 ID 固定为 1），管理翻译条目与内置界面文本。
+- 字段旁「添加翻译」：`dbpanel.js` 给游戏名/角色/物品/武器/防具/职业的名称与说明加按钮；`cmdpanel.js` 给指令 schema 中的文本/文本域字段及 `OptionModel.optionlist` 每一行加按钮。数据写入 `system._i18n`，随正常保存/导出走。
+- 运行时：`SeRuntimeUI` 固定界面文字与模板、`DialogModel` 对话/气泡、`SeInterpreter` 选项与提示、`SeLanguage.format` 的动态文本在语言变量变化时实时更新；无译文或变量越界回退默认语言原文。插件不提供游戏内切换语言的入口。
+- 使用说明与数据格式见 [`plugins/multilanguage/README.md`](../plugins/multilanguage/README.md)。手机端「更多 → 多语言」同样提供管理面板与字段旁翻译入口，试玩可实时翻译。
 
 ### 自动图块（圆角单元）
 
@@ -344,22 +352,18 @@
 | 能力 | 说明 |
 |---|---|
 | 变量 / 开关 / 独立开关 / 增减物品 / 武器 / 防具 / 金钱 | `VariableModel` 0/1/2/4/5/6/7 已实现，独立开关按「地图+事件」持久，不随换图清空；增减物品/武器/防具/金钱的库存由运行期变量维护；编辑器面板已补齐 4/5/6/7 字段、数据库对象选择与变量数量来源 |
-| 公共事件 | 「更多 → 公共事件」按 id 调 `data/commonevent.json` 里的 `CommonevList`；表内 `execute=1` 自动执行（条件满足期间循环、阻塞玩家、同一时刻只跑一条）、`execute=2` 并行处理（循环并行、不阻塞、每条独立 busy + 冷却一帧），`triggerSwitch` 为 `-1`/缺省时无条件、`≥0` 时要求对应开关为开；见 `test/commonautorun.mjs` |
-| 商店 | `ShopModel`：`sele` 0 买卖 / 1 只买 / 2 只卖；`stuffs[].para = [类型, 编号, 价格]`（类型 0 物品 / 1 武器 / 2 防具；价格 -1 原价、0 非卖品、>0 自定义），兼容平铺 `{type,id,price}`。编辑器面板可选模式、每个商品的类型/对象/价格并增删行；运行期 `SeRuntimeUI.openShop` 阻塞事件，按参考图显示 标题/金钱/上门列表/下门描述/两门间分类页签，购买展示全部货架（页签不高亮）、出售按分类筛选库存；两列自动翻页（8 项/页），选中行绿色「购买/出售」，可负担价格黄色；`A` 交易、买卖模式 `B/Y` 切换购买/出售、`←/→` 出售切分类、`X` 关闭，金钱读写变量 0，购买/出售价格与库存规则见 `docs/spec/MODELS.md`；见 `test/shop.mjs` |
-| 等待 / 输入数值 / 输入点击 / 事件中断 / 跳出循环 | 「更多」模式 0、1、3、4、5、6、7；输入点击会阻塞到玩家点地图格子，按地图视口/CSS 缩放/特写 zoom 换算格子坐标 |
+| 公共事件 | 「更多 → 公共事件」按 id 调 `data/commonevent.json` 里的 `CommonevList`；表内 `execute=1` 自动执行（条件满足期间循环、阻塞玩家、同一时刻只跑一条）、`execute=2` 并行处理（循环并行、不阻塞、每条独立 busy + 冷却一帧），`triggerSwitch` 为 `-1`/缺省时无条件、`≥0` 时要求对应开关为开 |
+| 商店 | `ShopModel`：`sele` 0 买卖 / 1 只买 / 2 只卖；`stuffs[].para = [类型, 编号, 价格]`（类型 0 物品 / 1 武器 / 2 防具；价格 -1 原价、0 非卖品、>0 自定义），兼容平铺 `{type,id,price}`。编辑器面板可选模式、每个商品的类型/对象/价格并增删行；运行期 `SeRuntimeUI.openShop` 阻塞事件，按参考图显示 标题/金钱/上门列表/下门描述/两门间分类页签，购买展示全部货架（页签不高亮）、出售按分类筛选库存；两列自动翻页（8 项/页），选中行绿色「购买/出售」，可负担价格黄色；`A` 交易、买卖模式 `B/Y` 切换购买/出售、`←/→` 出售切分类、`X` 关闭，金钱读写变量 0 |
+| 等待 / 公共事件 / 动画 / 输入数值 / 输入点击 / 事件中断 / 走出循环 | 「更多」模式 0、1、2、3、4、5、6、7；输入点击会阻塞到玩家点地图格子，按地图视口/CSS 缩放/特写 zoom 换算格子坐标；动画模式 2 由 `SeAnimation` 播放（对象 -1 本事件 / 0 主角 / 正整数事件 id，动画序号），瞬时触发不阻塞事件，只画在世界层，数据读 `data/animations.json`（`pos` 与贴图目录/子图切分暂按近似实现） |
 | 画面色调 | 新增 `player/render/SeTint.js`：先偏移（不裁剪）→ 按 Rec.601 混灰 → 四舍五入夹紧，与 wiki 样例逐字节一致；编辑器预览共用同一顺序 |
 | 画面跟随 / 切换 / 特写 | `player/render/SeCamera.js` 支持 `follow` / `panTo` / `zoomTo`（按帧插值）与自由模式；`PictureModel` 模式 0、1、2；特写级别暂定 2× / 1.5× / 1×，世界层（含贴合地图的远景）缩放、UI 不缩放 |
-| 画面震动 | `player/render/SeRenderer.js` 新增 `setShake/resetShake/getShake`：`PictureModel` 模式 5，速度 1–9（每秒往复次数）、强度 1–9（每级 2px 振幅）、平滑 0–3（三角波→圆波）、时长（帧，上限 600）；只偏移世界层横向绘制、UI 不动，首帧位移 0，末 20% 线性衰减；见 `test/shake.mjs` |
+| 画面震动 | `player/render/SeRenderer.js` 新增 `setShake/resetShake/getShake`：`PictureModel` 模式 5，速度 1–9（每秒往复次数）、强度 1–9（每级 2px 振幅）、平滑 0–3（三角波→圆波）、时长（帧，上限 600）；只偏移世界层横向绘制、UI 不动，首帧位移 0，末 20% 线性衰减 |
 | 画面切换的「等待结束」 | 选择「等待」时，切镜跑完才继续后面的指令 |
 | 声音 | 新增 `player/command/AudioModel.js`：背景 / 环境 / 音效三池，循环、停止、空路径=停止该类型 |
 | 跳转 / 克隆模板 | `JumpModel` 四种模式：0/1 跳转（直接/变量）、2/3 克隆模板（直接/变量）。事件对象下拉为「本事件(`-1`) / 主角(`0`) / 本地图全部事件」，事件项只显示事件名字（不再带「事件N」前缀）；克隆模板对象从 `data/stuffs.json` 的模板里选。直接坐标 `Pos = y*宽 + x`，可变模式下坐标读变量 `[2]/[4]`（`[4]=-1` 时 `[2]` 为单坐标变量）；直接坐标可点「指定」打开小地图弹窗（`mappicker.js`）：点击格子换算 Pos 写回 `[2]`，按住拖动平移、滚轮缩放、Esc 关闭；主角跨图跳转时弹窗左侧列出所有地图（`mapinfos.json`）可切换，切换/选点都会同步 `[3]`。地图读 `[3]`（直接为地图 ID，变量为地图变量号，界面只对主角显示地图选项）。事件 id `[1]=0` 为主角可跨图，`-1` 为本事件，非 0 为本地图事件，只限当前地图（选点小地图不带地图列表、不写 `[3]`）；克隆模板用模板 id 在当前地图生成运行期事件 |
 | 独立开关条件 | 事件页 `TriggerInward` 0–3 = 独立开关 A–D，页判据里可选 |
 
-没做的部分（缺槽位定义或引擎没有对应视觉）：画面天气、更多模式的动画等；商店已按参考图实现标题/金钱/两列翻页（原版商店标题图片槽位未确认）。
-
-### 色调验证
-
-`node editor/test/tint.mjs` 用 wiki 的四个样例（灰度 50、灰度 100、红 100+灰 100、红 −100+灰 100）逐通道断言，并校验 `ImageData` 快路径与逐像素结果一致。
+没做的部分（缺槽位定义或引擎没有对应视觉）：画面天气等；商店已按参考图实现标题/金钱/两列翻页（原版商店标题图片槽位未确认）。
 
 ## 矩形与填充
 
@@ -379,12 +383,12 @@
 ## 尚未实现（下一步）
 
 1. 设置里尚未确认语义的字段（见下方「待确认」）。
-2. 运行期 UI 的物品页剩余操作（移动/丢弃/出售、装备限制）、运行时等级/伤害流程、竖屏地图视口、原版存档兼容（回血/成长效果和当前生命状态已接入）；物品页与商店已实现两列自动翻页，原版商店标题图片槽位与页码样式未确认。
-3. 引擎：`PictureModel` 模式 6 天气、`MoreModel` 模式 2 动画；插件加载器/市场/发布运行时插件包（`SePlugin` 目前只是宿主侧注册表与钩子；工作区已能发现并列出插件清单，但还未自动加载执行，见 `docs/dev/plugin-api.md`）。
+2. 运行期 UI 的物品使用目标选择、换装交换逻辑、运行时等级/伤害流程、竖屏地图视口、原版存档兼容（回血/成长效果、当前生命状态、移动/丢弃、使用音效、职业可穿戴限制已接入）；物品页与商店已实现两列自动翻页，原版商店标题图片槽位与页码样式未确认。
+3. 引擎：`PictureModel` 模式 6 天气；插件市场/发布运行时插件包/依赖与冲突解析（插件加载器与工作区启停、`manifest.config` 配置表单已由 `SePluginManager` 实现，见 `docs/dev/plugin-api.md`）。`MoreModel` 模式 2 动画已接入，`animations.pos` 与贴图目录/子图切分仍待原版确认。
 
 ### 设置字段说明（已确认 / 待确认）
 
-已按 `docs/wiki/*.json.md` 与 `docs/spec/` 填好能确定的字段标签：
+已按 `docs/wiki/*.json.md` 填好能确定的字段标签：
 
 - 物品：`eventid` 公共事件（-1 无）、`useup` 消耗、`hpper` 血量恢复 %、`hpcount` 固定恢复、`up` 成长类型（0 无 / 1 血量 / 2 攻击 / 3 防御 / 4 敏捷 / 5 幸运）、`upcount` 成长数值、`audio` 使用音效、`prince` 价格（0 非卖品）
 - 武器：`fa`/`ea` 是**音效**（发射/空弹，`audio/SE` 文件名），`parm[13]` 含义随 `parm[5]` 变化（0–4 五项加成，5 近战0/远程1，6 近战动画下/远程子弹编号，7 近战动画左/远程自动瞄准，8 近战动画上/远程未使用，9 近战攻击距离/远程保留，10 远程分散度，11 冷却帧，12 近战宽度/远程保留）
@@ -401,7 +405,7 @@
 - 物品 `up` 值 3–5 是按下拉语义推断；`audio` 字段文档有、参考工程数据里没有
 - 系统 `nlist` 3–31、`packageName`/`vn`/`vc` 编辑期可变性、`role[1..4]` 界面无入口
 - 图块组 `auto[0..7]`/`ac1[0..7]`/`ac2[0..7]` 中 `[0]` 为空位、`[1..7]` 对应七个自动图块（`-2…-8`）；`-1` 是空图块；`auto` 文件目录约定按 `image/autotile/` 实现
-- `careers.equis` 可装备项顺序与参考数据一致（部分数据里顺序不固定）
+- `careers.equis` 仅表示职业可穿戴装备的集合（`{type,id}`，type 0..4 对应武器/头部/身体/足部/饰品，可自由增删），与 `role.equips` 的槽位顺序无关；缺省不限制、空数组全禁（2026-12-26 作者确认）
 
 ## 结构
 
@@ -437,92 +441,7 @@ editor/
 │   ├── playdebug.js  试玩调试面板：FPS / 事件 / 变量 / 开关 / 最近指令 / 网格与通行许可叠加
 │   ├── （../player/core/SeRunner.js 固定步循环，播放器与试玩共用）
 │   └── （../player/command/SeInterpreter.js 事件指令解释器：变量/条件/选项/循环/对话/图片）
-└── test/
-    ├── check-dom.mjs  DOM id / 脚本路径自检
-    ├── icons.mjs      UI 规则：所有 SVG 统一 viewBox 0 0 24 24、图标集中在 icons.js
-    ├── render.mjs     渲染冒烟 + 绘制回调回归
-    ├── smoke.mjs      工程加载 + 切图 + 绘制/撤销/重做 + 试玩上下文 + 保存按钮接线
-    ├── eventpanel.mjs 事件面板单元测试
-    ├── dialogrender.mjs 对话/气泡文字绘制：布局 font/lineH、横竖屏、自动换行与坐标
-    ├── cmdpanel.mjs   指令面板单元测试
-    ├── mappicker.mjs  小地图弹窗：打开/切图/选点/拖动/缩放/关闭
-    ├── movepalette.mjs 移动调色板：25 格/插入/速度频率/坐标/删除后镜像同步
-    ├── playboot.mjs   试玩链路：完整 boot → 驱动帧 → 关闭
-    ├── playtitle.mjs  试玩标题链路：标题/开始回插入点/菜单退出/返回标题/再次开始
-    ├── export.mjs     导出/差分/未知字段/事件增删/ZIP/目录写入/草稿
-    ├── dbsave.mjs     7 个库逐字节还原 + 差分 + .bak
-    ├── dbpanel.mjs    设置面板：渲染/字段写回/图标选择/增删
-    ├── windows.mjs    停靠布局：默认/换面板/跨栏搬移/折叠/拖宽/持久化/窄屏
-    ├── tiledit.mjs    图块组：三种模式点击语义/写回/撤销
-    ├── autotile.mjs   自动图块：四象限选择/内凹角/邻接掩码/槽位
-    ├── cmdschema.mjs  指令类型表：19 种默认值/槽位/摘要
-    ├── runner.mjs     SeRunner：固定步/追帧上限/停止/错误回调
-    ├── interpreter.mjs 事件解释器：变量/条件/选项/循环/委托/层级过滤
-    ├── filepicker.mjs 文件选择器：类型/目录限制/搜索/预览/只写文件名
-    ├── dirhandle.mjs  目录句柄：遍历/IndexedDB 存取/权限/隐藏文件过滤
-├── workspace.mjs  工作区与新建项目：内置模板/模板校验（含主角与 NPC 行走图路径）/扫描项目与插件/只读扫描/新建与失败清理
-    ├── pages.mjs      事件页与触发：页条件/切页重置/交互/接触/并行/自动
-    ├── moveblock.mjs  阻塞事件的行走语义：阻塞期间不接输入、已起步的格子走完（真实 SePlayer）
-    ├── autorunwalk.mjs 自动事件期间玩家完全不动（真实四件套）
-    ├── parallelwalk.mjs 并行事件带等待时不卡玩家；长并行分帧执行
-    ├── commonautorun.mjs 公共事件触发：execute=1 自动阻塞循环 / execute=2 并行不阻塞 / triggerSwitch 条件
-    ├── jumpaccept.mjs JumpModel 运行时验收：跳转对象为事件 / 克隆模板 / 克隆体与原事件可交互
-    ├── ui-runtime.mjs 运行期 UI：标题(含竖屏)/HUD/物品页(持有/使用/回血与成长/公共事件/快捷绑定)/菜单/存读档(含角色状态)/装备/布局/阻塞/触控透明度
-    ├── shop.mjs       运行期商店：参考图布局/两列翻页/购买出售/三模式/变量 0 金钱
-    ├── touch.mjs      触控隐藏输入：不绘制/不响应/释放按键、恢复、失活与 reset
-    ├── plugin.mjs     插件扩展点：命令/schema/UI 插槽与包装/主题/事件存储、兼容与完整导出
-    ├── history.mjs    撤销栈：撤销/重做/合并/上限/reset
-    ├── paintools.mjs  矩形/填充：范围、预览不落笔、不越墙
-    ├── playdebug.mjs  调试面板：FPS/事件/变量/开关/最近指令渲染与开关、网格/坐标/通行许可叠加
-    └── tiledraw.mjs   图块绘制：仅 -1 为空、选区图样平铺
 ```
-
-## 测试
-
-```bash
-node editor/test/check-dom.mjs
-node editor/test/render.mjs
-node editor/test/smoke.mjs "<工程 data 目录>"
-node editor/test/eventpanel.mjs
-node editor/test/cmdpanel.mjs
-node editor/test/movepalette.mjs
-node editor/test/playboot.mjs "<工程 data 目录>"
-node editor/test/export.mjs "<工程 data 目录>"
-node editor/test/dbsave.mjs "<工程 data 目录>"
-node editor/test/dbpanel.mjs "<工程 data 目录>"
-node editor/test/windows.mjs
-node editor/test/tiledit.mjs
-node editor/test/autotile.mjs
-node editor/test/cmdschema.mjs
-node editor/test/runner.mjs
-node editor/test/interpreter.mjs
-node editor/test/filepicker.mjs
-node editor/test/dirhandle.mjs
-node editor/test/workspace.mjs
-node editor/test/pages.mjs
-node editor/test/moveblock.mjs
-node editor/test/autorunwalk.mjs
-node editor/test/parallelwalk.mjs
-node editor/test/history.mjs
-node editor/test/paintools.mjs
-node editor/test/playdebug.mjs
-node editor/test/autorunplay.mjs
-node editor/test/skin.mjs
-node editor/test/tiledraw.mjs
-node editor/test/tint.mjs
-node editor/test/flash.mjs
-node editor/test/closeup.mjs
-node editor/test/moveexec.mjs
-node editor/test/commonautorun.mjs
-node editor/test/jumpaccept.mjs
-node editor/test/ui-runtime.mjs "<工程 data 目录>"
-node editor/test/playtitle.mjs "<工程 data 目录>"
-node editor/test/dialogrender.mjs
-node editor/test/touch.mjs
-node editor/test/plugin.mjs
-```
-
-全部测试都绿 = 没破坏基础功能。改 `mapview.js` / `app.js` / `history.js` / `windows.js` / `eventpanel.js` / `cmdpanel.js` / `movepalette.js` / `cmdschema.js` / `tiledit.js` / `play.js` / `playdebug.js` / `SeRunner.js` / `SeInterpreter.js` / `SeEvent.js` / `SeCommand.js` / `SePlayer.js` / `save.js` / `serialize.js` / `dbpanel.js` 后请全跑一遍。
 
 ## 已知限制
 
@@ -533,4 +452,3 @@ node editor/test/plugin.mjs
 - 试玩先显示标题画面：「开始」回到编辑器试玩插入点，「返回标题」重置回标题页，「退出应用」结束试玩回到编辑器。存档只在当前浏览器 `localStorage` 里。
 - 图集图片固定拼 `image/tileset/`，加载失败时地图只显示网格（状态栏会提示）。
 - 单个图块固定 32px（Se 引擎的约定）。
-- 跨模块回调签名曾出现"多传少收"的静默失败，改动 `setHandlers` / `init` 这类入口时务必同步两边。

@@ -44,6 +44,18 @@
 
     // ==================== 入口 ====================
 
+    /** 多语言插件（可选）：对话原文按源文本查当前语言译文 */
+    function translated(raw) {
+        const L = window.SeLanguage;
+        if (!L || typeof L.t !== 'function') return raw;
+        try {
+            const out = L.t(raw);
+            return typeof out === 'string' ? out : raw;
+        } catch (e) {
+            return raw;
+        }
+    }
+
     function execute(cmd, context) {
         return new Promise((resolve) => {
             const el = createMessage(cmd, resolve, context);
@@ -55,8 +67,10 @@
 
     function createMessage(cmd, resolve, context) {
         const rawText = cmd.content || '';
-        const chars = parseRichText(rawText); // 字符数组，带样式
-        const visTotal = countVisible(chars); // 可见字符总数
+        const initialText = translated(rawText);
+        let chars = parseRichText(initialText); // 字符数组，带样式
+        let visTotal = countVisible(chars); // 可见字符总数
+        let currentText = initialText;
 
         const rawPlace = (cmd.place !== undefined) ? cmd.place : 3;
         const pause = rawPlace < 4; // 0~3 暂停，4~7 不暂停
@@ -72,10 +86,21 @@
         let buffer = 0;
         let closed = false;
 
+        // 语言变量可能在打字过程中甚至打字完成后变化：重新解析并保留进度
+        function refreshLocalizedText() {
+            const next = translated(rawText);
+            if (next === currentText) return;
+            currentText = next;
+            chars = parseRichText(next);
+            visTotal = countVisible(chars);
+            displayed = done ? visTotal : Math.min(displayed, visTotal);
+        }
+
         const el = {
             layer: 100,
 
             update: function() {
+                refreshLocalizedText();
                 // 打字推进
                 if (!done) {
                     charTimer++;
@@ -107,6 +132,7 @@
             },
 
             draw: function(ctx) {
+                refreshLocalizedText();
                 if (place === 0) {
                     drawBubble(ctx, chars, displayed, targetID, context);
                 } else {

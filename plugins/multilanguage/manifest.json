@@ -1,0 +1,9 @@
+{
+    "id": "multilanguage",
+    "name": "多语言",
+    "type": "feature",
+    "entry": "plugin.js",
+    "priority": 10,
+    "requires": [],
+    "conflicts": []
+}

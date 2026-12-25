@@ -63,7 +63,7 @@
         // 背景音乐天然是「同时只放一首」，换曲时停掉旧的
         if ((optiontype | 0) === 0) stopType(0);
 
-        if (typeof Audio !== 'function') return null;   // 无头测试环境
+        if (typeof Audio !== 'function') return null;   // 无 Audio 环境
 
         const src = kind.dir + path;
         let audio = pool.get(src);

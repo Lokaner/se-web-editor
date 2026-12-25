@@ -88,13 +88,13 @@
         insertCommand,
         hasElseFor,
         toggleElse,
-        /** 选中某条指令（行菜单「编辑」走这里；测试也用它跳过浮层） */
+        /** 选中某条指令（行菜单「编辑」走这里） */
         selectCommand: (index) => selectCmd(index),
         /** 在指定行之后插入一条指令（行菜单「插入」走这里） */
         insertCommandAt,
         /** 在指定行上方插入一条同层指令（点「+」空行走这里） */
         insertBeforeRow,
-        /** 「+」空行归位：让每层的空行重新压到层末（主要给测试与外部调用） */
+        /** 「+」空行归位：让每层的空行重新压到层末（给外部调用） */
         tidyBlanks,
         /** 用另一种指令替换整块 / 单条（行菜单「替换」走这里） */
         replaceCommandAt,

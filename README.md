@@ -15,26 +15,10 @@
 ### 2. 改
 
 ```
-双击 editor/index.html → 顶栏「打开工程」→ 选同一个游戏根目录
+双击 editor/index.html → 顶栏「打开工作区」→ 选工作区目录（`projects/<项目>/` 放项目、`plugins/<插件>/` 放插件）
 ```
 
-改完点「保存」写回原目录（自动生成 `.bak`），或「导出」打成 ZIP。
-
-### 3. 跑测试
-
-```bash
-# 无头测试（需要 Node 18+）：core/test 4 套、editor/test 46 套、mobile/test 2 套
-node core/test/serialize.mjs
-node core/test/command-tree.mjs
-node core/test/separse.mjs
-node core/test/move.mjs
-node tools/seweb/bridge/roundtrip.mjs "<工程 data 目录>"   # 28/28 必须全绿
-node editor/test/check-dom.mjs
-node editor/test/render.mjs
-node mobile/test/check-dom.mjs
-```
-
-完整的测试清单见 [`PROJECT_NOTES.md`](PROJECT_NOTES.md)。
+工作区里没有项目时可点「＋ 新建项目」生成内置的空白示例项目。改完点「保存」写回原项目目录（自动生成 `.bak`），或「导出」打成 ZIP。
 
 ---
 
@@ -49,7 +33,8 @@ node mobile/test/check-dom.mjs
 │   │   ├── SeLoader.js
 │   │   ├── SeRunner.js
 │   │   ├── SeMain.js
-│   │   └── SePlugin.js
+│   │   ├── SePlugin.js
+│   │   └── SePluginManager.js
 │   ├── map/                #   地图 / 图块组 / 自动图块
 │   │   ├── SeMap.js
 │   │   ├── SeTileset.js
@@ -57,7 +42,8 @@ node mobile/test/check-dom.mjs
 │   ├── render/             #   渲染 / 镜头 / 色调
 │   │   ├── SeRenderer.js
 │   │   ├── SeCamera.js
-│   │   └── SeTint.js
+│   │   ├── SeTint.js
+│   │   └── SeAnimation.js
 │   ├── input/              #   键盘 / 触控
 │   │   ├── SeInput.js
 │   │   └── SeTouch.js
@@ -74,15 +60,11 @@ node mobile/test/check-dom.mjs
 │       ├── PictureModel.js
 │       ├── AudioModel.js
 │       └── DialogModel.js
-├── core/                   # 纯数据层（无 DOM）：Se 文本序列化 / 指令树 / 解析器 / 移动模型 + core/test
-├── editor/                 # 电脑端编辑器（浮动窗口 UI）+ 测试
-├── mobile/                 # 手机端编辑器（全屏页 UI）+ 测试
-├── docs/                   # 文档（按 spec / core / ui / wiki / dev 分层）
-├── tools/                  # 开发工具与参考资料
-│   ├── android/            #   模拟器 / SDK 辅助脚本
-│   ├── seweb/              #   旧 Se ↔ SeWeb 桥接与往返测试（bridge/）
-│   └── reference/          #   反编译源码参考（se_src/，仅本地，不入库）
-├── PROJECT_NOTES.md        # 播放器运行时笔记
+├── core/                   # 纯数据层（无 DOM）：Se 文本序列化 / 指令树 / 解析器 / 移动模型
+├── editor/                 # 电脑端编辑器（浮动窗口 UI）
+├── mobile/                 # 手机端编辑器（全屏页 UI）
+├── plugins/                # 内置插件（物品仅使用、多语言）
+├── docs/                   # 文档（数据库字段 wiki、插件开发参考）
 ├── index.html              # GitHub Pages 入口页
 └── README.md
 ```
@@ -95,16 +77,11 @@ node mobile/test/check-dom.mjs
 
 | 文档 | 内容 |
 |---|---|
-| [`PROJECT_NOTES.md`](PROJECT_NOTES.md) | 运行机制、数据格式速查、模块 API、渲染管线、已知问题与 TODO |
 | [`player/README.md`](player/README.md) | 播放器使用指南：在页面里加载哪些运行时脚本、如何选择工程并启动 |
-| [`docs/README.md`](docs/README.md) | 文档总索引与分层说明 |
-| [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) | 文档 / core / UI 三个对话的职责边界与交接规则 |
-| [`docs/spec/SE_SPEC.md`](docs/spec/SE_SPEC.md) | 引擎逆向规格：类结构、字段语义、UI 面板反推 |
-| [`docs/spec/SEWEB_FORMAT.md`](docs/spec/SEWEB_FORMAT.md) | 编辑器中间格式 SeWeb 的设计与字段映射 |
-| [`docs/spec/DATA_MAP.md`](docs/spec/DATA_MAP.md) | 真实工程数据全景（36 文件 / 2319 条指令 / parm 解析） |
-| [`docs/spec/MODELS.md`](docs/spec/MODELS.md) | 指令模型字段说明 |
 | [`editor/README.md`](editor/README.md) | 编辑器逐面板功能说明 |
 | [`mobile/README.md`](mobile/README.md) | 手机端使用说明 |
+| [`docs/README.md`](docs/README.md) | 文档索引：数据库字段 wiki 与插件开发参考 |
+| [`plugins/multilanguage/README.md`](plugins/multilanguage/README.md) | 多语言插件的配置与使用说明 |
 
 ---
 
@@ -125,7 +102,9 @@ node mobile/test/check-dom.mjs
 
 插件通过受控的 `SePlugin.createApi(pluginId)` 接入，可以注册或覆盖事件指令、给数据库实体扩展字段与导入/导出策略、在编辑器插槽挂载组件、注册运行时 widget / 主题 / UI 包、监听生命周期事件，并使用按插件 id 隔离的本地存储。
 
-目前还没有插件加载器：打开工作区时会扫描 `plugins/` 并校验、展示 manifest，但不会自动执行插件脚本；运行示例需要手工在 `editor/index.html` 的 `SePlugin.js` 与 `app.js` 之间引入一行 `<script>`。插件市场与依赖解析也尚未实现。
+工作区打开后由 [`player/core/SePluginManager.js`](player/core/SePluginManager.js) 扫描 `plugins/`：校验清单并自动执行启用插件的 `entry` 脚本，在工作区对话框与手机端工作区页里可逐个启用/停用、填写 `manifest.config` 声明的配置（按工作区保存在 localStorage）；禁用或卸载会撤销该插件注册的命令、schema、插槽、事件和 UI 组件，同名内置脚本插件会被工作区版本接管。页面内置插件（如多语言、`plugins/item-use-only`）仍通过 `<script>` 加载。插件市场、`requires`/`conflicts` 依赖冲突解析与隔离沙箱尚未实现。
+
+仓库自带的「多语言」插件位于 `plugins/multilanguage/`：默认语言固定为 ID 1，由用户指定一个普通变量决定语言（0 起映射，变量变化后运行时文字实时刷新），在数据库/指令文字字段旁提供「添加翻译」，固定界面文字也支持翻译。它已接入 `editor/index.html` 与 `mobile/index.html`，使用说明见 [`plugins/multilanguage/README.md`](plugins/multilanguage/README.md)。
 
 ---
 
@@ -133,11 +112,9 @@ node mobile/test/check-dom.mjs
 
 - 多主角 / 队伍切换尚未接入：运行时目前只使用 `system.role[0]` 指定的角色。
 - 地图自带的 BGM / 环境音字段不会自动播放（`AudioModel` 指令可用）。
-- 部分事件指令尚未实现：`AttrModel`、`MoreModel` 模式 2（动画）、`PictureModel` 模式 6（天气）；其余未确认槽位见 [`docs/spec/OPEN_QUESTIONS.md`](docs/spec/OPEN_QUESTIONS.md)。
-- 插件没有自动加载器、插件市场和依赖解析，当前需手工引入脚本。
+- 部分事件指令尚未实现：`PictureModel` 模式 6（天气统计）。`MoreModel` 模式 2 动画与 `ShopModel` 已接入（动画 `pos`/贴图切分待原版确认）。
+- 插件市场、依赖冲突解析和隔离沙箱尚未实现；工作区插件管理与配置表单已可用（见上），仓库自带的多语言插件与 `plugins/item-use-only` 仍通过宿主页面 `<script>` 加载。
 - 仅验证过 Chrome / Edge；Firefox 等浏览器对本地文件夹选择的 `webkitdirectory` 支持不同。
-
-更细的进度与历史笔记见 [`PROJECT_NOTES.md`](PROJECT_NOTES.md)。
 
 ---
 

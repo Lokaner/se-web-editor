@@ -88,7 +88,7 @@
 
 `UI_TileSetPanel`：`m_autotile`（GList，8 格自动图块）、`m_tileList` / `m_pass_layer_list`（图集与通行图层）、`m_passBtn`（通行）、`m_fourBtn`（四向）、`m_layerBtn`（覆盖）、`m_selectBtn`、`m_addBtn` / `m_subBtn`、`m_inputname`。
 
-图块页签排布（本项目编辑器约定，见 [map-editor](../ui/map-editor.md)）：上方独立一行 7 格自动图块封面（点选 → `-2…-8`），分隔线以下是完整图集，普通 id = `row × cols + col`。
+图块页签排布（本项目编辑器约定）：上方独立一行 7 格自动图块封面（点选 → `-2…-8`），分隔线以下是完整图集，普通 id = `row × cols + col`。
 
 ## 待确认
 

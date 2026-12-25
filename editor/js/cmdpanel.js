@@ -88,6 +88,19 @@
         if (preview && ctx && ctx.refreshPreview) ctx.refreshPreview();
     }
 
+    /* 多语言字段按钮（插件可选） */
+    function languageButton(getText) {
+        const E = window.SeLanguageEditor;
+        if (!E || typeof E.makeButton !== 'function') return null;
+        return E.makeButton({ getText });
+    }
+
+    function withLanguageControl(control, getText, multiline) {
+        const btn = languageButton(getText);
+        if (!btn) return control;
+        return mk('div', { class: 'ml-field-wrap' + (multiline ? ' ml-field-area' : '') }, [control, btn]);
+    }
+
     function ensureParm(cmd, len) {
         if (!Array.isArray(cmd.parm)) cmd.parm = [];
         while (cmd.parm.length < len) cmd.parm.push(0);
@@ -306,7 +319,11 @@
         form.appendChild(field('打字间隔', numInput(cmd.speed ?? 2, (v) => { cmd.speed = v; touch(false); }, { min: 1, max: 30 })));
         form.appendChild(mk('div', { class: 'group' }, [
             mk('div', { class: 'group-title', text: '文本内容（支持 <b> <i> <font color> <br/>）' }),
-            textArea(cmd.content ?? '', (v) => { cmd.content = v; touch(false); }, 6)
+            withLanguageControl(
+                textArea(cmd.content ?? '', (v) => { cmd.content = v; touch(false); }, 6),
+                () => cmd.content ?? '',
+                true
+            )
         ]));
     }
 
@@ -884,7 +901,11 @@
         const group = mk('div', { class: 'group' }, [mk('div', { class: 'group-title', text: '参数' })]);
         for (const f of fields) {
             const cur = f.p != null ? (Array.isArray(cmd.parm) ? cmd.parm[f.p] : undefined) : cmd[f.key];
-            group.appendChild(field(f.label, buildSchemaControl(cmd, f, cur)));
+            const ctl = buildSchemaControl(cmd, f, cur);
+            const row = field(f.label, ctl);
+            // 控件的 title 提示挂到 .control 上，表单与样式都只读这一层
+            if (ctl && ctl.title && row.children[1]) row.children[1].title = ctl.title;
+            group.appendChild(row);
         }
         if (fields.length) form.appendChild(group);
 
@@ -921,8 +942,13 @@
             touch(true);
         };
         switch (f.kind) {
-            case 'textarea':
-                return textArea(cur == null ? '' : cur, set, 4);
+            case 'textarea': {
+                const area = textArea(cur == null ? '' : cur, set, 4);
+                return withLanguageControl(area, () => {
+                    const v = f.p != null ? (cmd.parm ? cmd.parm[f.p] : '') : cmd[f.key];
+                    return v == null ? '' : v;
+                }, true);
+            }
             case 'num':
                 return numInput(cur == null ? 0 : cur, set, { min: f.min, max: f.max });
             case 'bool':
@@ -950,20 +976,29 @@
                 });
             }
             case 'list': {
-                const ed = listEditor(cur, (v) => {
+                const apply = (v) => {
                     set(v);
                     if (cmd.type === 'OptionModel' && window.EventPanel && EventPanel.syncOptionBranches) {
                         EventPanel.syncOptionBranches(cmd);
                     }
-                });
+                };
                 if (cmd.type === 'OptionModel') {
-                    ed.title = '每行一个选项；选项分支会自动同步（减少选项会删除对应分支里的指令）';
+                    const box = optionListEditor(cur, apply);
+                    box.title = '选项分支会自动同步（减少选项会删除对应分支里的指令）';
+                    return box;
                 }
-                return ed;
+                return listEditor(cur, apply);
             }
             case 'text':
             default:
-                return textInput(cur == null ? '' : cur, set);
+                return withLanguageControl(
+                    textInput(cur == null ? '' : cur, set),
+                    () => {
+                        const v = f.p != null ? (cmd.parm ? cmd.parm[f.p] : '') : cmd[f.key];
+                        return v == null ? '' : v;
+                    },
+                    false
+                );
         }
     }
 
@@ -1001,6 +1036,42 @@
         }, 3);
         ta.title = isObj ? '每行一个 JSON 对象' : '每行一项';
         return ta;
+    }
+
+    /** OptionModel：每个选项一行，各自带“添加翻译” */
+    function optionListEditor(arr, onChange) {
+        const box = mk('div', { class: 'rows' });
+        let list = Array.isArray(arr) ? arr.slice() : [];
+        function emit() { onChange(list.slice()); }
+        function paint() {
+            box.innerHTML = '';
+            list.forEach((v, i) => {
+                const row = mk('div', { class: 'row' });
+                row.appendChild(textInput(v, (nv) => {
+                    list[i] = nv;
+                    emit();
+                }, '选项文字'));
+                const langBtn = languageButton(() => list[i]);
+                if (langBtn) row.appendChild(langBtn);
+                const del = mk('button', { class: 'btn tiny danger', text: '×' });
+                del.addEventListener('click', () => {
+                    list.splice(i, 1);
+                    emit();
+                    paint();
+                });
+                row.appendChild(del);
+                box.appendChild(row);
+            });
+            const add = mk('button', { class: 'btn tiny', text: '+ 添加选项' });
+            add.addEventListener('click', () => {
+                list.push('选项' + (list.length + 1));
+                emit();
+                paint();
+            });
+            box.appendChild(add);
+        }
+        paint();
+        return box;
     }
 
     /* ---------------- 兜底 ---------------- */

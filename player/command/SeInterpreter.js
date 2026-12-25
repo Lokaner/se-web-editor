@@ -10,12 +10,12 @@
  *   LoopModel      循环执行块内指令；用「更多 → 跳出循环」退出（另有安全上限防死循环）
  *   DialogModel / PhotoModel / PictureModel / AudioModel  交给 window.SeCommandHandlers
  *   AddModel       空行（无操作）
- *   MoreModel      0 等待 / 1 公共事件 / 3 事件中断 / 4 输入数值 / 5 暂态代理 / 6 输入点击 / 7 跳出循环
+ *   MoreModel      0 等待 / 1 公共事件 / 2 播放动画 / 3 事件中断 / 4 输入数值 / 5 暂态代理 / 6 输入点击 / 7 跳出循环
  *   JumpModel      跳转（0/1 直接/变量）与克隆模板（2/3 直接/变量）；地图与坐标槽位见 doJump
  *
  * 未实现（语义不明，遇到只记一次日志并跳过）：
  *   JumpItemModel / MoveModel / MoveItemModel / SysEveModel / AttrModel
- *   MoreModel 模式 2（动画）；PictureModel 的震动/天气
+ *   PictureModel 的天气
  *
  * 暴露：window.SeInterpreter = { init, run, reset, bindCanvas, getVars, getSwitches, getVar, setVar }
  */
@@ -99,6 +99,9 @@
     function init(system) {
         vars = (system && system.Variables ? system.Variables : []).map((v) => Number(v) || 0);
         switches = (system && system.Switches ? system.Switches : []).map((v) => (v ? 1 : 0));
+        if (window.SeLanguage && typeof SeLanguage.setSystem === 'function') {
+            try { SeLanguage.setSystem(system); } catch (e) { /* ignore */ }
+        }
         items = [];
         weapons = [];
         armors = [];
@@ -434,6 +437,11 @@
                     }
                 },
                 draw(ctx) {
+                    const L = window.SeLanguage;
+                    const shown = labels.map((s) => {
+                        if (!L || typeof L.t !== 'function') return s;
+                        try { return L.t(s); } catch (e) { return s; }
+                    });
                     const runtime = window.SeRuntimeUI;
                     const layout = runtime && runtime.getLayout && runtime.drawPanel ? runtime.getLayout() : null;
                     if (layout) {
@@ -459,7 +467,7 @@
                                     opt.w - opt.padX * 2, opt.rowH - opt.padY * 2);
                             }
                             ctx.fillStyle = layout ? (window.SeConfig && SeConfig.UI_COLORS ? SeConfig.UI_COLORS.white : '#fff') : '#fff';
-                            ctx.fillText(labels[i], x + opt.w / 2, rowY + opt.rowH / 2);
+                            ctx.fillText(shown[i], x + opt.w / 2, rowY + opt.rowH / 2);
                         }
                         ctx.restore();
                         return;
@@ -491,7 +499,7 @@
                         ctx.font = '16px sans-serif';
                         ctx.textAlign = 'left';
                         ctx.textBaseline = 'top';
-                        ctx.fillText(labels[i], x + padX, ty + 4);
+                        ctx.fillText(shown[i], x + padX, ty + 4);
                     }
                 }
             };
@@ -606,7 +614,10 @@
                 return;
             }
             if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
-                const s = window.prompt('请输入数值（最多 9 位，可为负数）', '');
+                const promptText = '请输入数值（最多 9 位，可为负数）';
+                const L = window.SeLanguage;
+                const shownPrompt = L && typeof L.t === 'function' ? L.t(promptText) : promptText;
+                const s = window.prompt(shownPrompt, '');
                 resolve(clampInt(s));
                 return;
             }
@@ -1167,7 +1178,11 @@
         } else {
             const texts = labels.length === starts.length
                 ? labels
-                : starts.map((s) => (list[s].content || '选项' + (starts.indexOf(s) + 1)));
+                : starts.map((s, idx) => {
+                    if (list[s].content) return list[s].content;
+                    const L = window.SeLanguage;
+                    return (L && typeof L.t === 'function' ? L.t('选项') : '选项') + (idx + 1);
+                });
             const pick = await choose(texts);
             const branchStart = starts[pick] + 1;
             const branchEnd = pick + 1 < starts.length ? starts[pick + 1] : end;
@@ -1207,6 +1222,29 @@
             if (!done) return 'return';
         } else if (mode === 1) {
             await runCommon(p[1] | 0, ctx);
+        } else if (mode === 2) {
+            // 动画：parm[1] 对象（-1 本事件 / 0 主角 / 正整数事件 id），parm[2] 动画序号
+            const who = p[1] == null ? 0 : (p[1] | 0);
+            const seq = p[2] == null ? 0 : (p[2] | 0);
+            if (!window.SeAnimation || typeof SeAnimation.play !== 'function') {
+                warnOnce('SeAnimation', 'SeAnimation 未加载，动画已跳过');
+            } else if (who === -1) {
+                const self = getSelfEvent(ctx);
+                if (!self) warnOnce('MoreModel(动画本事件不存在)', 'MoreModel(动画本事件不存在)');
+                else SeAnimation.play({ event: self }, seq);
+            } else if (who === 0) {
+                SeAnimation.play({ player: true }, seq);
+            } else if (who > 0) {
+                if (!window.SeEvent || typeof SeEvent.getById !== 'function') {
+                    warnOnce('SeEvent', 'SeEvent 未加载，动画目标事件已跳过');
+                } else {
+                    const ev = SeEvent.getById(who);
+                    if (!ev) warnOnce('MoreModel(动画事件 ' + who + ')', 'MoreModel(动画目标事件不存在: ' + who + ')');
+                    else SeAnimation.play({ event: ev }, seq);
+                }
+            } else {
+                warnOnce('MoreModel(动画对象 ' + who + ')', 'MoreModel(动画对象无效: ' + who + ')');
+            }
         } else if (mode === 3) {
             throw ABORT;
         } else if (mode === 4) {
